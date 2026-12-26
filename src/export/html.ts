@@ -1,8 +1,11 @@
 import katex from 'katex';
-import { PAPER_SIZES_MM, QuestionPaper } from '../types';
+import { DrawingShapeId, PAPER_SIZES_MM, QuestionPaper } from '../types';
 import {
+  formatMarksBadge,
   formatOptionLabel,
   formatQuestionNumber,
+  formatSubItemLabel,
+  resolveMcqCols,
   toLocalDigits,
 } from '../utils/numbering';
 import {
@@ -11,6 +14,8 @@ import {
   downloadBlob,
   safeFilename,
 } from '../utils/storage';
+
+const ROMAN_LOWER = ['i', 'ii', 'iii', 'iv', 'v', 'vi'];
 
 function escapeHtml(value: string): string {
   return value
@@ -46,44 +51,187 @@ function renderTextWithMathHtml(input: string): string {
     .join('');
 }
 
+function getDrawingSvgHtml(shape: DrawingShapeId): string {
+  const s = 'fill="none" stroke="#111827" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+  const body: Record<DrawingShapeId, string> = {
+    rectangle: `<rect x="20" y="20" width="120" height="80" ${s}/>`,
+    circle: `<circle cx="80" cy="60" r="42" ${s}/>`,
+    triangle: `<polygon points="80,14 134,104 26,104" ${s}/>`,
+    balloon: `<g ${s}><path d="M80 12 C48 12, 34 38, 42 64 C48 84, 70 92, 80 94 C90 92, 112 84, 118 64 C126 38, 112 12, 80 12 Z"/><polygon points="75,95 85,95 80,101"/><path d="M80 101 C72 108, 92 110, 82 117"/></g>`,
+    flower: `<g ${s}><ellipse cx="80" cy="30" rx="16" ry="20"/><ellipse cx="110" cy="54" rx="20" ry="16"/><ellipse cx="98" cy="88" rx="16" ry="20" transform="rotate(-35 98 88)"/><ellipse cx="62" cy="88" rx="16" ry="20" transform="rotate(35 62 88)"/><ellipse cx="50" cy="54" rx="20" ry="16"/><circle cx="80" cy="60" r="14" fill="#ffffff"/></g>`,
+    kite: `<g ${s}><polygon points="80,10 124,48 80,108 36,48"/><line x1="80" y1="10" x2="80" y2="108" stroke-width="1.2"/><line x1="36" y1="48" x2="124" y2="48" stroke-width="1.2"/></g>`,
+    mango: `<g ${s}><path d="M78 24 C106 16, 130 40, 122 72 C116 96, 94 108, 72 104 C50 100, 38 78, 44 54 C48 36, 62 28, 78 24 Z"/><path d="M78 24 C78 14, 72 10, 68 8"/><path d="M72 22 C54 14, 34 26, 28 46 C46 44, 62 34, 72 22 Z"/></g>`,
+    star: `<polygon points="80,12 95,46 132,49 104,73 112,108 80,89 48,108 56,73 28,49 65,46" ${s}/>`,
+    house: `<g ${s}><polygon points="80,16 128,54 32,54"/><rect x="40" y="54" width="80" height="54"/><rect x="70" y="76" width="20" height="32"/><rect x="48" y="66" width="16" height="16"/><rect x="96" y="66" width="16" height="16"/></g>`,
+    fish: `<g ${s}><path d="M26 60 C46 28, 96 28, 118 60 C96 92, 46 92, 26 60 Z"/><polygon points="116,60 142,38 142,82"/><circle cx="48" cy="54" r="3"/><path d="M64 42 C58 54, 58 66, 64 78" stroke-width="1.3"/></g>`,
+    tree: `<g ${s}><path d="M72 108 L72 72 L88 72 L88 108 Z"/><path d="M48 72 C32 68, 30 46, 48 40 C50 20, 74 14, 88 22 C106 16, 124 30, 118 46 C132 52, 128 72, 108 72 Z"/></g>`,
+  };
+  return `<svg viewBox="0 0 160 120" class="draw-svg">${body[shape] ?? body.rectangle}</svg>`;
+}
+
 export function exportPaperToHtml(paper: QuestionPaper): void {
   const lang = paper.settings.paperLang;
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
-  const sizeMeta = PAPER_SIZES_MM[paper.settings.size];
+  const useBrackets = Boolean(paper.settings.marksBrackets);
+  const useLocal = paper.settings.useLocalDigits !== false;
+  const twoUp = Boolean(paper.settings.twoUpLandscape);
+  const isLandscape = paper.settings.orientation === 'landscape';
+  const rawSize = PAPER_SIZES_MM[paper.settings.size];
+  const sizeMeta = isLandscape
+    ? { ...rawSize, width: rawSize.height, height: rawSize.width }
+    : rawSize;
   const totalMarks = calculatePaperTotalMarks(paper);
 
   let qCounter = 0;
   const bodyHtml = paper.questions
     .map((q) => {
       if (q.kind === 'section') {
+        if (paper.settings.restartNumbering) qCounter = 0;
         return `<div class="section"><strong>${escapeHtml(q.text)}</strong>${
           q.subtitle ? ` <span class="sub">(${escapeHtml(q.subtitle)})</span>` : ''
         }</div>`;
       }
+
+      if (q.kind === 'passage') {
+        return `<div class="q-item">${
+          q.passageTitle ? `<h3 class="passage-title">${escapeHtml(q.passageTitle)}</h3>` : ''
+        }${q.text ? `<div class="passage-prompt">${renderTextWithMathHtml(q.text)}</div>` : ''}${
+          q.passageBody
+            ? `<div class="passage-body">${renderTextWithMathHtml(q.passageBody).replace(
+                /\n/g,
+                '<br/>'
+              )}</div>`
+            : ''
+        }</div>`;
+      }
+
       qCounter += 1;
+      const qLang = q.lang || lang;
+      const qDir = qLang === 'ar' ? 'rtl' : 'ltr';
       const num = formatQuestionNumber(qCounter - 1, paper.settings.numberingStyle);
       const qMarks = calculateQuestionMarks(q);
+      const marksText = formatMarksBadge(qMarks, lang, useBrackets, useLocal);
+      const subStyle =
+        q.subStyle ?? (qLang === 'bn' ? 'bn-paren' : qLang === 'ar' ? 'ar-alpha' : 'en-paren');
+
+      let stemHtml = '';
+      if (q.kind === 'mcq' && q.stem?.trim()) {
+        stemHtml = `<div class="stem">${renderTextWithMathHtml(q.stem)}</div>`;
+      }
 
       let extra = '';
-      if (q.kind === 'mcq' && q.options) {
-        const cols = q.mcqCols === 4 ? 4 : q.mcqCols === 1 ? 1 : 2;
-        extra = `<div class="mcq-grid" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr));">${q.options
-          .map(
-            (opt, idx) =>
-              `<div><strong>${escapeHtml(formatOptionLabel(idx, lang))}</strong> ${renderTextWithMathHtml(
-                opt
-              )}</div>`
-          )
-          .join('')}</div>`;
+      if (q.kind === 'mcq') {
+        if (q.statements && q.statements.length > 0) {
+          extra += `<div class="statements">${q.statements
+            .map((st, idx) => `<div><strong>${ROMAN_LOWER[idx] ?? idx + 1})</strong> ${renderTextWithMathHtml(st)}</div>`)
+            .join('')}${
+            q.statementPrompt
+              ? `<div class="st-prompt">${escapeHtml(q.statementPrompt)}</div>`
+              : ''
+          }</div>`;
+        }
+        if (q.options) {
+          const cols = resolveMcqCols(
+            q.options,
+            q.mcqCols,
+            paper.settings.mcqColsDefault,
+            paper.settings.columns
+          );
+          extra += `<div class="mcq-grid" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr));">${q.options
+            .map(
+              (opt, idx) =>
+                `<div><strong>${escapeHtml(formatOptionLabel(idx, qLang))}</strong> ${renderTextWithMathHtml(
+                  opt
+                )}</div>`
+            )
+            .join('')}</div>`;
+        }
+      } else if (q.kind === 'group') {
+        if (q.wordList?.trim()) {
+          extra += `<div class="${q.wordListBoxed ? 'word-box' : 'word-list'}">${escapeHtml(
+            q.wordList
+          )}</div>`;
+        }
+        if (q.subItems && q.subItems.length > 0) {
+          const cols = q.subCols === 3 ? 3 : q.subCols === 2 ? 2 : 1;
+          extra += `<div class="sub-grid" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr));">${q.subItems
+            .map(
+              (item, idx) =>
+                `<div class="sub-item"><span><strong>${escapeHtml(
+                  formatSubItemLabel(idx, subStyle)
+                )}</strong> ${renderTextWithMathHtml(item.text)}</span>${
+                  item.marks && item.marks > 0
+                    ? `<span class="marks">${escapeHtml(
+                        formatMarksBadge(item.marks, lang, useBrackets)
+                      )}</span>`
+                    : ''
+                }</div>`
+            )
+            .join('')}</div>`;
+        }
       } else if (q.kind === 'cq' && q.parts) {
         extra = `<div class="cq-parts">${q.parts
           .map(
             (p) =>
               `<div class="cq-part"><span><strong>(${escapeHtml(
                 p.label
-              )})</strong> ${renderTextWithMathHtml(p.text)}</span><span>[${escapeHtml(
-                toLocalDigits(p.marks, lang)
-              )}]</span></div>`
+              )})</strong> ${renderTextWithMathHtml(p.text)}</span><span>${escapeHtml(
+                formatMarksBadge(p.marks, lang, useBrackets)
+              )}</span></div>`
+          )
+          .join('')}</div>`;
+      } else if (q.kind === 'grid') {
+        const mode = q.gridMode || 'empty';
+        const cols = Math.max(1, Math.min(10, q.gridCols || 5));
+        const rows = Math.max(1, Math.min(6, q.gridRows || 1));
+        const cells = q.gridCells || [];
+        const total =
+          mode === 'fill' || mode === 'label-eq'
+            ? Math.max(cols * rows, cells.length)
+            : cols * rows;
+        if (mode === 'arrange' && q.gridArrangeText?.trim()) {
+          extra += `<div class="arrange-line">${escapeHtml(q.gridArrangeText)}</div>`;
+        }
+        extra += `<div class="smart-grid" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr));">${Array.from(
+          { length: total }
+        )
+          .map((_, idx) => {
+            const val = mode === 'empty' || mode === 'arrange' ? '' : cells[idx] ?? '';
+            return `<div class="smart-cell${mode === 'label-eq' ? ' left' : ''}">${escapeHtml(
+              val
+            )}</div>`;
+          })
+          .join('')}</div>`;
+      } else if (q.kind === 'table') {
+        const thead =
+          q.tableHeaders && q.tableHeaders.some((h) => h.trim())
+            ? `<thead><tr>${q.tableHeaders
+                .map((h) => `<th>${renderTextWithMathHtml(h)}</th>`)
+                .join('')}</tr></thead>`
+            : '';
+        const tbody = `<tbody>${(q.tableRows || [])
+          .map(
+            (row) =>
+              `<tr>${row
+                .map(
+                  (cell) =>
+                    `<td${q.tableCompact ? ' class="center"' : ''}>${renderTextWithMathHtml(
+                      cell
+                    )}</td>`
+                )
+                .join('')}</tr>`
+          )
+          .join('')}</tbody>`;
+        extra = `<table class="data-table">${thead}${tbody}</table>`;
+      } else if (q.kind === 'drawing' && q.drawings && q.drawings.length > 0) {
+        extra = `<div class="draw-grid">${q.drawings
+          .map(
+            (d, idx) =>
+              `<div class="draw-item"><span class="draw-lbl">${escapeHtml(
+                formatSubItemLabel(idx, subStyle)
+              )}</span><div class="draw-body">${getDrawingSvgHtml(d.shape)}<div class="draw-cap">${escapeHtml(
+                d.caption
+              )}</div></div></div>`
           )
           .join('')}</div>`;
       } else if (q.kind === 'short' && q.lines && q.lines > 0) {
@@ -104,14 +252,36 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
           .join('')}</div>`;
       }
 
-      return `<div class="q-item"><div class="q-head"><div><strong>${escapeHtml(
-        num
-      )}</strong> ${renderTextWithMathHtml(q.text)}</div><span class="marks">[${escapeHtml(
-        toLocalDigits(qMarks, lang)
-      )}]</span></div>${extra}</div>`;
+      return `<div class="q-item${qLang === 'ar' ? ' q-ar' : ''}" dir="${qDir}">${stemHtml}<div class="q-head"><div>${
+        num ? `<strong>${escapeHtml(num)}</strong> ` : ''
+      }${renderTextWithMathHtml(q.text)}${
+        q.choiceNote ? ` <span class="choice">${escapeHtml(q.choiceNote)}</span>` : ''
+      }</div>${
+        qMarks > 0 && q.kind !== 'cq'
+          ? `<span class="marks">${escapeHtml(marksText)}</span>`
+          : ''
+      }</div>${extra}</div>`;
     })
     .join('\n');
 
+  const sheetInner = `
+  <div class="head">
+    <h1>${escapeHtml(paper.schoolName)}</h1>
+    ${paper.schoolNameAlt ? `<div class="alt-name" dir="auto">${escapeHtml(paper.schoolNameAlt)}</div>` : ''}
+    ${paper.schoolAddress ? `<div>${escapeHtml(paper.schoolAddress)}</div>` : ''}
+    ${paper.examTitle ? `<div><strong>${escapeHtml(paper.examTitle)}</strong></div>` : ''}
+    <div class="meta">
+      <span>${escapeHtml(paper.className)}</span>
+      <span>${escapeHtml(paper.subject)}</span>
+      <span>${escapeHtml(paper.duration)}</span>
+      <span>${escapeHtml(toLocalDigits(paper.fullMarks || totalMarks, lang, useLocal))}</span>
+    </div>
+  </div>
+  ${paper.instructions ? `<div class="inst">${escapeHtml(paper.instructions)}</div>` : ''}
+  <div class="questions">${bodyHtml}</div>`;
+
+  const colRuleCss =
+    paper.settings.columnRule === false ? 'column-rule: none;' : 'column-rule: 0.5pt solid #cbd5e1;';
   const html = `<!doctype html>
 <html lang="${escapeHtml(lang)}" dir="${dir}">
 <head>
@@ -120,41 +290,58 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
   <title>${escapeHtml(paper.title)}</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css" />
   <style>
-    @page { size: ${sizeMeta.width}mm ${sizeMeta.height}mm; margin: ${paper.settings.marginMm}mm; }
-    body { font-family: "Noto Serif Bengali", "Amiri", "Plus Jakarta Sans", serif; font-size: ${paper.settings.fontSizePt}pt; color: #111; margin: 0 auto; max-width: ${sizeMeta.width}mm; padding: ${paper.settings.marginMm}mm; line-height: 1.55; }
+    @page { size: ${twoUp ? 'A4 landscape' : `${sizeMeta.width}mm ${sizeMeta.height}mm`}; margin: ${twoUp ? '6mm' : `${paper.settings.marginMm}mm`}; }
+    body { font-family: "Noto Serif Bengali", "Amiri", "Plus Jakarta Sans", serif; font-size: ${twoUp ? Math.max(8.5, paper.settings.fontSizePt - 1) : paper.settings.fontSizePt}pt; color: #111; margin: 0 auto; max-width: ${twoUp ? '285mm' : `${sizeMeta.width}mm`}; padding: ${twoUp ? '6mm' : `${paper.settings.marginMm}mm`}; line-height: 1.5; }
+    .q-ar { font-family: "Noto Naskh Arabic", "Amiri", serif; font-size: 1.08em; }
+    .two-up { display: grid; grid-template-columns: 1fr 1fr; gap: 10mm; }
+    .two-up > div:first-child { border-inline-end: 1px dashed #64748b; padding-inline-end: 5mm; }
     .head { text-align: center; border-bottom: 1.5px solid #1e293b; padding-bottom: 8px; margin-bottom: 12px; }
     .head h1 { margin: 0; font-size: 1.4em; }
+    .alt-name { font-size: 1.06em; font-weight: 600; margin-top: 2px; }
     .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 0.92em; margin-top: 6px; padding-top: 6px; border-top: 1px solid #cbd5e1; }
     .inst { font-style: italic; font-size: 0.9em; color: #334155; margin: 8px 0 12px; }
-    .questions { ${paper.settings.columns === 2 ? 'column-count: 2; column-gap: 7mm; column-rule: 0.5pt solid #cbd5e1;' : ''} }
-    .section { border-bottom: 1px solid #94a3b8; margin: 12px 0 6px; padding-bottom: 2px; break-after: avoid; }
+    .questions { ${paper.settings.columns === 2 ? `column-count: 2; column-gap: 7mm; ${colRuleCss}` : ''} }
+    .section { border-bottom: 1px solid #475569; margin: 12px 0 6px; padding-bottom: 2px; break-after: avoid; }
     .sub { font-size: 0.88em; color: #475569; font-weight: 400; }
     .q-item { break-inside: avoid; margin-bottom: 10px; }
     .q-head { display: flex; justify-content: space-between; gap: 10px; }
-    .marks { white-space: nowrap; font-weight: 600; font-size: 0.9em; }
+    .choice { color: #334155; font-size: 0.93em; }
+    .marks { white-space: nowrap; font-weight: 600; font-size: 0.92em; }
+    .stem { border: 1px solid #cbd5e1; background: #fafafa; padding: 5px 8px; margin-bottom: 5px; font-size: 0.94em; }
+    .statements { padding-inline-start: 16px; margin-top: 4px; font-size: 0.93em; }
+    .st-prompt { font-weight: 600; margin-top: 2px; }
     .mcq-grid { display: grid; gap: 3px 10px; margin-top: 4px; padding-inline-start: 16px; font-size: 0.94em; }
+    .word-list { padding-inline-start: 16px; margin: 4px 0 6px; font-size: 0.94em; }
+    .word-box { margin: 4px 0 6px 16px; border: 1px solid #1e293b; padding: 5px 10px; text-align: center; font-size: 0.94em; }
+    .sub-grid { display: grid; gap: 3px 16px; padding-inline-start: 16px; margin-top: 4px; font-size: 0.94em; }
+    .sub-item { display: flex; justify-content: space-between; gap: 8px; }
     .cq-parts { margin-top: 4px; padding-inline-start: 16px; }
     .cq-part { display: flex; justify-content: space-between; gap: 8px; margin: 2px 0; }
+    .passage-title { text-align: center; margin: 8px 0 4px; font-size: 1.05em; }
+    .passage-prompt { font-weight: 600; margin-bottom: 4px; }
+    .passage-body { border: 1px solid #cbd5e1; padding: 7px 10px; font-size: 0.93em; }
+    .arrange-line { text-align: center; font-weight: 600; font-size: 1.12em; margin: 4px 0 6px; }
+    .smart-grid { display: grid; margin-top: 6px; margin-inline-start: 16px; border-top: 1px solid #111827; border-inline-start: 1px solid #111827; }
+    .smart-cell { border-bottom: 1px solid #111827; border-inline-end: 1px solid #111827; min-height: 46px; display: flex; align-items: center; justify-content: center; font-size: 1.1em; padding: 4px 6px; }
+    .smart-cell.left { justify-content: flex-start; }
+    .data-table { width: calc(100% - 16px); margin-top: 6px; margin-inline-start: 16px; border-collapse: collapse; font-size: 0.92em; }
+    .data-table th, .data-table td { border: 1px solid #1e293b; padding: 4px 7px; }
+    .data-table th { background: #f8fafc; font-weight: 600; }
+    .data-table td.center { text-align: center; padding: 3px 5px; }
+    .draw-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; margin-top: 8px; padding-inline-start: 16px; }
+    .draw-item { display: flex; gap: 6px; align-items: flex-start; break-inside: avoid; }
+    .draw-lbl { font-weight: 600; }
+    .draw-body { flex: 1; text-align: center; }
+    .draw-svg { width: 100%; max-width: 170px; height: 115px; display: block; margin: 0 auto; }
+    .draw-cap { font-weight: 500; margin-top: 4px; font-size: 0.92em; }
     .write-line { border-bottom: 1px solid #94a3b8; height: 22px; }
     .trace-grid { display: grid; gap: 4px; margin-top: 6px; }
-    .trace-cell { border: 1px solid #64748b; height: 38px; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 1.2em; }
+    .trace-cell { border: 1px solid #1e293b; height: 38px; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 1.2em; }
     @media print { body { padding: 0; max-width: none; } }
   </style>
 </head>
 <body>
-  <div class="head">
-    <h1>${escapeHtml(paper.schoolName)}</h1>
-    ${paper.schoolAddress ? `<div>${escapeHtml(paper.schoolAddress)}</div>` : ''}
-    ${paper.examTitle ? `<div><strong>${escapeHtml(paper.examTitle)}</strong></div>` : ''}
-    <div class="meta">
-      <span>${escapeHtml(paper.className)}</span>
-      <span>${escapeHtml(paper.subject)}</span>
-      <span>${escapeHtml(paper.duration)}</span>
-      <span>${escapeHtml(toLocalDigits(paper.fullMarks || totalMarks, lang))}</span>
-    </div>
-  </div>
-  ${paper.instructions ? `<div class="inst">${escapeHtml(paper.instructions)}</div>` : ''}
-  <div class="questions">${bodyHtml}</div>
+  ${twoUp ? `<div class="two-up"><div>${sheetInner}</div><div>${sheetInner}</div></div>` : sheetInner}
 </body>
 </html>`;
 

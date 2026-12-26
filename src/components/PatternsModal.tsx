@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { PaperPattern, QuestionKind, QuestionPaper, UILang } from '../types';
-import { createId } from '../utils/numbering';
+import { createId, guessPatternId } from '../utils/numbering';
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
 
 interface PatternsModalProps {
@@ -29,9 +29,16 @@ export default function PatternsModal({
 }: PatternsModalProps) {
   const [group, setGroup] = useState<'all' | 'school' | 'board' | 'generic' | 'custom'>('all');
   const [customName, setCustomName] = useState('');
+  const [detectClass, setDetectClass] = useState(activePaper.className || '');
+  const [detectSubject, setDetectSubject] = useState(activePaper.subject || '');
 
   if (!open) return null;
 
+  const hasDetectQuery = Boolean(detectClass.trim() || detectSubject.trim());
+  const detectedId = hasDetectQuery ? guessPatternId(detectClass, detectSubject) : '';
+  const detectedPattern = detectedId
+    ? patterns.find((p) => p.id === detectedId)
+    : undefined;
   const filtered = patterns.filter((p) => (group === 'all' ? true : p.group === group));
 
   const handleSaveCurrentAsPattern = () => {
@@ -99,6 +106,41 @@ export default function PatternsModal({
           </button>
         </div>
 
+        {/* Auto-detect Pattern from Class & Subject */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#EEF1F5] bg-[#F0FDF9]/70 px-5 py-2.5 text-xs">
+          <span className="inline-flex items-center gap-1 font-medium text-[#0F5E4D]">
+            <Sparkles className="h-3.5 w-3.5" />
+            {uiLang === 'bn' ? 'অটো শনাক্ত:' : uiLang === 'ar' ? 'تحديد تلقائي:' : 'Auto-detect:'}
+          </span>
+          <input
+            type="text"
+            value={detectClass}
+            onChange={(e) => setDetectClass(e.target.value)}
+            placeholder={uiLang === 'bn' ? 'শ্রেণি (যেমন: ৬ষ্ঠ, প্লে)' : 'Class (e.g. 6, Play)'}
+            className="w-36 rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
+          />
+          <input
+            type="text"
+            value={detectSubject}
+            onChange={(e) => setDetectSubject(e.target.value)}
+            placeholder={uiLang === 'bn' ? 'বিষয় (যেমন: গণিত, আরবি)' : 'Subject (e.g. Math, Arabic)'}
+            className="w-40 rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
+          />
+          {detectedPattern && (
+            <button
+              type="button"
+              onClick={() => {
+                onApplyPattern(detectedPattern);
+                onClose();
+              }}
+              className="ms-auto rounded-lg bg-[#0F5E4D] px-3 py-1 text-xs font-medium text-white hover:bg-[#0B473A]"
+            >
+              {uiLang === 'bn' ? 'ব্যবহার করুন: ' : 'Use: '}
+              {uiLang === 'bn' ? detectedPattern.name : detectedPattern.nameEn}
+            </button>
+          )}
+        </div>
+
         {/* Save Current Paper as Custom Pattern */}
         <div className="flex flex-wrap items-center gap-2 border-b border-[#EEF1F5] bg-[#F8FAFC] px-5 py-3">
           <input
@@ -164,10 +206,16 @@ export default function PatternsModal({
             </p>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {filtered.map((pat) => (
+              {filtered.map((pat) => {
+                const isMatch = Boolean(detectedPattern && pat.id === detectedPattern.id);
+                return (
                 <div
                   key={pat.id}
-                  className="flex flex-col justify-between rounded-xl border border-[#E2E6EC] bg-white p-4"
+                  className={`flex flex-col justify-between rounded-xl border p-4 ${
+                    isMatch
+                      ? 'border-[#0F5E4D] bg-[#F0FDF9]/45 ring-1 ring-[#0F5E4D]/25'
+                      : 'border-[#E2E6EC] bg-white'
+                  }`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
@@ -207,7 +255,8 @@ export default function PatternsModal({
                     Use this pattern
                   </button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

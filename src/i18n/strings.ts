@@ -42,7 +42,7 @@ export interface UIStrings {
 
 export const STRINGS: Record<UILang, UIStrings> = {
   bn: {
-    brand: 'প্রশ্নপত্র নির্মাতা',
+    brand: 'Question Paper Maker',
     tagline: 'স্কুল ও মাদ্রাসার জন্য ফ্রি বাংলা, ইংরেজি ও আরবি প্রশ্নপত্র তৈরির সহজ মাধ্যম',
     navHome: 'হোম',
     navEditor: 'সম্পাদক',
@@ -120,7 +120,7 @@ export const STRINGS: Record<UILang, UIStrings> = {
     split: 'Split',
   },
   ar: {
-    brand: 'صانع أوراق الأسئلة',
+    brand: 'Question Paper Maker',
     tagline: 'أداة مجانية لإعداد أوراق الاختبار بالبنغالية والإنجليزية والعربية للمدارس',
     navHome: 'الرئيسية',
     navEditor: 'المحرر',

@@ -110,12 +110,13 @@ app.post('/api/feedback', async (req, res) => {
       };
     }
 
-    const smtpHost = process.env.SMTP_HOST;
+    const smtpHost = (process.env.SMTP_HOST || '').trim();
     const smtpPort = Number(process.env.SMTP_PORT) || 587;
-    const smtpUser = process.env.SMTP_USER;
-    const smtpPass = process.env.SMTP_PASS;
-    const toEmail = process.env.FEEDBACK_TO_EMAIL;
-    const fromEmail = process.env.FEEDBACK_FROM_EMAIL || smtpUser;
+    const smtpUser = (process.env.SMTP_USER || '').trim();
+    // Strip spaces so pasted Google App Passwords like "abcd efgh ijkl mnop" work cleanly
+    const smtpPass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
+    const toEmail = (process.env.FEEDBACK_TO_EMAIL || '').trim();
+    const fromEmail = (process.env.FEEDBACK_FROM_EMAIL || smtpUser).trim();
 
     if (!smtpHost || !smtpUser || !smtpPass || !toEmail) {
       res.status(503).json({
@@ -164,7 +165,22 @@ app.post('/api/feedback', async (req, res) => {
 
     res.json({ ok: true, sent: true });
   } catch (err) {
-    console.error('[feedback] Failed to send feedback:', err instanceof Error ? err.message : err);
+    const code = (err as { code?: string; responseCode?: number } | null)?.code;
+    const responseCode = (err as { responseCode?: number } | null)?.responseCode;
+    const isAuthError = code === 'EAUTH' || responseCode === 535;
+
+    if (isAuthError) {
+      console.warn('[feedback] SMTP authentication rejected (check SMTP_USER and use a 16-character App Password for Gmail).');
+      res.status(502).json({
+        ok: false,
+        smtpAuthError: true,
+        error:
+          'Email login failed. Double-check SMTP_USER and make sure SMTP_PASS is a 16-character App Password (for Gmail, turn on 2-Step Verification and generate an App Password instead of using your normal password). You can also copy your report below.',
+      });
+      return;
+    }
+
+    console.warn('[feedback] Could not deliver feedback email:', err instanceof Error ? err.message : 'unknown error');
     res.status(500).json({
       ok: false,
       error: 'Could not send feedback right now. Please try again later or copy your message.',

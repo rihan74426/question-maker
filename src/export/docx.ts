@@ -2,6 +2,7 @@ import {
   AlignmentType,
   BorderStyle,
   Document,
+  ImageRun,
   Math as DocxMath,
   MathComponent,
   MathFraction,
@@ -12,19 +13,29 @@ import {
   Packer,
   PageOrientation,
   Paragraph,
+  SectionType,
   Table,
   TableCell,
   TableRow,
+  TabStopType,
   TextRun,
   WidthType,
 } from 'docx';
 import { PAPER_SIZES_MM, PaperQuestion, QuestionPaper, WordFontSettings } from '../types';
 import {
+  formatMarksBadge,
   formatOptionLabel,
   formatQuestionNumber,
+  formatSubItemLabel,
+  resolveMcqCols,
   toLocalDigits,
 } from '../utils/numbering';
-import { calculatePaperTotalMarks, calculateQuestionMarks, downloadBlob, safeFilename } from '../utils/storage';
+import {
+  calculatePaperTotalMarks,
+  calculateQuestionMarks,
+  downloadBlob,
+  safeFilename,
+} from '../utils/storage';
 
 const LATEX_SYMBOLS: Record<string, string> = {
   '\\times': '×',
@@ -67,6 +78,8 @@ const LATEX_SYMBOLS: Record<string, string> = {
   '\\because': '∵',
 };
 
+const ROMAN_LOWER = ['i', 'ii', 'iii', 'iv', 'v', 'vi'];
+
 function mmToTwip(mm: number): number {
   return Math.round((mm / 25.4) * 1440);
 }
@@ -96,7 +109,6 @@ function latexToMathComponents(rawLatex: string): MathComponent[] {
       continue;
     }
 
-    // \frac{num}{den}
     if (s.startsWith('\\frac', i)) {
       i += 5;
       while (s[i] === ' ') i++;
@@ -114,7 +126,6 @@ function latexToMathComponents(rawLatex: string): MathComponent[] {
       continue;
     }
 
-    // \sqrt{rad}
     if (s.startsWith('\\sqrt', i)) {
       i += 5;
       while (s[i] === ' ') i++;
@@ -128,7 +139,6 @@ function latexToMathComponents(rawLatex: string): MathComponent[] {
       continue;
     }
 
-    // Named symbols
     if (s[i] === '\\') {
       const match = s.slice(i).match(/^\\[a-zA-Z]+/);
       if (match) {
@@ -139,7 +149,6 @@ function latexToMathComponents(rawLatex: string): MathComponent[] {
       }
     }
 
-    // Token (single char or braced group)
     let token = '';
     if (s[i] === '{') {
       const [inner, next] = readBracedGroup(s, i);
@@ -150,7 +159,6 @@ function latexToMathComponents(rawLatex: string): MathComponent[] {
       i++;
     }
 
-    // Check superscript / subscript directly attached
     if (s[i] === '^') {
       i++;
       const [sup, next] = readBracedGroup(s, i);
@@ -248,31 +256,113 @@ function borderNone() {
   return { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
 }
 
-function borderThin(color = '475569') {
+function borderThin(color = '334155') {
   return { style: BorderStyle.SINGLE, size: 6, color };
+}
+
+function allBorders(color = '334155') {
+  const b = borderThin(color);
+  return { top: b, bottom: b, left: b, right: b };
+}
+
+async function dataUrlToPngBytes(dataUrl: string): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = dataUrl;
+    });
+    const maxDim = 220;
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const pngUrl = canvas.toDataURL('image/png');
+    const b64 = pngUrl.split(',')[1];
+    if (!b64) return null;
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const displaySize = 54;
+    const dispScale = displaySize / Math.max(canvas.width, canvas.height);
+    return {
+      bytes,
+      width: Math.max(16, Math.round(canvas.width * dispScale)),
+      height: Math.max(16, Math.round(canvas.height * dispScale)),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function exportPaperToDocx(
   paper: QuestionPaper,
-  wordFonts: WordFontSettings
+  wordFonts: WordFontSettings,
+  logoDataUrl?: string
 ): Promise<void> {
-  const sizeMeta = PAPER_SIZES_MM[paper.settings.size];
+  const rawSize = PAPER_SIZES_MM[paper.settings.size];
+  const isLandscape = paper.settings.orientation === 'landscape';
+  const sizeMeta = isLandscape
+    ? { ...rawSize, width: rawSize.height, height: rawSize.width }
+    : rawSize;
   const fontSpec = buildFontSpec(paper, wordFonts);
+  const arFontSpec = {
+    ascii: wordFonts.enFont,
+    hAnsi: wordFonts.enFont,
+    cs: wordFonts.arFont,
+    eastAsia: wordFonts.arFont,
+  };
   const isRtl = paper.settings.paperLang === 'ar';
+  const useBrackets = Boolean(paper.settings.marksBrackets);
+  const useLocal = paper.settings.useLocalDigits !== false;
   const basePt = paper.settings.fontSizePt || 11;
   const halfPt = Math.round(basePt * 2);
   const totalMarks = calculatePaperTotalMarks(paper);
   const lang = paper.settings.paperLang;
+  const marginTwip = mmToTwip(paper.settings.marginMm);
+  const contentWidthTwip = mmToTwip(sizeMeta.width) - 2 * marginTwip;
+  const colWidthTwip =
+    paper.settings.columns === 2
+      ? Math.round((contentWidthTwip - mmToTwip(7)) / 2)
+      : contentWidthTwip;
+  const tabPos =
+    paper.settings.columns === 2 && paper.settings.columnScope === 'questions'
+      ? colWidthTwip
+      : paper.settings.columns === 2
+      ? colWidthTwip
+      : contentWidthTwip;
 
   const headerChildren: (Paragraph | Table)[] = [];
 
-  // Header block
+  if (paper.settings.showLogo && logoDataUrl) {
+    const logoInfo = await dataUrlToPngBytes(logoDataUrl);
+    if (logoInfo) {
+      headerChildren.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 40 },
+          children: [
+            new ImageRun({
+              type: 'png',
+              data: logoInfo.bytes,
+              transformation: { width: logoInfo.width, height: logoInfo.height },
+            }),
+          ],
+        })
+      );
+    }
+  }
+
   if (paper.schoolName.trim()) {
     headerChildren.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
         bidirectional: isRtl,
-        spacing: { after: 40 },
+        spacing: { after: 30 },
         children: [
           new TextRun({
             text: paper.schoolName,
@@ -285,12 +375,29 @@ export async function exportPaperToDocx(
       })
     );
   }
+  if (paper.schoolNameAlt?.trim()) {
+    headerChildren.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        bidirectional: true,
+        spacing: { after: 30 },
+        children: [
+          new TextRun({
+            text: paper.schoolNameAlt,
+            bold: true,
+            size: halfPt + 4,
+            font: { ...fontSpec, cs: wordFonts.arFont, eastAsia: wordFonts.arFont },
+          }),
+        ],
+      })
+    );
+  }
   if (paper.schoolAddress.trim()) {
     headerChildren.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
         bidirectional: isRtl,
-        spacing: { after: 40 },
+        spacing: { after: 30 },
         children: [
           new TextRun({
             text: paper.schoolAddress,
@@ -308,7 +415,7 @@ export async function exportPaperToDocx(
       new Paragraph({
         alignment: AlignmentType.CENTER,
         bidirectional: isRtl,
-        spacing: { after: 80 },
+        spacing: { after: 60 },
         children: [
           new TextRun({
             text: paper.examTitle,
@@ -322,7 +429,6 @@ export async function exportPaperToDocx(
     );
   }
 
-  // Meta row (Class / Subject / Time / Full marks)
   const metaParts = [
     paper.className
       ? `${lang === 'bn' ? 'শ্রেণি' : lang === 'ar' ? 'الصف' : 'Class'}: ${paper.className}`
@@ -338,7 +444,8 @@ export async function exportPaperToDocx(
       : '',
     `${lang === 'bn' ? 'পূর্ণমান' : lang === 'ar' ? 'الدرجة' : 'Full Marks'}: ${toLocalDigits(
       paper.fullMarks || totalMarks,
-      lang
+      lang,
+      useLocal
     )}`,
   ].filter(Boolean);
 
@@ -363,12 +470,11 @@ export async function exportPaperToDocx(
     })
   );
 
-  // Student info boxes
   if (paper.settings.showStudentBox) {
     const cells: TableCell[] = [
       new TableCell({
         width: { size: 45, type: WidthType.PERCENTAGE },
-        borders: { top: borderThin('94A3B8'), bottom: borderThin('94A3B8'), left: borderThin('94A3B8'), right: borderThin('94A3B8') },
+        borders: allBorders('334155'),
         children: [
           new Paragraph({
             bidirectional: isRtl,
@@ -389,7 +495,7 @@ export async function exportPaperToDocx(
       cells.push(
         new TableCell({
           width: { size: 25, type: WidthType.PERCENTAGE },
-          borders: { top: borderThin('94A3B8'), bottom: borderThin('94A3B8'), left: borderThin('94A3B8'), right: borderThin('94A3B8') },
+          borders: allBorders('334155'),
           children: [
             new Paragraph({
               bidirectional: isRtl,
@@ -411,7 +517,7 @@ export async function exportPaperToDocx(
       cells.push(
         new TableCell({
           width: { size: 30, type: WidthType.PERCENTAGE },
-          borders: { top: borderThin('94A3B8'), bottom: borderThin('94A3B8'), left: borderThin('94A3B8'), right: borderThin('94A3B8') },
+          borders: allBorders('334155'),
           children: [
             new Paragraph({
               bidirectional: isRtl,
@@ -462,13 +568,14 @@ export async function exportPaperToDocx(
 
   const addQuestionToDoc = (q: PaperQuestion) => {
     if (q.kind === 'section') {
+      if (paper.settings.restartNumbering) qCounter = 0;
       questionChildren.push(
         new Paragraph({
           alignment: isRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
           bidirectional: isRtl,
           keepNext: true,
           spacing: { before: 160, after: 40 },
-          border: { bottom: borderThin('CBD5E1') },
+          border: { bottom: borderThin('475569') },
           children: [
             new TextRun({
               text: q.text,
@@ -495,33 +602,130 @@ export async function exportPaperToDocx(
       return;
     }
 
+    if (q.kind === 'passage') {
+      if (q.passageTitle?.trim()) {
+        questionChildren.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            bidirectional: isRtl,
+            keepNext: true,
+            spacing: { before: 120, after: 40 },
+            children: [
+              new TextRun({
+                text: q.passageTitle,
+                bold: true,
+                size: halfPt + 1,
+                font: fontSpec,
+                rightToLeft: isRtl,
+              }),
+            ],
+          })
+        );
+      }
+      if (q.text.trim()) {
+        questionChildren.push(
+          new Paragraph({
+            alignment: isRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
+            bidirectional: isRtl,
+            spacing: { before: 40, after: 40 },
+            children: textWithEquationsToChildren(q.text, halfPt, fontSpec, {
+              bold: true,
+              rtl: isRtl,
+            }),
+          })
+        );
+      }
+      if (q.passageBody?.trim()) {
+        questionChildren.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({
+                    borders: allBorders('94A3B8'),
+                    children: q.passageBody.split('\n').map(
+                      (line) =>
+                        new Paragraph({
+                          bidirectional: isRtl,
+                          spacing: { before: 30, after: 30 },
+                          children: textWithEquationsToChildren(line, halfPt - 1, fontSpec, {
+                            rtl: isRtl,
+                          }),
+                        })
+                    ),
+                  }),
+                ],
+              }),
+            ],
+          })
+        );
+      }
+      return;
+    }
+
     qCounter += 1;
+    const qLang = q.lang || lang;
+    const qRtl = qLang === 'ar';
+    const qFontSpec = qLang === 'ar' ? arFontSpec : fontSpec;
     const numLabel = formatQuestionNumber(qCounter - 1, paper.settings.numberingStyle);
     const qMarks = calculateQuestionMarks(q);
+    const markText = formatMarksBadge(qMarks, lang, useBrackets, useLocal);
+    const subStyle =
+      q.subStyle ?? (qLang === 'bn' ? 'bn-paren' : qLang === 'ar' ? 'ar-alpha' : 'en-paren');
+
+    if (q.kind === 'mcq' && q.stem?.trim()) {
+      questionChildren.push(
+        new Paragraph({
+          alignment: qRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
+          bidirectional: qRtl,
+          spacing: { before: 80, after: 30 },
+          border: allBorders('CBD5E1'),
+          children: textWithEquationsToChildren(q.stem, halfPt - 1, qFontSpec, { rtl: qRtl }),
+        })
+      );
+    }
 
     questionChildren.push(
       new Paragraph({
-        alignment: isRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
-        bidirectional: isRtl,
+        alignment: qRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
+        bidirectional: qRtl,
+        indent: { left: 380, hanging: 380 },
         spacing: { before: 100, after: 40 },
+        tabStops: [{ type: TabStopType.RIGHT, position: tabPos }],
+        keepNext: q.kind === 'mcq' || q.kind === 'cq' || q.kind === 'grid' || q.kind === 'table',
         children: [
-          new TextRun({
-            text: `${numLabel} `,
-            bold: true,
-            size: halfPt,
-            font: fontSpec,
-            rightToLeft: isRtl,
-          }),
-          ...textWithEquationsToChildren(q.text, halfPt, fontSpec, { rtl: isRtl }),
-          ...(qMarks > 0
+          ...(numLabel
             ? [
                 new TextRun({
-                  text: `  [${toLocalDigits(qMarks, lang)}]`,
+                  text: `${numLabel} `,
                   bold: true,
-                  size: halfPt - 2,
+                  size: halfPt,
+                  font: qFontSpec,
+                  rightToLeft: qRtl,
+                }),
+              ]
+            : []),
+          ...textWithEquationsToChildren(q.text, halfPt, qFontSpec, { rtl: qRtl }),
+          ...(q.choiceNote?.trim()
+            ? [
+                new TextRun({
+                  text: ` ${q.choiceNote}`,
+                  size: halfPt - 1,
+                  font: qFontSpec,
+                  color: '334155',
+                  rightToLeft: qRtl,
+                }),
+              ]
+            : []),
+          ...(qMarks > 0 && q.kind !== 'cq'
+            ? [
+                new TextRun({
+                  text: `\t${markText}`,
+                  bold: true,
+                  size: halfPt - 1,
                   font: fontSpec,
-                  color: '475569',
-                  rightToLeft: isRtl,
+                  color: '111827',
                 }),
               ]
             : []),
@@ -529,8 +733,56 @@ export async function exportPaperToDocx(
       })
     );
 
+    // MCQ multi-statements
+    if (q.kind === 'mcq' && q.statements && q.statements.length > 0) {
+      q.statements.forEach((st, idx) => {
+        questionChildren.push(
+          new Paragraph({
+            alignment: isRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
+            bidirectional: isRtl,
+            indent: { left: 320 },
+            spacing: { before: 10, after: 10 },
+            children: [
+              new TextRun({
+                text: `${ROMAN_LOWER[idx] ?? idx + 1}) `,
+                bold: true,
+                size: halfPt - 1,
+                font: fontSpec,
+                rightToLeft: isRtl,
+              }),
+              ...textWithEquationsToChildren(st, halfPt - 1, fontSpec, { rtl: isRtl }),
+            ],
+          })
+        );
+      });
+      if (q.statementPrompt?.trim()) {
+        questionChildren.push(
+          new Paragraph({
+            alignment: isRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
+            bidirectional: isRtl,
+            indent: { left: 320 },
+            spacing: { before: 10, after: 20 },
+            children: [
+              new TextRun({
+                text: q.statementPrompt,
+                bold: true,
+                size: halfPt - 1,
+                font: fontSpec,
+                rightToLeft: isRtl,
+              }),
+            ],
+          })
+        );
+      }
+    }
+
     if (q.kind === 'mcq' && q.options && q.options.length > 0) {
-      const cols = q.mcqCols === 4 ? 4 : q.mcqCols === 1 ? 1 : 2;
+      const cols = resolveMcqCols(
+        q.options,
+        q.mcqCols,
+        paper.settings.mcqColsDefault,
+        paper.settings.columns
+      );
       const rows: TableRow[] = [];
       for (let i = 0; i < q.options.length; i += cols) {
         const slice = q.options.slice(i, i + cols);
@@ -549,19 +801,19 @@ export async function exportPaperToDocx(
                 },
                 children: [
                   new Paragraph({
-                    bidirectional: isRtl,
+                    bidirectional: qRtl,
                     spacing: { before: 15, after: 15 },
                     children: opt
                       ? [
                           new TextRun({
-                            text: `${formatOptionLabel(actualIdx, lang)} `,
+                            text: `${formatOptionLabel(actualIdx, qLang)} `,
                             bold: true,
                             size: halfPt - 1,
-                            font: fontSpec,
-                            rightToLeft: isRtl,
+                            font: qFontSpec,
+                            rightToLeft: qRtl,
                           }),
-                          ...textWithEquationsToChildren(opt, halfPt - 1, fontSpec, {
-                            rtl: isRtl,
+                          ...textWithEquationsToChildren(opt, halfPt - 1, qFontSpec, {
+                            rtl: qRtl,
                           }),
                         ]
                       : [],
@@ -575,9 +827,132 @@ export async function exportPaperToDocx(
       questionChildren.push(
         new Table({
           width: { size: 100, type: WidthType.PERCENTAGE },
+          indent: { size: 380, type: WidthType.DXA },
           rows,
         })
       );
+    }
+
+    if (q.kind === 'group') {
+      if (q.wordList?.trim()) {
+        const p = new Paragraph({
+          alignment: q.wordListBoxed ? AlignmentType.CENTER : isRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
+          bidirectional: isRtl,
+          spacing: { before: 40, after: 60 },
+          indent: q.wordListBoxed ? undefined : { left: 320 },
+          children: [
+            new TextRun({
+              text: q.wordList,
+              size: halfPt - 1,
+              font: fontSpec,
+              rightToLeft: isRtl,
+            }),
+          ],
+        });
+        if (q.wordListBoxed) {
+          questionChildren.push(
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              rows: [
+                new TableRow({
+                  children: [
+                    new TableCell({
+                      borders: allBorders('1E293B'),
+                      children: [p],
+                    }),
+                  ],
+                }),
+              ],
+            })
+          );
+        } else {
+          questionChildren.push(p);
+        }
+      }
+
+      if (q.subItems && q.subItems.length > 0) {
+        const cols = q.subCols === 3 ? 3 : q.subCols === 2 ? 2 : 1;
+        if (cols === 1) {
+          q.subItems.forEach((item, idx) => {
+            questionChildren.push(
+              new Paragraph({
+                alignment: isRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
+                bidirectional: isRtl,
+                indent: { left: 320 },
+                spacing: { before: 15, after: 15 },
+                children: [
+                  new TextRun({
+                    text: `${formatSubItemLabel(idx, subStyle)} `,
+                    bold: true,
+                    size: halfPt - 1,
+                    font: fontSpec,
+                    rightToLeft: isRtl,
+                  }),
+                  ...textWithEquationsToChildren(item.text, halfPt - 1, fontSpec, { rtl: isRtl }),
+                  ...(item.marks && item.marks > 0
+                    ? [
+                        new TextRun({
+                          text: `   ${formatMarksBadge(item.marks, lang, useBrackets)}`,
+                          size: halfPt - 2,
+                          font: fontSpec,
+                          color: '334155',
+                        }),
+                      ]
+                    : []),
+                ],
+              })
+            );
+          });
+        } else {
+          const rows: TableRow[] = [];
+          for (let i = 0; i < q.subItems.length; i += cols) {
+            const slice = q.subItems.slice(i, i + cols);
+            rows.push(
+              new TableRow({
+                children: Array.from({ length: cols }).map((_, cIdx) => {
+                  const item = slice[cIdx];
+                  const actualIdx = i + cIdx;
+                  return new TableCell({
+                    width: { size: Math.floor(100 / cols), type: WidthType.PERCENTAGE },
+                    borders: {
+                      top: borderNone(),
+                      bottom: borderNone(),
+                      left: borderNone(),
+                      right: borderNone(),
+                    },
+                    children: [
+                      new Paragraph({
+                        bidirectional: isRtl,
+                        spacing: { before: 15, after: 15 },
+                        children: item
+                          ? [
+                              new TextRun({
+                                text: `${formatSubItemLabel(actualIdx, subStyle)} `,
+                                bold: true,
+                                size: halfPt - 1,
+                                font: fontSpec,
+                                rightToLeft: isRtl,
+                              }),
+                              ...textWithEquationsToChildren(item.text, halfPt - 1, fontSpec, {
+                                rtl: isRtl,
+                              }),
+                            ]
+                          : [],
+                      }),
+                    ],
+                  });
+                }),
+              })
+            );
+          }
+          questionChildren.push(
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              rows,
+            })
+          );
+        }
+      }
     }
 
     if (q.kind === 'cq' && q.parts && q.parts.length > 0) {
@@ -600,15 +975,189 @@ export async function exportPaperToDocx(
                 rtl: isRtl,
               }),
               new TextRun({
-                text: `  [${toLocalDigits(part.marks, lang)}]`,
+                text: `   ${formatMarksBadge(part.marks, lang, useBrackets)}`,
                 size: halfPt - 2,
                 font: fontSpec,
-                color: '475569',
+                color: '334155',
               }),
             ],
           })
         );
       }
+    }
+
+    if (q.kind === 'grid') {
+      const mode = q.gridMode || 'empty';
+      const cols = Math.max(1, Math.min(10, q.gridCols || 5));
+      const rowsCount = Math.max(1, Math.min(6, q.gridRows || 1));
+      const cells = q.gridCells || [];
+      if (mode === 'arrange' && q.gridArrangeText?.trim()) {
+        questionChildren.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 60, after: 60 },
+            children: [
+              new TextRun({
+                text: q.gridArrangeText,
+                bold: true,
+                size: halfPt + 2,
+                font: fontSpec,
+              }),
+            ],
+          })
+        );
+      }
+      const totalCells =
+        mode === 'fill' || mode === 'label-eq'
+          ? Math.max(cols * rowsCount, cells.length)
+          : cols * rowsCount;
+      const actualRows = Math.ceil(totalCells / cols);
+      const tRows: TableRow[] = [];
+      for (let r = 0; r < actualRows; r++) {
+        tRows.push(
+          new TableRow({
+            children: Array.from({ length: cols }).map((_, c) => {
+              const idx = r * cols + c;
+              const txt =
+                mode === 'empty' || mode === 'arrange' ? ' ' : cells[idx] ?? ' ';
+              return new TableCell({
+                width: { size: Math.floor(100 / cols), type: WidthType.PERCENTAGE },
+                borders: allBorders('111827'),
+                children: [
+                  new Paragraph({
+                    alignment: mode === 'label-eq' ? AlignmentType.LEFT : AlignmentType.CENTER,
+                    spacing: { before: 160, after: 160 },
+                    children: [
+                      new TextRun({
+                        text: txt || ' ',
+                        size: halfPt + 2,
+                        font: fontSpec,
+                      }),
+                    ],
+                  }),
+                ],
+              });
+            }),
+          })
+        );
+      }
+      questionChildren.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: tRows,
+        })
+      );
+    }
+
+    if (q.kind === 'table') {
+      const tRows: TableRow[] = [];
+      if (q.tableHeaders && q.tableHeaders.some((h) => h.trim())) {
+        tRows.push(
+          new TableRow({
+            children: q.tableHeaders.map(
+              (h) =>
+                new TableCell({
+                  borders: allBorders('1E293B'),
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      spacing: { before: 40, after: 40 },
+                      children: [
+                        new TextRun({
+                          text: h,
+                          bold: true,
+                          size: halfPt - 1,
+                          font: fontSpec,
+                        }),
+                      ],
+                    }),
+                  ],
+                })
+            ),
+          })
+        );
+      }
+      (q.tableRows || []).forEach((row) => {
+        tRows.push(
+          new TableRow({
+            children: row.map(
+              (cell) =>
+                new TableCell({
+                  borders: allBorders('1E293B'),
+                  children: [
+                    new Paragraph({
+                      alignment: q.tableCompact ? AlignmentType.CENTER : AlignmentType.LEFT,
+                      spacing: { before: 30, after: 30 },
+                      children: textWithEquationsToChildren(cell, halfPt - 1, fontSpec, {
+                        rtl: isRtl,
+                      }),
+                    }),
+                  ],
+                })
+            ),
+          })
+        );
+      });
+      if (tRows.length > 0) {
+        questionChildren.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: tRows,
+          })
+        );
+      }
+    }
+
+    if (q.kind === 'drawing' && q.drawings && q.drawings.length > 0) {
+      const rows: TableRow[] = [];
+      for (let i = 0; i < q.drawings.length; i += 2) {
+        const pair = [q.drawings[i], q.drawings[i + 1]];
+        rows.push(
+          new TableRow({
+            children: pair.map((item, cIdx) => {
+              const actualIdx = i + cIdx;
+              return new TableCell({
+                width: { size: 50, type: WidthType.PERCENTAGE },
+                borders: item ? allBorders('94A3B8') : { top: borderNone(), bottom: borderNone(), left: borderNone(), right: borderNone() },
+                children: item
+                  ? [
+                      new Paragraph({
+                        alignment: AlignmentType.LEFT,
+                        spacing: { before: 40, after: 200 },
+                        children: [
+                          new TextRun({
+                            text: `${formatSubItemLabel(actualIdx, subStyle)} [${item.shape}]`,
+                            size: halfPt - 2,
+                            color: '64748B',
+                            font: fontSpec,
+                          }),
+                        ],
+                      }),
+                      new Paragraph({
+                        alignment: AlignmentType.CENTER,
+                        spacing: { before: 180, after: 60 },
+                        children: [
+                          new TextRun({
+                            text: item.caption,
+                            bold: true,
+                            size: halfPt - 1,
+                            font: fontSpec,
+                          }),
+                        ],
+                      }),
+                    ]
+                  : [new Paragraph({ children: [] })],
+              });
+            }),
+          })
+        );
+      }
+      questionChildren.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows,
+        })
+      );
     }
 
     if (q.kind === 'short' && q.lines && q.lines > 0) {
@@ -635,12 +1184,7 @@ export async function exportPaperToDocx(
               const showTrace = r === 0 && traceChars[c];
               return new TableCell({
                 width: { size: Math.floor(100 / cols), type: WidthType.PERCENTAGE },
-                borders: {
-                  top: borderThin('64748B'),
-                  bottom: borderThin('64748B'),
-                  left: borderThin('64748B'),
-                  right: borderThin('64748B'),
-                },
+                borders: allBorders('64748B'),
                 children: [
                   new Paragraph({
                     alignment: AlignmentType.CENTER,
@@ -671,7 +1215,7 @@ export async function exportPaperToDocx(
 
   paper.questions.forEach(addQuestionToDoc);
 
-  // Optional Answer Key section on next page
+  // Optional Answer Key section
   const mcqItems = paper.questions.filter((q) => q.kind === 'mcq');
   const answerKeyChildren: Paragraph[] = [];
   if (paper.settings.showAnswerKeyPage && mcqItems.length > 0) {
@@ -697,7 +1241,7 @@ export async function exportPaperToDocx(
     );
     let idx = 0;
     for (const q of paper.questions) {
-      if (q.kind === 'section') continue;
+      if (q.kind === 'section' || q.kind === 'passage') continue;
       idx += 1;
       if (q.kind === 'mcq') {
         const ansIdx = q.answerIndex ?? 0;
@@ -726,16 +1270,17 @@ export async function exportPaperToDocx(
   }
 
   const pageSize = {
-    width: mmToTwip(sizeMeta.width),
-    height: mmToTwip(sizeMeta.height),
-    orientation: PageOrientation.PORTRAIT,
+    width: mmToTwip(rawSize.width),
+    height: mmToTwip(rawSize.height),
+    orientation: isLandscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
   };
   const margins = {
-    top: mmToTwip(paper.settings.marginMm),
-    right: mmToTwip(paper.settings.marginMm),
-    bottom: mmToTwip(paper.settings.marginMm),
-    left: mmToTwip(paper.settings.marginMm),
+    top: marginTwip,
+    right: marginTwip,
+    bottom: marginTwip,
+    left: marginTwip,
   };
+  const separateRule = paper.settings.columnRule !== false;
 
   const doc = new Document({
     sections:
@@ -747,8 +1292,9 @@ export async function exportPaperToDocx(
             },
             {
               properties: {
+                type: SectionType.CONTINUOUS,
                 page: { size: pageSize, margin: margins },
-                column: { count: 2, space: mmToTwip(7), separate: true },
+                column: { count: 2, space: mmToTwip(7), separate: separateRule },
               },
               children: questionChildren,
             },
@@ -766,7 +1312,7 @@ export async function exportPaperToDocx(
               properties: {
                 page: { size: pageSize, margin: margins },
                 ...(paper.settings.columns === 2
-                  ? { column: { count: 2, space: mmToTwip(7), separate: true } }
+                  ? { column: { count: 2, space: mmToTwip(7), separate: separateRule } }
                   : {}),
               },
               children: [...headerChildren, ...questionChildren, ...answerKeyChildren],

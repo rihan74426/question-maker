@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="utf-8">
+<title>Question Paper Maker</title>
+<meta name="claude:search" content="A question paper maker for schools and madrasas. Pick paper size and a header template, add school, exam, class, subject, time and marks, then build MCQ, CQ, short and fill-in questions with drag-and-drop ordering, numbering styles and optional AI-written questions by class, topic and difficulty. Prints to PDF. Bangla, English and Arabic.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600&family=Noto+Serif+Bengali:wght@400;700&family=Noto+Naskh+Arabic:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.js"></script>
+<style id="pg"></style>
+<style>
+:root{--bg:#e9edf2;--pn:#fff;--ink:#17202c;--mu:#5b6776;--ln:#d3dae3;--ac:#274690;--acs:#e6ecfa;--ok:#157347;--wr:#a15c00;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#10151c;--pn:#1a222d;--ink:#e6ebf2;--mu:#98a5b6;--ln:#2e3947;--ac:#8fb0ff;--acs:#223152;--ok:#5fd08f;--wr:#f0b45a}}
+:root[data-theme=dark]{--bg:#10151c;--pn:#1a222d;--ink:#e6ebf2;--mu:#98a5b6;--ln:#2e3947;--ac:#8fb0ff;--acs:#223152;--ok:#5fd08f;--wr:#f0b45a}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font-family:'Hind Siliguri',system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:14px}
+.app{display:grid;grid-template-columns:min(430px,100%) 1fr;grid-template-rows:minmax(0,1fr);height:100%}
+.nv{display:none}
+.ed{background:var(--pn);border-inline-end:1px solid var(--ln);overflow:auto;padding:0 16px 40px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 0 8px;position:sticky;top:0;background:var(--pn);z-index:2}
+.top b{font-size:16px;font-weight:600}
+.chip{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--acs);white-space:nowrap}
+.chip.ok{color:var(--ok)}.chip.wr{color:var(--wr)}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--ln);margin-bottom:6px}
+.tabs button{flex:1;background:none;border:0;border-bottom:2px solid transparent;padding:8px 4px;font:inherit;color:var(--mu);cursor:pointer}
+.tabs button.on{color:var(--ac);border-color:var(--ac);font-weight:600}
+.f{display:grid;gap:3px;margin:9px 0;font-size:13px;color:var(--mu)}
+.f.c{display:flex;align-items:center;gap:8px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--pn);border:1px solid var(--ln);border-radius:6px;padding:6px 8px;width:100%;min-width:0}
+input[type=checkbox]{width:auto}
+:is(input,select,textarea,button):focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+button{font:inherit;color:var(--ink);background:var(--pn);border:1px solid var(--ln);border-radius:6px;padding:5px 9px;cursor:pointer}
+button.p{background:var(--ac);color:var(--pn);border-color:var(--ac);font-weight:600}
+button:disabled{opacity:.5}
+.note{font-size:12.5px;color:var(--mu);background:var(--acs);padding:9px 11px;border-radius:8px;margin-top:14px;line-height:1.5}
+.card{border:1px solid var(--ln);border-radius:8px;padding:9px;margin:8px 0}
+.card.over{border-color:var(--ac);background:var(--acs)}
+.ch{display:flex;align-items:center;gap:5px;margin-bottom:6px}.ch select{width:auto;padding:3px 4px;font-size:12px}.ch button{padding:1px 7px}
+.sp{flex:1}.h{cursor:grab;color:var(--mu);font-size:18px;padding:0 4px;user-select:none}
+.card textarea{resize:vertical}.card input{margin-top:5px}
+.pr{display:flex;gap:5px}.pr input:first-child{flex:1}.pr .sm{width:62px}
+.mk2{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;color:var(--mu)}.mk2 input{width:70px;margin:0}
+.add{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.mu{color:var(--mu)}
+.pv{overflow:auto;padding:16px}
+.paper{background:#fff;color:#000;font-family:'Noto Serif Bengali',serif;font-size:var(--fs);line-height:1.6;width:var(--pw);min-height:var(--ph);padding:var(--m);margin:0 auto;box-shadow:0 2px 18px rgba(0,0,0,.2)}
+.hd{position:relative;display:flex;align-items:center;justify-content:center;text-align:center;gap:1em}
+.hd img{position:absolute;inset-inline-start:0;top:0;height:5em;max-width:5em;object-fit:contain}
+.hd h1{font-size:1.5em;margin:0;line-height:1.3}
+.ar2,.ar{font-family:'Noto Naskh Arabic',serif}.ar2{font-size:1.25em;font-weight:700}
+.mr{display:flex;justify-content:space-between;margin:.6em 0;font-weight:700}
+.nm{display:grid;grid-template-columns:3fr 1fr 1.4fr;border:1px solid #000;margin:.5em 0 .8em}
+.nm span{padding:.3em .5em;border-inline-end:1px solid #000}.nm span:last-child{border:0}
+.t-simple .hd img{display:none}
+.t-compact .hd{text-align:start;justify-content:flex-start}.t-compact .hc{display:flex;flex-wrap:wrap;gap:0 1.3em}.t-compact h1{flex-basis:100%}.t-compact .hd img{position:static}
+.sec{display:flex;justify-content:space-between;gap:1em;font-weight:700;margin:1em 0 .3em;break-after:avoid}
+.q{display:flex;gap:.5em;margin:.45em 0;break-inside:avoid}
+.no{min-width:1.7em;flex:none}.bd{flex:1;min-width:0}.mk{flex:none;margin-inline-start:auto;font-weight:700}
+.opts{display:grid;gap:.1em 1.2em;margin-top:.15em}.opts.o4{grid-template-columns:repeat(4,minmax(0,1fr))}.opts.o2{grid-template-columns:repeat(2,minmax(0,1fr))}.opts.o1{grid-template-columns:minmax(0,1fr)}.opts span{overflow-wrap:anywhere}.qs{column-count:var(--pc);column-gap:8mm}.qs.rule{column-rule:1px solid #000}.row3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.th{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.th img{height:56px;border-radius:4px;border:1px solid var(--ln)}.card input.ok{border-color:var(--ok)}.qa{background:var(--acs);border:1px solid var(--ln);border-radius:10px;padding:10px;margin:6px 0 4px}.qa textarea{font-size:15px}.ar2b{display:flex;gap:6px;margin-top:6px}.ar2b .p{flex:1;min-height:42px}.chips{display:flex;gap:6px;overflow-x:auto;padding:6px 0 2px}.chips button{white-space:nowrap;font-size:12.5px;border-radius:99px}.mb{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 2px;position:sticky;top:48px;background:var(--pn);z-index:1;padding:4px 0}.mb button{min-width:34px;padding:3px 6px}math{font-size:1.12em}.pb{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin:0 auto 10px}.pb .p{min-height:44px;padding:8px 18px;font-size:15px}#ph2{max-width:560px;margin:0 auto 12px}.paper.wc{column-count:var(--pc);column-gap:8mm}.paper.wc.rule{column-rule:1px solid #000}.paper.wc .qs{column-count:1;column-rule:0}.bx{display:flex;flex-wrap:wrap;margin:.3em 0}.bx i{border:1px solid #000;margin:0 -1px -1px 0;min-width:2.6em;height:2.6em;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:1.3em;padding:0 .2em}#tour{position:fixed;inset:auto 0 0 0;z-index:50;padding:10px;pointer-events:none}.tc{pointer-events:auto;max-width:460px;margin:0 auto;background:var(--pn);border:2px solid var(--ac);border-radius:12px;padding:12px;box-shadow:0 6px 30px rgba(0,0,0,.35)}.tc p{margin:6px 0}.tr{display:flex;align-items:center;justify-content:space-between;gap:8px}.tl{border:0;background:none;color:var(--mu);text-decoration:underline;padding:4px 0}.tg{outline:3px solid #f2b84b;outline-offset:2px;border-radius:6px;position:relative;z-index:5}.top button{padding:2px 10px;border-radius:99px}.paper[dir=rtl]{font-family:'Noto Naskh Arabic','Noto Serif Bengali',serif;font-size:calc(var(--fs)*1.1)}@media(max-width:860px){input,select,textarea{font-size:16px}button{min-height:38px}}
+.pt{display:flex;gap:.4em;margin:.15em 0}
+@media(max-width:860px){.app{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.nv{display:flex;gap:6px;padding:8px;background:var(--pn);border-bottom:1px solid var(--ln)}.nv button{flex:1}.nv .on{background:var(--ac);color:var(--pn)}.app[data-v=pv] .ed,.app[data-v=ed] .pv{display:none}.pv{padding:8px}}
+@media print{html,body{height:auto;background:#fff}.app{display:block;height:auto}.ed,.nv,.pb,#ph2,#tour{display:none!important}.app .pv{display:block!important}.pv{overflow:visible;padding:0}.paper{box-shadow:none;width:auto;min-height:0;padding:0;zoom:1!important}}
+</style></head><body>
+<div class="app" id="app" data-v="ed">
+<nav class="nv"><button data-v="ed" class="on">Edit</button><button data-v="pv">Preview</button></nav>
+<aside class="ed">
+<div class="top"><b>Question paper maker</b><button id="tb" title="ট্যুর">?</button><span id="tot" class="chip"></span></div>
+<div class="qa"><b>What do you need?</b>
+<textarea id="qt" rows="2" dir="auto" placeholder="Write in Bangla or English. Example: Class 6 math, fractions, 5 MCQ and 2 CQ, easy"></textarea>
+<div class="chips" id="ch"><button data-q="৬ষ্ঠ শ্রেণি গণিত ভগ্নাংশ ৫টি MCQ ২টি CQ সহজ">ভগ্নাংশ MCQ+CQ</button><button data-q="Class 9 math quadratic equations 4 short questions hard">Quadratic eq</button><button data-q="Full paper Class 5 Bangla 100 marks">Full paper</button><button data-q="৩য় শ্রেণি বিজ্ঞান ১০টি MCQ মাঝারি">বিজ্ঞান MCQ</button></div>
+<div class="ar2b"><button id="mic" hidden title="Speak">🎤</button><button class="p" id="qg">Make questions</button><button id="ud" hidden>Undo</button></div>
+<p id="qs2" class="mu" style="margin:6px 0 0"></p></div>
+<div class="tabs"><button data-t="n" class="on">প্যাটার্ন</button><button data-t="p">Paper</button><button data-t="h">Header</button><button data-t="q">Questions</button><button data-t="o">Photo</button></div>
+
+<section data-p="n">
+<p class="mu">শ্রেণি ও বিষয় লিখুন। স্কুলের নিয়মে পুরো প্রশ্নপত্র নিজে সাজবে।</p>
+<div class="row"><label class="f">শ্রেণি<input id="nc" value="৪র্থ শ্রেণি"></label><label class="f">বিষয়<input id="ns" value="বাংলা"></label></div>
+<label class="f">অধ্যায় বা টপিক (ফাঁকা থাকলে পুরো সিলেবাস)<input id="nt"></label>
+<label class="f">প্যাটার্ন<select id="np"></select></label>
+<div class="note" id="npv"></div>
+<button class="p" id="nb2" style="margin-top:10px;width:100%">সম্পূর্ণ প্রশ্নপত্র বানাও</button>
+<p id="nst" class="mu"></p>
+</section>
+<section data-p="p" hidden>
+<label class="f">Header template<select data-b="l.tpl"><option value="madrasa">Madrasa (logo, Arabic line, name box)</option><option value="simple">Simple centered</option><option value="compact">Compact left-aligned</option></select></label>
+<div class="row"><label class="f">Paper size<select data-b="l.size"><option>A4</option><option>A5</option><option>B5</option><option>Legal</option></select></label>
+<label class="f">Orientation<select data-b="l.ori"><option value="p">Portrait</option><option value="l">Landscape</option></select></label></div>
+<div class="row"><label class="f">Margin (mm)<input type="number" min="5" max="40" data-b="l.mg"></label>
+<label class="f">Font size (pt)<input type="number" min="9" max="18" step="0.5" data-b="l.fs"></label></div>
+<div class="row"><label class="f">Paper language<select data-b="l.lang"><option value="bn">বাংলা</option><option value="en">English</option><option value="ar">العربية</option></select></label>
+<label class="f">Question numbering<select data-b="l.num"><option value="bn">১। ২। ৩।</option><option value="en">1. 2. 3.</option><option value="bl">ক। খ। গ।</option><option value="ab">(a) (b) (c)</option><option value="bu">• bullet</option><option value="ar">١- ٢- ٣-</option><option value="al">أ- ب- ج-</option><option value="no">None</option></select></label></div>
+<div class="row"><label class="f">MCQ options<select data-b="l.cols"><option value="auto">Auto (fits the text)</option><option value="4">4 in a row</option><option value="2">2 columns</option><option value="1">1 per line</option></select></label><label class="f">Page columns<select data-b="l.pc"><option value="1">1 column</option><option value="2">2 columns</option></select></label></div><label class="f">কলামের এলাকা<select data-b="l.pcw"><option value="q">শুধু প্রশ্নের অংশ</option><option value="a">পুরো পাতা (হেডারসহ)</option></select></label><label class="f c"><input type="checkbox" data-b="l.rule"> Line between page columns</label>
+<label class="f c"><input type="checkbox" data-b="l.rs"> Restart numbering at each section</label>
+<label class="f c"><input type="checkbox" data-b="l.bd"> Use Bangla digits</label>
+<label class="f c"><input type="checkbox" data-b="l.nb"> Show name, roll and marks box</label>
+<div class="note">PDF করতে প্রিভিউর উপরের “PDF সেভ / প্রিন্ট” বোতাম চাপুন। কাগজের মাপ ও মার্জিন অনুযায়ী পাতা ভাগ হবে, আর প্রতিটি প্রশ্ন এক পাতায় একসাথে থাকবে।</div>
+</section>
+
+<section data-p="h" hidden>
+<label class="f">School name<input data-b="m.school"></label>
+<label class="f">Second line (Arabic or English)<input data-b="m.school2" dir="auto"></label>
+<label class="f">Exam name<input data-b="m.exam"></label>
+<div class="row"><label class="f">Class<input data-b="m.cls"></label><label class="f">Subject<input data-b="m.sub"></label></div>
+<div class="row"><label class="f">Time<input data-b="m.time"></label><label class="f">Full marks<input type="number" data-b="m.marks"></label></div>
+<div class="f">নামের সারি (পরীক্ষার্থীর তথ্য)<label class="f c"><input type="checkbox" data-b="l.nn"> নামের ঘর</label><label class="f c"><input type="checkbox" data-b="l.nr"> রোলের ঘর</label><label class="f c"><input type="checkbox" data-b="l.no"> প্রাপ্ত নম্বরের ঘর</label><span class="mu">যে ঘর লাগবে না তার টিক তুলে দিন। সব বাদ দিলে সারিটি থাকবে না।</span></div><div class="f">School logo<div class="row"><input type="file" id="lg" accept="image/*"><button id="lgx">Remove logo</button></div></div>
+</section>
+
+<section data-p="q" hidden>
+<div class="mb" id="mb"></div><div class="mu" style="font-size:12px">Tap inside a question, then tap a symbol. Maths goes between $ signs.</div><div class="add" id="add"><button data-n="sec">+ Section</button><button data-n="mcq">+ MCQ</button><button data-n="cq">+ CQ</button><button data-n="short">+ Short</button><button data-n="fill">+ Fill in</button><button data-n="box">+ লেখার ঘর</button><button data-n="clr">Clear all</button></div>
+<div id="ql"></div>
+</section>
+
+<section data-p="a" hidden>
+<div class="row"><label class="f">Class<input id="ac" value="Class 4"></label><label class="f">Subject<input id="as" value="Bangla"></label></div>
+<label class="f">Chapter or topic<input id="at" placeholder="e.g. Sundarban, Salat, fractions"></label>
+<div class="row"><label class="f">Question type<select id="ay"><option value="mcq">MCQ</option><option value="cq">CQ (creative)</option><option value="short">Short answer</option><option value="fill">Fill in the blanks</option></select></label>
+<label class="f">How many<input id="an" type="number" min="1" max="20" value="5"></label></div>
+<div class="row"><label class="f">Difficulty<select id="ad"><option>easy</option><option selected>medium</option><option>hard</option><option>mixed</option></select></label>
+<label class="f">Language<select id="al"><option value="bn">বাংলা</option><option value="en">English</option><option value="ar">العربية</option></select></label></div>
+<label class="f">Marks per short or fill question<input id="am" type="number" value="2"></label>
+<label class="f">Extra instructions (optional)<textarea id="ax" rows="2" placeholder="e.g. follow the NCTB textbook, avoid yes/no questions"></textarea></label>
+<button class="p" id="go">Generate questions</button>
+<p id="st" class="mu"></p>
+<div class="note">Generated questions are added to the end of your paper. Always read and fix them in the Questions tab before printing.</div>
+</section>
+<section data-p="o" hidden>
+<div class="f">Photos of the chapter (up to 6 pages, in order)<input type="file" id="ph" accept="image/*" multiple></div>
+<div class="th" id="th"></div>
+<button class="p" id="rd">1. Read the text from the photos</button>
+<label class="f">Text found. Fix any mistakes, or paste your own text.<textarea id="tx" rows="9" dir="auto"></textarea></label>
+<div class="row"><label class="f">Class<input id="pcl" value="৪র্থ শ্রেণি"></label><label class="f">Subject<input id="psb" value="বাংলা"></label></div>
+<div class="row3"><label class="f">MCQ<input id="pnm" type="number" min="0" max="20" value="5"></label><label class="f">CQ<input id="pnc" type="number" min="0" max="5" value="1"></label><label class="f">Short<input id="pns" type="number" min="0" max="10" value="3"></label></div>
+<div class="row"><label class="f">Difficulty<select id="pdf"><option>easy</option><option selected>medium</option><option>hard</option><option>mixed</option></select></label><label class="f">Question language<select id="plg"><option value="bn">বাংলা</option><option value="en">English</option><option value="ar">العربية</option></select></label></div>
+<label class="f c"><input type="checkbox" id="phd" checked> Add a heading before each question type</label>
+<button class="p" id="og">2. Make questions from this text</button>
+<p id="pst" class="mu"></p>
+<div class="note">Tip: photograph one page at a time, flat and well lit. Check the text above before generating, because the questions are only as good as the text.</div>
+</section>
+</aside>
+<main class="pv"><div class="pb"><button class="p" id="dw" hidden>📝 Word (.docx)</button><button class="p" id="dl" hidden>⬇ ফাইল ডাউনলোড</button><button class="p" id="pdf">📄 PDF সেভ / প্রিন্ট</button></div><div class="note" id="ph2" hidden>প্রিন্ট জানালা না খুললে: Claude-এ এই পাতার উপরের মেনু থেকে <b>Export → PDF</b> চাপুন। অথবা ফাইলটি ডাউনলোড করে ব্রাউজারে খুলুন, তারপর Ctrl+P (ফোনে: শেয়ার → প্রিন্ট) দিয়ে “Save as PDF” করুন।</div><div class="paper" id="P"></div></main><div id="tour" hidden><div class="tc"><b id="t1"></b><p id="t2"></p><div class="tr"><button id="tp">আগের</button><span id="td" class="mu"></span><button class="p" id="tn">পরের</button></div><button class="tl" id="tx2">ট্যুর বাদ দিন</button></div></div>
+</div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const E=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const T=s=>{s=String(s??'');let o='',i=0,m;const re=/\$([^$]+)\$/g,X=t=>E(t).replace(/\n/g,'<br>');while(m=re.exec(s)){o+=X(s.slice(i,m.index))+(window.katex?katex.renderToString(m[1],{output:'mathml',throwOnError:false}):E(m[0]));i=re.lastIndex}return o+X(s.slice(i))};
+const DEF={m:{school:'আত্-তালিমুন নববী আলিম মাদ্রাসা',school2:'مدرسة التعليم النبوى العالم',exam:'২য় সাময়িক পরীক্ষা ২০২৬',cls:'৪র্থ',sub:'বাংলা',time:'২ ঘণ্টা ৩০ মিনিট',marks:100,logo:''},
+l:{tpl:'madrasa',size:'A4',ori:'p',mg:15,fs:12,num:'bn',rs:false,bd:true,cols:'auto',pc:1,pcw:'q',nn:true,nr:true,no:true,rule:true,lang:'bn',nb:true},
+qs:[{type:'sec',text:'সঠিক উত্তর লেখো:',marks:5,lang:'bn'},
+{type:'mcq',text:'সুন্দরবন থেকে সংগ্রহ করা হয়—',opts:['হরিণ','বানর','বাঘ','গোলপাতা'],marks:1,lang:'bn'},
+{type:'mcq',text:'চড়ুই পাখির প্রিয় জায়গা—',opts:['বন','লোকালয়','কুলঘর','আস্তাবল'],marks:1,lang:'bn'},
+{type:'sec',text:'প্রশ্নোত্তর লেখো (যেকোনো ৩টি):',marks:15,lang:'bn'},
+{type:'short',text:'ভজন ও ভোজনের মধ্যে পার্থক্য কী?',marks:5,lang:'bn'},
+{type:'short',text:'বাংলা ভাষাকে সহজ সরল ভাষা বলা হয়েছে কেন?',marks:5,lang:'bn'}]};
+const KEY='qpm1';let S=JSON.parse(JSON.stringify(DEF));
+try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.m&&x.l&&Array.isArray(x.qs))S={m:{...S.m,...x.m},l:{...S.l,...x.l},qs:x.qs}}catch(e){}
+const LB={bn:{cl:'শ্রেণি',sb:'বিষয়',t:'সময়',m:'পূর্ণমান',n:'নাম',r:'রোল',o:'প্রাপ্ত নম্বর'},en:{cl:'Class',sb:'Subject',t:'Time',m:'Full marks',n:'Name',r:'Roll',o:'Marks obtained'},ar:{cl:'الصف',sb:'المادة',t:'الوقت',m:'الدرجة الكاملة',n:'الاسم',r:'الرقم',o:'الدرجة المحصلة'}};
+const SZ={A4:[210,297],A5:[148,210],B5:[176,250],Legal:[216,356]};
+const BD='০১২৩৪৫৬৭৮৯',BL='কখগঘঙচছজঝঞটঠডঢণতথদধনপফবভমযরলশষসহ';
+const N=s=>S.l.bd?String(s).replace(/\d/g,d=>(S.l.lang==='ar'?'٠١٢٣٤٥٦٧٨٩':BD)[d]):String(s);
+function numL(i){const s=S.l.num;if(s==='ar')return String(i).replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[d])+'-';if(s==='al')return'أبجدهوزحطيكلمنسعفصقرشتثخذضظغ'[(i-1)%28]+'-';return s==='bn'?String(i).replace(/\d/g,d=>BD[d])+'।':s==='en'?i+'.':s==='bl'?BL[(i-1)%BL.length]+'।':s==='ab'?'('+'abcdefghijklmnopqrstuvwxyz'[(i-1)%26]+')':s==='bu'?'•':''}
+function mk(t){const b={type:t,text:'',lang:S.l.lang};
+if(t==='mcq')return{...b,opts:['','','',''],marks:1};
+if(t==='cq')return{...b,parts:[{t:'',m:1},{t:'',m:2},{t:'',m:3},{t:'',m:4}]};
+if(t==='box')return{...b,cells:'',n:6,marks:5};
+return{...b,marks:t==='sec'?0:t==='fill'?1:5}}
+function nbox(l,Lb){const a=[[l.nn,Lb.n,3],[l.nr,Lb.r,1],[l.no,Lb.o,1.4]].filter(x=>x[0]);return l.nb&&a.length?`<div class="nm" style="grid-template-columns:${a.map(x=>x[2]+'fr').join(' ')}">${a.map(x=>`<span>${x[1]}:</span>`).join('')}</div>`:''}
+function ol(q){const v=q.oc&&q.oc!=='d'?q.oc:S.l.cols;if(v!=='auto')return +v;const mx=Math.max(0,...q.opts.map(o=>[...o].length));return S.l.pc>1?(mx<=14?2:1):mx<=10?4:mx<=28?2:1}
+function qh(q,n){const ar=q.lang==='ar',lt=q.lang==='en'?'abcdefghij':ar?'أبجدهوزحط':'কখগঘঙচছজঝঞ';
+const no=`<span class="no">${numL(n)}</span>`,mkk=q.marks?`<span class="mk">${N(q.marks)}</span>`:'';
+const w=b=>`<div class="q${ar?' ar':''}" dir="${ar?'rtl':'ltr'}">${no}${b}</div>`;
+if(q.type==='mcq')return w(`<div class="bd">${T(q.text)}<div class="opts o${ol(q)}">${q.opts.map((o,i)=>`<span>${lt[i]})&nbsp;${T(o)}</span>`).join('')}</div></div>`);
+if(q.type==='cq')return w(`<div class="bd">${T(q.text)}${q.parts.map((p,i)=>`<div class="pt"><span class="no">${lt[i]})</span><div class="bd">${T(p.t)}</div><span class="mk">${N(p.m)}</span></div>`).join('')}</div>`);
+if(q.type==='box'){const c=q.cells?q.cells.split(',').map(x=>`<i>${E(x.trim())}</i>`):Array.from({length:+q.n||5},()=>'<i></i>');return w(`<div class="bd">${T(q.text)}<div class="bx">${c.join('')}</div></div>${mkk}`)}
+return w(`<div class="bd">${T(q.text)}</div>${mkk}`)}
+function total(){const sc=S.qs.filter(q=>q.type==='sec'&&q.marks>0);if(sc.length)return sc.reduce((a,q)=>a+q.marks,0);
+return S.qs.reduce((a,q)=>a+(q.type==='cq'?q.parts.reduce((b,p)=>b+(+p.m||0),0):q.type==='sec'?0:(+q.marks||0)),0)}
+function pv(){const l=S.l,m=S.m,Lb=LB[l.lang],P=$('#P');let [w,h]=SZ[l.size];if(l.ori==='l')[w,h]=[h,w];
+let b='',n=0;S.qs.forEach(q=>{if(q.type==='sec'){if(l.rs)n=0;b+=`<div class="sec"><span>${T(q.text)}</span>${q.marks?`<span>${N(q.marks)}</span>`:''}</div>`}else b+=qh(q,++n)});
+P.className='paper t-'+l.tpl+(l.pc>1&&l.pcw==='a'?' wc':'')+(l.rule&&l.pc>1?' rule':'');P.dir=l.lang==='ar'?'rtl':'ltr';
+P.innerHTML=`<header class="hd">${m.logo?`<img src="${m.logo}" alt="">`:''}<div class="hc"><h1>${E(m.school)}</h1>${m.school2?`<div class="ar2" dir="auto">${E(m.school2)}</div>`:''}<div>${E(m.exam)}</div><div>${Lb.cl}: ${E(m.cls)}</div><div>${Lb.sb}: ${E(m.sub)}</div></div></header><div class="mr"><span>${Lb.t}: ${E(m.time)}</span><span>${Lb.m}: ${N(m.marks)}</span></div>${nbox(l,Lb)}<div class="qs${l.rule&&l.pc>1?' rule':''}">${b}</div>`;
+P.style.cssText=`--pw:${w}mm;--ph:${h}mm;--m:${l.mg}mm;--fs:${l.fs}pt;--pc:${l.pc}`;
+P.style.zoom=Math.min(1,($('.pv').clientWidth-32)/(w*3.7795))||1;
+$('#pg').textContent=`@page{size:${w}mm ${h}mm;margin:${l.mg}mm}`;
+const t=total(),c=$('#tot');c.textContent=`Total ${N(t)} / ${N(m.marks)}`;c.className='chip '+(t==m.marks?'ok':'wr');
+try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function card(q,i){const tn={sec:'Section',mcq:'MCQ',cq:'CQ',short:'Short',fill:'Fill in',box:'লেখার ঘর'}[q.type];
+const ls=['bn:বাংলা','en:English','ar:العربية'].map(x=>{const[v,t]=x.split(':');return`<option value="${v}"${q.lang===v?' selected':''}>${t}</option>`}).join('');
+let x='';
+if(q.type==='mcq')x=q.opts.map((o,j)=>`<input data-f="o" data-j="${j}"${j===q.ans?' class="ok"':''} value="${E(o)}" placeholder="Option ${j+1}" dir="auto">`).join('')+'<div class="mk2">Options <select data-f="oc">'+[['d','Paper default'],['auto','Auto'],['4','4 in a row'],['2','2 columns'],['1','1 per line']].map(([v,t])=>`<option value="${v}"${(q.oc||'d')===v?' selected':''}>${t}</option>`).join('')+'</select></div>';
+if(q.type==='cq')x=q.parts.map((p,j)=>`<div class="pr"><input data-f="pt" data-j="${j}" value="${E(p.t)}" placeholder="Part ${j+1}" dir="auto"><input class="sm" type="number" data-f="pm" data-j="${j}" value="${p.m}" title="Marks"><button data-a="rp" data-j="${j}" title="Remove part">✕</button></div>`).join('')+'<div class="mk2"><button data-a="ap">+ Part</button></div>';
+if(q.type==='box')x=`<input data-f="cells" value="${E(q.cells||'')}" placeholder="ঘরের লেখা, কমা দিয়ে (ফাঁকা = খালি ঘর)" dir="auto"><div class="mk2">খালি ঘর <input type="number" data-f="n" value="${q.n||0}"></div>`;
+if(q.type!=='cq')x+=`<div class="mk2">Marks <input type="number" data-f="marks" value="${q.marks||0}"></div>`;
+return`<div class="card" data-i="${i}"><div class="ch"><span class="h" title="Drag to reorder">⠿</span><b>${tn}</b><select data-f="lang">${ls}</select><span class="sp"></span><button data-a="up" title="Move up">↑</button><button data-a="dn" title="Move down">↓</button><button data-a="dup" title="Duplicate">⧉</button><button data-a="del" title="Delete">✕</button></div><textarea data-f="text" rows="${q.type==='cq'?4:2}" dir="auto" placeholder="${q.type==='cq'?'Stem (passage or situation)':'Type the question'}">${E(q.text)}</textarea>${x}</div>`}
+function ed(){$('#ql').innerHTML=S.qs.map(card).join('')||'<p class="mu">No questions yet. Add one above, or use the AI tab.</p>'}
+const ql=$('#ql');
+ql.oninput=e=>{const t=e.target,c=t.closest('.card'),f=t.dataset.f;if(!c||!f)return;const q=S.qs[+c.dataset.i],j=+t.dataset.j;
+if(f==='o')q.opts[j]=t.value;else if(f==='pt')q.parts[j].t=t.value;else if(f==='pm')q.parts[j].m=+t.value;else q[f]=f==='marks'?+t.value:t.value;pv()};
+const mv=(a,b)=>{if(b>=0&&b<S.qs.length)S.qs.splice(b,0,S.qs.splice(a,1)[0])};
+ql.onclick=e=>{const bt=e.target.closest('[data-a]'),c=e.target.closest('.card');if(!bt||!c)return;const i=+c.dataset.i,q=S.qs[i],a=bt.dataset.a;
+if(a==='up')mv(i,i-1);if(a==='dn')mv(i,i+1);if(a==='dup')S.qs.splice(i+1,0,JSON.parse(JSON.stringify(q)));if(a==='del')S.qs.splice(i,1);
+if(a==='ap')q.parts.push({t:'',m:1});if(a==='rp')q.parts.splice(+bt.dataset.j,1);ed();pv()};
+let dr=-1;
+ql.onmousedown=e=>{if(e.target.closest('.h'))e.target.closest('.card').draggable=true};
+ql.ondragstart=e=>{dr=+e.target.closest('.card').dataset.i;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','')};
+ql.ondragover=e=>{e.preventDefault();$$('.card.over').forEach(c=>c.classList.remove('over'));const c=e.target.closest('.card');if(c)c.classList.add('over')};
+ql.ondrop=e=>{e.preventDefault();const c=e.target.closest('.card');if(c&&dr>=0)mv(dr,+c.dataset.i);dr=-1;ed();pv()};
+ql.ondragend=()=>{dr=-1;$$('.card').forEach(c=>{c.draggable=false;c.classList.remove('over')})};
+$('#add').onclick=e=>{const t=e.target.dataset.n;if(!t)return;if(t==='clr'){if(!S.qs.length)return;prev={q:S.qs,m:{...S.m}};S.qs=[];$('#ud').hidden=false;ed();pv();return}S.qs.push(mk(t));ed();pv();ql.lastElementChild.scrollIntoView({block:'nearest'})};
+$$('[data-b]').forEach(el=>{const[a,k]=el.dataset.b.split('.'),o=S[a];if(el.type==='checkbox')el.checked=!!o[k];else el.value=o[k];
+el.oninput=()=>{o[k]=el.type==='checkbox'?el.checked:el.type==='number'?+el.value:el.value;pv()}});
+$$('[data-t]').forEach(b=>b.onclick=()=>{$$('[data-t]').forEach(x=>x.classList.toggle('on',x===b));$$('[data-p]').forEach(s=>s.hidden=s.dataset.p!==b.dataset.t)});
+$$('[data-v]').forEach(b=>b.onclick=()=>{$('#app').dataset.v=b.dataset.v;$$('.nv button').forEach(x=>x.classList.toggle('on',x===b));pv()});
+$('#lg').onchange=e=>{const f=e.target.files[0];if(!f)return;const im=new Image();im.onload=()=>{const c=document.createElement('canvas'),r=Math.min(1,240/Math.max(im.width,im.height));c.width=im.width*r;c.height=im.height*r;c.getContext('2d').drawImage(im,0,0,c.width,c.height);S.m.logo=c.toDataURL('image/png');pv()};im.src=URL.createObjectURL(f)};
+$('#lgx').onclick=()=>{S.m.logo='';$('#lg').value='';pv()};
+$('#go').onclick=async()=>{const g=id=>$('#'+id).value,st=$('#st'),b=$('#go'),ty=g('ay'),lg=g('al');
+st.textContent='Asking Claude…';b.disabled=true;
+try{const sm=await claude.use('sample');if(!sm)throw new Error('AI is not available in this view.');
+const r=await sm.json(`You are an experienced Bangladeshi teacher setting an exam paper that follows the NCTB and Bangladesh Madrasah Education Board curriculum standard.
+Class: ${g('ac')}. Subject: ${g('as')}. Chapter or topic: ${g('at')||'whole syllabus'}. Difficulty: ${g('ad')}. Question type: ${ty}. Count: ${g('an')}. Language of the questions: ${{bn:'Bangla',en:'English',ar:'Arabic'}[lg]}. Extra instructions: ${g('ax')||'none'}.
+Return ONLY a JSON array, no markdown. Item shapes: mcq {"type":"mcq","text":"","opts":["","","",""]}; short {"type":"short","text":"","marks":2}; cq {"type":"cq","text":"stem passage","parts":[{"t":"knowledge question","m":1},{"t":"comprehension question","m":2},{"t":"application question","m":3},{"t":"higher-order question","m":4}]}; fill {"type":"fill","text":"sentence with a ........ blank","marks":1}.
+Questions must suit the class level, be factually correct, and not repeat each other.`,{modelTier:'default'});
+const a=(Array.isArray(r)?r:r.questions||[]).filter(q=>q&&q.text);
+a.forEach(q=>{const t=['mcq','cq','short','fill'].includes(ty)?ty:'short',d=mk(t);d.text=String(q.text);d.lang=lg;
+if(t==='mcq')d.opts=[...(q.opts||[]).map(String),'','','',''].slice(0,4);
+if(t==='cq'&&Array.isArray(q.parts))d.parts=q.parts.slice(0,6).map(p=>({t:String(p.t||''),m:+p.m||1}));
+if(t==='short'||t==='fill')d.marks=+q.marks||+g('am')||d.marks;S.qs.push(d)});
+ed();pv();st.textContent=`Added ${a.length} questions. Review them in the Questions tab.`}
+catch(e){st.textContent=e&&e.code==='not_granted'?'Permission was declined. Press Generate to try again.':'Could not generate questions: '+((e&&e.message)||'please try again.')}
+b.disabled=false};
+let IM=[];
+const shrink=f=>new Promise((ok,no)=>{const im=new Image();im.onload=()=>{const r=Math.min(1,1800/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*r;c.height=im.height*r;c.getContext('2d').drawImage(im,0,0,c.width,c.height);c.toBlob(b=>b?ok(b):no(),'image/jpeg',.85)};im.onerror=no;im.src=URL.createObjectURL(f)});
+$('#ph').onchange=async e=>{IM=[];$('#th').innerHTML='';for(const f of [...e.target.files].slice(0,6)){try{const b=await shrink(f);IM.push(b);const i=document.createElement('img');i.src=URL.createObjectURL(b);i.alt='Page '+IM.length;$('#th').append(i)}catch(x){}}};
+$('#rd').onclick=async()=>{const st=$('#pst'),b=$('#rd');if(!IM.length){st.textContent='Choose at least one photo first.';return}
+st.textContent='Reading the pages…';b.disabled=true;
+try{const sm=await claude.use('sample');if(!sm)throw new Error('AI is not available in this view.');
+if(!(await sm.limits()).images)throw new Error('Reading photos is not available here. Paste the text instead.');
+const r=await sm('These are photos of textbook pages, in order. Transcribe all the body text exactly as printed, in reading order, keeping the original language and script (Bangla, Arabic with harakat, English). Keep headings, numbered points and tables as plain lines. Skip page numbers and running headers or footers. For pictures write [figure: short description]. Mark unreadable words as [unclear]. Do not translate, summarise or add anything. Output only the text.',{images:IM,modelTier:'default'});
+$('#tx').value=String(r.text||'').trim();st.textContent=r.truncated?'The text was cut off. Read fewer pages at a time.':'Text ready. Check it, then make the questions.'}
+catch(e){st.textContent=e&&e.code==='not_granted'?'Permission was declined. Press the button to try again.':'Could not read the photos: '+((e&&e.message)||'please try again.')}
+b.disabled=false};
+const HD={bn:{mcq:'সঠিক উত্তরটি লেখো:',cq:'সৃজনশীল প্রশ্নের উত্তর দাও:',short:'সংক্ষিপ্ত প্রশ্নের উত্তর দাও:'},en:{mcq:'Choose the correct answer:',cq:'Answer the creative questions:',short:'Answer the following questions:'},ar:{mcq:'اختر الإجابة الصحيحة:',cq:'أجب عن الأسئلة التالية:',short:'أجب عن الأسئلة التالية:'}};
+$('#og').onclick=async()=>{const g=id=>$('#'+id).value,st=$('#pst'),b=$('#og'),tx=g('tx').trim(),lg=g('plg'),cn={mcq:+g('pnm')||0,cq:+g('pnc')||0,short:+g('pns')||0};
+if(tx.length<40){st.textContent='Add the chapter text first: read it from photos or paste it.';return}
+if(!cn.mcq&&!cn.cq&&!cn.short){st.textContent='Set how many questions you need.';return}
+st.textContent='Writing questions…';b.disabled=true;
+try{const sm=await claude.use('sample');if(!sm)throw new Error('AI is not available in this view.');
+const r=await sm.json(`You are an experienced Bangladeshi teacher setting an exam paper to NCTB and Madrasah Education Board standards.
+Class: ${g('pcl')}. Subject: ${g('psb')}. Difficulty: ${g('pdf')}. Language of the questions: ${{bn:'Bangla',en:'English',ar:'Arabic'}[lg]}.
+Write exactly ${cn.mcq} mcq, ${cn.cq} cq and ${cn.short} short questions. Use ONLY facts found in the chapter text below, do not invent facts, and spread the questions over the whole text.
+Return ONLY a JSON array, no markdown. Shapes: mcq {"type":"mcq","text":"","opts":["","","",""],"ans":0} with exactly one correct option, ans being its index 0 to 3, and the correct option in varied positions; short {"type":"short","text":"","marks":2}; cq {"type":"cq","text":"a new 3 to 5 sentence situation (stimulus) based on the chapter, not copied","parts":[{"t":"knowledge question","m":1},{"t":"comprehension question","m":2},{"t":"application question","m":3},{"t":"higher-order question","m":4}]}.
+CHAPTER TEXT:\n${tx.slice(0,24000)}`,{modelTier:'default'});
+const a=(Array.isArray(r)?r:r.questions||[]).filter(q=>q&&q.text&&cn[q.type]!==undefined);let k=0;
+['mcq','cq','short'].forEach(t=>{const L=a.filter(q=>q.type===t).map(q=>{const d=mk(t);d.text=String(q.text);d.lang=lg;
+if(t==='mcq'){d.opts=[...(q.opts||[]).map(String),'','','',''].slice(0,4);if(q.ans>=0&&q.ans<4)d.ans=+q.ans}
+if(t==='cq'&&Array.isArray(q.parts))d.parts=q.parts.slice(0,6).map(p=>({t:String(p.t||''),m:+p.m||1}));
+if(t==='short')d.marks=+q.marks||2;return d});
+if(!L.length)return;if($('#phd').checked)S.qs.push({type:'sec',text:HD[lg][t],lang:lg,marks:L.reduce((s,d)=>s+(t==='cq'?d.parts.reduce((x,p)=>x+p.m,0):d.marks),0)});S.qs.push(...L);k+=L.length});
+ed();pv();st.textContent=`Added ${k} questions. The correct MCQ answer is outlined in green in the Questions tab.`}
+catch(e){st.textContent=e&&e.code==='not_granted'?'Permission was declined. Press the button to try again.':'Could not make questions: '+((e&&e.message)||'please try again.')}
+b.disabled=false};
+const MB=String.raw`½|$\frac{a}{b}$
+2⅓|$2\frac{1}{3}$
+√|$\sqrt{x}$
+x²|$x^{2}$
+xₙ|$x_{n}$
+×|×
+÷|÷
+±|±
+≤|≤
+≥|≥
+≠|≠
+π|$\pi$
+°|°
+∠|∠
+△|△
+Σ|$\sum$
+(a+b)²|$(a+b)^{2}=a^{2}+2ab+b^{2}$
+x=|$x=\frac{-b\pm\sqrt{b^{2}-4ac}}{2a}$`.split('\n').map(l=>l.split('|'));
+MB.push(['ـَ','َ'],['ـُ','ُ'],['ـِ','ِ'],['ـْ','ْ'],['ـّ','ّ'],['ـً','ً'],['ة','ة'],['ء','ء']);
+$('#mb').innerHTML=MB.map(([a,b])=>`<button data-s="${E(b)}" title="${E(b)}">${E(a)}</button>`).join('');
+let lf=null;ql.addEventListener('focusin',e=>{const t=e.target;if(/^(TEXTAREA|INPUT)$/.test(t.tagName)&&t.dataset.f&&t.type!=='number')lf=t});
+$('#mb').onmousedown=e=>e.preventDefault();
+$('#mb').onclick=e=>{const s=e.target.dataset.s;if(!s||!lf||!lf.isConnected)return;lf.setRangeText(s,lf.selectionStart,lf.selectionEnd,'end');lf.dispatchEvent(new Event('input',{bubbles:true}));lf.focus()};
+function syncB(){$$('[data-b]').forEach(el=>{const[a,k]=el.dataset.b.split('.'),v=S[a][k];if(el.type==='checkbox')el.checked=!!v;else el.value=v})}
+let prev=null;
+$('#ud').onclick=()=>{if(!prev)return;S.qs=prev.q;Object.assign(S.m,prev.m);prev=null;$('#ud').hidden=true;syncB();ed();pv()};
+$('#ch').onclick=e=>{const q=e.target.dataset.q;if(q){$('#qt').value=q;$('#qt').focus()}};
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(SR){$('#mic').hidden=false;$('#mic').onclick=()=>{const r=new SR();r.lang='bn-BD';r.onresult=e=>{$('#qt').value=($('#qt').value+' '+e.results[0][0].transcript).trim();$('#qs2').textContent=''};r.onerror=()=>{$('#qs2').textContent='Voice not available here. Please type.'};try{r.start();$('#qs2').textContent='Listening…'}catch(x){}}}
+function norm(q,lg){const t=['sec','mcq','cq','short','fill','box'].includes(q&&q.type)?q.type:null;if(!t||!q.text)return null;const d=mk(t);d.text=String(q.text);d.lang=['bn','en','ar'].includes(q.lang)?q.lang:lg;
+if(t==='mcq'){d.opts=[...(q.opts||[]).map(String),'','','',''].slice(0,4);if(q.ans>=0&&q.ans<4)d.ans=+q.ans}
+if(t==='cq'&&Array.isArray(q.parts))d.parts=q.parts.slice(0,6).map(p=>({t:String(p.t||''),m:+p.m||1}));
+if(t==='box'){d.cells=String(q.cells||'');d.n=+q.n||6}
+if(t==='short'||t==='fill'||t==='sec'||t==='box')d.marks=+q.marks||(t==='sec'?0:d.marks);return d}
+$('#qg').onclick=async()=>{const st=$('#qs2'),b=$('#qg'),tx=$('#qt').value.trim();if(tx.length<3){st.textContent='Write what you need first, or tap an example.';return}
+st.textContent='Understanding your request…';b.disabled=true;
+try{const sm=await claude.use('sample');if(!sm)throw new Error('AI is not available in this view.');
+const r=await sm.json(String.raw`You help a teacher in Bangladesh make an exam paper to NCTB and Madrasah Board standards. Read the request (Bangla, English or mixed) and decide what is wanted.
+Current paper: class "${S.m.cls}", subject "${S.m.sub}", full marks ${S.m.marks}, paper language ${S.l.lang}.
+Request: """${tx}"""
+If class or subject cannot be worked out from the request or the current paper, return {"ask":"one short friendly question in the teacher's language"}.
+Otherwise return {"mode":"add" or "paper","lang":"bn|en|ar","meta":{"cls":"","sub":"","exam":"","time":"","marks":0},"qs":[...]}.
+Use mode "paper" only when a whole exam paper is asked for: then qs must include {"type":"sec","text":"instruction","marks":N} headings, and the section marks must add up to meta.marks (use any-N-of-M sections where natural). Otherwise use mode "add" with questions only and no headings.
+Count: follow the numbers in the request, else make 5 questions. Difficulty: as asked, else medium.
+Shapes: mcq {"type":"mcq","text":"","opts":["","","",""],"ans":0}; short {"type":"short","text":"","marks":2}; fill {"type":"fill","text":"sentence with a ........ blank","marks":1}; cq {"type":"cq","text":"new 3 to 5 sentence stimulus","parts":[{"t":"","m":1},{"t":"","m":2},{"t":"","m":3},{"t":"","m":4}]}.
+For maths and science write every formula, fraction, power or root as LaTeX between dollar signs, for example $\frac{3}{4}$, $x^{2}+5x+6=0$, $\sqrt{25}$. Keep MCQ options short. Make the correct option vary in position. Questions must be correct and fit the class. Return ONLY JSON.`,{modelTier:'default'});
+if(r.ask){st.textContent=r.ask;b.disabled=false;return}
+const lg=['bn','en','ar'].includes(r.lang)?r.lang:S.l.lang,a=(r.qs||[]).map(q=>norm(q,lg)).filter(Boolean);
+if(!a.length)throw new Error('No questions came back. Add class, subject and topic.');
+prev={q:S.qs,m:{...S.m}};
+if(r.mode==='paper'){const m=r.meta||{};['cls','sub','exam','time'].forEach(k=>{if(m[k])S.m[k]=String(m[k])});if(+m.marks)S.m.marks=+m.marks;if(lg!=='ar')S.l.lang=lg;S.qs=a}
+else['mcq','cq','short','fill'].forEach(t=>{const L=a.filter(q=>q.type===t);if(!L.length)return;if(HD[lg][t])S.qs.push({type:'sec',text:HD[lg][t],lang:lg,marks:L.reduce((s,d)=>s+(t==='cq'?d.parts.reduce((x,p)=>x+p.m,0):d.marks),0)});S.qs.push(...L)});
+syncB();ed();pv();$('#ud').hidden=false;st.textContent=`Done. ${a.filter(q=>q.type!=='sec').length} questions added. Tap Undo to remove.`;
+if(innerWidth<=860){$('#app').dataset.v='pv';$$('.nv button').forEach(x=>x.classList.toggle('on',x.dataset.v==='pv'))}}
+catch(e){st.textContent=e&&e.code==='not_granted'?'Permission declined. Tap Make questions to try again.':'Could not make questions: '+((e&&e.message)||'try again.')}
+b.disabled=false};
+$('#pdf').onclick=()=>{try{window.print()}catch(x){}$('#ph2').hidden=false};
+const D={'Question paper maker':'প্রশ্নপত্র নির্মাতা','Edit':'সম্পাদনা','Preview':'প্রিভিউ','What do you need?':'কী ধরনের প্রশ্ন দরকার?','Write in Bangla or English. Example: Class 6 math, fractions, 5 MCQ and 2 CQ, easy':'বাংলায় লিখুন। যেমন: ৬ষ্ঠ শ্রেণি গণিত, ভগ্নাংশ, ৫টি MCQ ও ২টি CQ, সহজ','Make questions':'প্রশ্ন বানাও','Undo':'আগের অবস্থায়','Speak':'বলুন','Quadratic eq':'দ্বিঘাত সমীকরণ','Full paper':'পূর্ণ প্রশ্নপত্র','Paper':'কাগজ','Header':'হেডার','Questions':'প্রশ্ন','Photo':'ছবি','Header template':'হেডারের ধরন','Madrasa (logo, Arabic line, name box)':'মাদ্রাসা (লোগো, আরবি লাইন, নামের ঘর)','Simple centered':'সাধারণ (মাঝে)','Compact left-aligned':'সংক্ষিপ্ত (বাঁ দিকে)','Paper size':'কাগজের মাপ','Orientation':'দিক','Portrait':'লম্বা','Landscape':'আড়াআড়ি','Margin (mm)':'মার্জিন (মিমি)','Font size (pt)':'অক্ষরের মাপ (পয়েন্ট)','Paper language':'প্রশ্নপত্রের ভাষা','Question numbering':'প্রশ্নের নম্বর','• bullet':'• বুলেট','None':'নেই','MCQ options':'MCQ-এর অপশন','Auto (fits the text)':'স্বয়ংক্রিয়','4 in a row':'এক লাইনে ৪টি','2 columns':'২ কলাম','1 per line':'প্রতি লাইনে ১টি','Page columns':'পাতার কলাম','1 column':'১ কলাম','Line between page columns':'কলামের মাঝে দাগ','Restart numbering at each section':'প্রতি অংশে নম্বর নতুন করে শুরু','Use Bangla digits':'বাংলা সংখ্যা ব্যবহার','Show name, roll and marks box':'নাম, রোল ও নম্বরের ঘর দেখাও','School name':'প্রতিষ্ঠানের নাম','Second line (Arabic or English)':'দ্বিতীয় লাইন (আরবি বা ইংরেজি)','Exam name':'পরীক্ষার নাম','Class':'শ্রেণি','Subject':'বিষয়','Time':'সময়','Full marks':'পূর্ণমান','School logo':'প্রতিষ্ঠানের লোগো','Remove logo':'লোগো সরাও','+ Section':'+ অংশ','+ Short':'+ সংক্ষিপ্ত','+ Fill in':'+ শূন্যস্থান','Clear all':'সব মুছো','Tap inside a question, then tap a symbol. Maths goes between $ signs.':'কোনো প্রশ্নের ঘরে চাপুন, তারপর চিহ্ন চাপুন। অঙ্কের সূত্র $ চিহ্নের মাঝে লিখুন।','No questions yet. Add one above, or use the AI tab.':'এখনও কোনো প্রশ্ন নেই। উপরের বাক্সে লিখে প্রশ্ন বানান, অথবা নিজে যোগ করুন।','Section':'অংশ','Short':'সংক্ষিপ্ত','Fill in':'শূন্যস্থান','Drag to reorder':'টেনে সাজান','Move up':'উপরে','Move down':'নিচে','Duplicate':'কপি','Delete':'মুছুন','Remove part':'উপ-প্রশ্ন মুছুন','+ Part':'+ উপ-প্রশ্ন','Marks':'নম্বর','Options':'অপশন','Paper default':'কাগজের সেটিং','Auto':'স্বয়ংক্রিয়','Type the question':'প্রশ্ন লিখুন','Stem (passage or situation)':'উদ্দীপক (অনুচ্ছেদ বা ঘটনা)','Photos of the chapter (up to 6 pages, in order)':'অধ্যায়ের ছবি (সর্বোচ্চ ৬ পৃষ্ঠা, পরপর)','1. Read the text from the photos':'১. ছবি থেকে লেখা পড়ো','Text found. Fix any mistakes, or paste your own text.':'পাওয়া লেখা। ভুল থাকলে ঠিক করুন, অথবা নিজের লেখা বসান।','Difficulty':'কঠিনতা','easy':'সহজ','medium':'মাঝারি','hard':'কঠিন','mixed':'মিশ্র','Question language':'প্রশ্নের ভাষা','Add a heading before each question type':'প্রতি ধরনের আগে শিরোনাম বসাও','2. Make questions from this text':'২. এই লেখা থেকে প্রশ্ন বানাও','Tip: photograph one page at a time, flat and well lit. Check the text above before generating, because the questions are only as good as the text.':'টিপস: একবারে একটি পৃষ্ঠার ছবি তুলুন, সমান করে ও ভালো আলোয়। প্রশ্ন বানানোর আগে উপরের লেখা মিলিয়ে নিন, কারণ প্রশ্ন লেখার মানের উপর নির্ভর করে।','Write what you need first, or tap an example.':'আগে কী দরকার লিখুন, অথবা একটি উদাহরণ চাপুন।','Understanding your request…':'আপনার কথা বুঝছি…','Permission declined. Tap Make questions to try again.':'অনুমতি দেওয়া হয়নি। আবার “প্রশ্ন বানাও” চাপুন।','Choose at least one photo first.':'আগে অন্তত একটি ছবি বাছুন।','Reading the pages…':'পৃষ্ঠা পড়ছি…','Text ready. Check it, then make the questions.':'লেখা তৈরি। মিলিয়ে নিন, তারপর প্রশ্ন বানান।','Add the chapter text first: read it from photos or paste it.':'আগে অধ্যায়ের লেখা দিন: ছবি থেকে পড়ুন বা বসিয়ে দিন।','Set how many questions you need.':'কয়টি প্রশ্ন লাগবে তা দিন।','Writing questions…':'প্রশ্ন লিখছি…','Voice not available here. Please type.':'এখানে ভয়েস চলছে না। লিখে দিন।','Listening…':'শুনছি…'},
+bn=s=>String(s).replace(/\d/g,d=>BD[d]),
+RX=[[/^Done\. (\d+) questions added\. Tap Undo to remove\.$/,m=>`হয়ে গেছে। ${bn(m[1])}টি প্রশ্ন যোগ হয়েছে। বাদ দিতে “আগের অবস্থায়” চাপুন।`],[/^Added (\d+) questions\. The correct MCQ answer is outlined in green in the Questions tab\.$/,m=>`${bn(m[1])}টি প্রশ্ন যোগ হয়েছে। MCQ-এর সঠিক উত্তর সবুজ দাগে দেখানো আছে।`],[/^Total (\S+) \/ (\S+)$/,m=>`মোট ${bn(m[1])} / ${bn(m[2])}`],[/^Option (\d)$/,m=>'অপশন '+bn(m[1])],[/^Part (\d)$/,m=>'উপ-প্রশ্ন '+bn(m[1])],[/^Could not make questions: (.*)$/,m=>'প্রশ্ন বানানো যায়নি: '+m[1]]];
+function trS(s){const k=s.trim();if(!k)return s;let v=D[k];if(!v)for(const[r,f]of RX){const m=k.match(r);if(m){v=f(m);break}}return v?s.replace(k,v):s}
+function trN(n){if(n.nodeType===3){const p=n.parentNode;if(p&&!p.closest('textarea,.paper')){const v=trS(n.data);if(v!==n.data)n.data=v}}else if(n.nodeType===1&&!n.closest('.paper')){[n,...n.querySelectorAll('*')].forEach(e=>{['placeholder','title'].forEach(a=>{const o=e.getAttribute(a);if(o){const v=trS(o);if(v!==o)e.setAttribute(a,v)}});e.childNodes.forEach(c=>{if(c.nodeType===3)trN(c)})})}}
+new MutationObserver(ms=>ms.forEach(m=>{m.addedNodes.forEach(trN);if(m.type==='characterData')trN(m.target)})).observe($('.ed'),{childList:true,subtree:true,characterData:true});
+trN($('.ed'));trN($('.nv'));
+const PT={
+play:['প্লে–নার্সারী (লেখার ঘর)',[['হরফ বা সংখ্যা লেখো:','box',1,30,0,'cells empty or with a few given letters from the syllabus'],['এলোমেলো হরফ সাজিয়ে লেখো:','box',1,30,0,'text lists the jumbled letters, boxes empty'],['শূন্যস্থান পূরণ করো:','box',1,30,0,'cells like "A,,C,,E" with blanks'],['সুন্দর হাতের লেখা','',0,10]]],
+c12:['১ম–২য় শ্রেণি',[['শূন্যস্থান পূরণ করো:','fill',10,2],['প্রশ্নোত্তর লেখো (যেকোনো ১০টি):','short',12,4,10],['শব্দার্থ / মিলিয়ে লেখো / ছোট প্রশ্ন:','short',10,2],['ছড়া বা কবিতা লেখো (যেকোনো ১টি):','short',2,10,1],['সুন্দর হাতের লেখা','',0,10]]],
+c35:['৩য়–৫ম শ্রেণি (সাধারণ)',[['সঠিক উত্তর লেখো:','mcq',10,1],['শূন্যস্থান পূরণ করো:','fill',10,1],['সংক্ষেপে উত্তর লেখো (যেকোনো ১০টি):','short',12,4,10],['বর্ণনামূলক প্রশ্নের উত্তর লেখো (যেকোনো ৩টি):','short',4,10,3],['রচনা / কবিতা / চিঠি (যেকোনো ১টি):','short',2,10,1]]],
+c68:['৬ষ্ঠ–৮ম শ্রেণি (MCQ + সৃজনশীল)',[['বহুনির্বাচনি প্রশ্ন (সঠিক উত্তর লেখো):','mcq',30,1],['সৃজনশীল প্রশ্ন (যেকোনো ৭টি):','cq',9,10,7]]],
+math:['গণিত ৩য়–৮ম',[['সংক্ষিপ্ত প্রশ্ন:','short',10,1],['ছোট প্রশ্ন সমাধান করো (যেকোনো ১০টি):','short',12,2,10],['সমাধান করো (যেকোনো ৬টি):','short',8,10,6],['জ্যামিতি (যেকোনো ২টি):','short',3,5,2]]],
+arabic:['আরবি / কুরআন',[['শব্দার্থ লেখো:','short',1,10,0,'one item: a list of 10 Arabic words, lang ar'],['বাংলায় অনুবাদ করো:','short',1,15,0,'a short Arabic passage, lang ar'],['প্রশ্নোত্তর লেখো (যেকোনো ৪টি):','short',5,5,4],['শূন্যস্থান পূরণ করো:','fill',5,2],['বাক্য গঠন করো (যেকোনো ৫টি):','short',7,2,5,'Arabic words, lang ar'],['আরবিতে অনুবাদ করো:','short',1,15,0,'Bangla sentences to translate into Arabic'],['নাহু ও সরফ (যেকোনো ৪টি):','short',6,5,4]]],
+islamic:['আকাইদ / ফিকহ / হাদিস',[['সঠিক উত্তর লেখো:','mcq',5,1],['শূন্যস্থান পূরণ করো:','fill',6,1],['সংক্ষেপে উত্তর লেখো (যেকোনো ৩টি):','short',5,3,3],['প্রশ্নোত্তর লেখো (যেকোনো ৪টি):','short',6,10,4],['হাদিস (মৌখিক)','',0,20],['দোআ (মৌখিক)','',0,20]]],
+arfull:['العربية (عربي كامل)',[['اكتب معاني المفردات:','short',1,10,0,'one item: a list of 10 Arabic words'],['ترجم إلى اللغة البنغالية:','short',1,15,0,'a short Arabic passage'],['أجب عن الأسئلة التالية (أربعة فقط):','short',5,5,4],['أكمل الفراغ بكلمة مناسبة:','fill',5,2],['كوّن جملة مفيدة (خمسة فقط):','short',7,2,5,'give single Arabic words'],['ترجم إلى اللغة العربية:','short',1,15,0,'Bangla sentences to translate into Arabic'],['أجب عن الأسئلة النحوية والصرفية (أربعة فقط):','short',6,5,4]]],
+english:['ইংরেজি (৩য়–৮ম)',[['Read the passage and fill in the gaps:','fill',5,1,0,'put the short passage in head; items are gap sentences'],['Write True or False:','short',5,1,0,'about the same passage'],['Answer the questions:','short',5,3],['Write a poem (8 lines):','short',1,10],['Make sentences (any 5):','short',7,2,5],['Write the meanings (any 10):','short',12,1,10],['Answer the grammar questions:','short',6,2],['Translate into Bengali or English (any 5):','short',6,2,5],['Write a letter or an application:','short',2,10,1],['Write a paragraph:','short',2,10,1],['Hand writing','',0,3]]]};
+const bnn=s=>String(s).replace(/\d/g,d=>BD[d]),pm=s=>s[4]?s[4]*s[3]:s[2]?s[2]*s[3]:s[3];
+$('#np').innerHTML='<option value="auto">স্বয়ংক্রিয় (শ্রেণি ও বিষয় দেখে)</option>'+Object.entries(PT).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('');
+function guess(c,s){if(/[\u0600-\u06ff]/.test(s))return'arfull';c=c.replace(/[০-৯]/g,d=>BD.indexOf(d));const k=+(c.match(/\d/)||[-1])[0],b=s.toLowerCase();
+if(/প্লে|play|নার্সারী|nursery|নাজেরা/.test(c))return'play';
+if(/আরবি|arabic|কুরআন|quran|তাজবীদ/.test(b))return k>=1?'arabic':'c12';
+if(/আকাইদ|ফিকহ|হাদিস|হাদীস|কালিমা|মাসায়েল|দোআ|islam/.test(b))return'islamic';
+if(/ইংরেজি|english/.test(b))return k>2?'english':'c12';
+if(/গণিত|math/.test(b))return k>2?'math':'c12';
+return k<0?'c35':k<=2?'c12':k<=5?'c35':'c68'}
+function pk(){return $('#np').value==='auto'?guess($('#nc').value,$('#ns').value):$('#np').value}
+function showP(){const P=PT[pk()];$('#npv').innerHTML=`<b>${P[0]}</b><br>`+P[1].map((s,i)=>`${bnn(i+1)}। ${s[0].replace(/:$/,'')} — ${bnn(pm(s))}`).join('<br>')+`<br><b>মোট ${bnn(P[1].reduce((a,s)=>a+pm(s),0))} নম্বর</b>`}
+['#nc','#ns','#np'].forEach(i=>$(i).oninput=showP);showP();
+$('#nb2').onclick=async()=>{const st=$('#nst'),b=$('#nb2'),c=$('#nc').value.trim(),sb=$('#ns').value.trim(),t=$('#nt').value.trim();
+if(!c||!sb){st.textContent='শ্রেণি ও বিষয় লিখুন।';return}
+const k=pk(),P=PT[k][1],lg=k==='english'?'en':k==='arfull'?'ar':'bn';st.textContent='প্রশ্নপত্র বানাচ্ছি… একটু সময় লাগবে।';b.disabled=true;
+try{const sm=await claude.use('sample');if(!sm)throw new Error('এআই পাওয়া যাচ্ছে না।');
+const sp=P.map((s,i)=>({i,heading:s[0],type:s[1]||'none',count:s[2],marksEach:s[3],studentChoose:s[4]||s[2],hint:s[5]||''}));
+const r=await sm.json(String.raw`You are an experienced Bangladeshi teacher setting a school exam paper to NCTB and Madrasah Board standards.
+Class: ${c}. Subject: ${sb}. Topic: ${t||'whole syllabus'}. Difficulty: medium. Question language: ${lg==='en'?'English':lg==='ar'?'Arabic':'Bangla (Arabic text where the hint says so)'}.
+Fill this exact pattern. SECTIONS: ${JSON.stringify(sp)}
+For every section whose type is not none, write exactly count items of that type. Never repeat a question.
+Return ONLY JSON: {"sections":[{"i":0,"head":"","items":[]}]}. Use head only when a section needs a passage or situation printed above its questions, and put that text there.
+Item shapes: mcq {"type":"mcq","text":"","opts":["","","",""],"ans":0}; short {"type":"short","text":""}; fill {"type":"fill","text":"sentence with a ........ blank"}; cq {"type":"cq","text":"new 3 to 5 sentence stimulus","parts":[{"t":"","m":1},{"t":"","m":2},{"t":"","m":3},{"t":"","m":4}]}; box {"type":"box","text":"short instruction","cells":"A,,C,,E or empty","n":6}. For items written in Arabic add "lang":"ar".
+Write maths and science formulas as LaTeX between dollar signs. Questions must be correct and fit the class. Do not put marks in the text.`,{modelTier:'default'});
+prev={q:S.qs,m:{...S.m}};S.m.cls=c;S.m.sub=sb;S.m.marks=100;S.l.lang=lg;S.qs=[];
+P.forEach((s,i)=>{const d=(r.sections||[]).find(x=>x.i===i)||{};S.qs.push({type:'sec',text:s[0]+(d.head?'\n'+d.head:''),marks:pm(s),lang:lg});(d.items||[]).slice(0,s[2]).forEach(q=>{const n=norm({...q,type:q.type||s[1]},lg);if(n){if(s[1]==='short'||s[1]==='fill'||s[1]==='box')n.marks=s[3];S.qs.push(n)}})});
+syncB();ed();pv();$('#ud').hidden=false;st.textContent='প্রশ্নপত্র তৈরি। প্রিভিউ দেখুন, ভুল থাকলে “প্রশ্ন” ট্যাবে ঠিক করুন। ফিরতে “আগের অবস্থায়” চাপুন।';
+if(innerWidth<=860){$('#app').dataset.v='pv';$$('.nv button').forEach(x=>x.classList.toggle('on',x.dataset.v==='pv'))}}
+catch(e){st.textContent='বানানো যায়নি: '+((e&&e.message)||'আবার চেষ্টা করুন।')}
+b.disabled=false};
+const TS=[[null,'স্বাগতম! 👋','এই অ্যাপে কয়েক মিনিটে প্রশ্নপত্র বানানো যায়। ৮টি ধাপে ঘুরে দেখে নিন।'],['.qa','এখানে লিখুন কী দরকার','বাংলায় লিখুন বা 🎤 চাপুন। যেমন “৬ষ্ঠ শ্রেণি গণিত ভগ্নাংশ ৫টি MCQ”। প্রশ্ন সাথে সাথে তৈরি হবে।'],['[data-t=n]','প্যাটার্ন','শ্রেণি ও বিষয় দিন। স্কুলের নিয়মে পুরো প্রশ্নপত্র (MCQ, সৃজনশীল, শূন্যস্থান, লেখার ঘর…) নিজে সাজবে।'],['[data-t=p]','কাগজ ও কলাম','A4/A5, মার্জিন, নম্বরের ধরন। কলাম ১ বা ২, শুধু প্রশ্নে বা পুরো পাতায়।'],['[data-t=h]','হেডার ও নামের ঘর','প্রতিষ্ঠানের নাম, লোগো, সময়, পূর্ণমান। নাম, রোল, নম্বরের ঘর টিক তুলে বাদ দিন।'],['[data-t=q]','প্রশ্ন ও গণিতের চিহ্ন','প্রশ্ন টেনে সাজান, নিজে লিখুন বা বদলান। ½ √ x² বাটনে অঙ্ক লিখুন।'],['[data-t=o]','বইয়ের ছবি থেকে','অধ্যায়ের ছবি তুলুন, লেখা পড়ে নিয়ে তা থেকে প্রশ্ন বানান।'],['#pdf','প্রিভিউ ও PDF','সবসময় কাগজের মতো দেখা যাবে। শেষে PDF সেভ / প্রিন্ট বাটন চাপুন।']];
+let ti=0;function tour(i){ti=i;$$('.tg').forEach(e=>e.classList.remove('tg'));if(i>=TS.length||i<0){$('#tour').hidden=true;try{localStorage.setItem('qpm-tour','1')}catch(x){}return}
+const s=TS[i];if(innerWidth<=860){const v=i===7?'pv':'ed';$('#app').dataset.v=v;$$('.nv button').forEach(x=>x.classList.toggle('on',x.dataset.v===v))}
+$('#tour').hidden=false;$('#t1').textContent=s[1];$('#t2').textContent=s[2];$('#td').textContent=bnn(i+1)+' / '+bnn(TS.length);$('#tp').disabled=!i;$('#tn').textContent=i===TS.length-1?'শুরু করুন':'পরের';
+if(s[0]){const e=$(s[0]);if(e){e.classList.add('tg');e.scrollIntoView({block:'center',behavior:'smooth'})}}}
+$('#tn').onclick=()=>tour(ti+1);$('#tp').onclick=()=>tour(ti-1);$('#tx2').onclick=()=>tour(99);$('#tb').onclick=()=>tour(0);
+try{if(!localStorage.getItem('qpm-tour'))setTimeout(()=>tour(0),800)}catch(x){}
+const FONTS='https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600&family=Noto+Serif+Bengali:wght@400;700&family=Noto+Naskh+Arabic:wght@400;700&display=swap';
+$('#ph2').innerHTML='<b>PDF করার সহজ উপায়:</b><br>১) “ফাইল ডাউনলোড” চাপুন।<br>২) ডাউনলোড হওয়া ফাইলটি ফোন বা কম্পিউটারের ব্রাউজারে (Chrome) খুলুন।<br>৩) ফাইলের উপরের “PDF সেভ / প্রিন্ট” চাপুন, তারপর প্রিন্টারের জায়গায় “Save as PDF” বেছে নিন।<br>এখানেই প্রিন্ট জানালা খুললে সরাসরি সেভ করা যাবে। অথবা Claude-এর Export → PDF মেনু ব্যবহার করুন।';
+claude.use('downloads').then(d=>{if(d)$('#dl').hidden=false}).catch(()=>{});
+$('#dl').onclick=async()=>{const d=await claude.use('downloads');if(!d)return;
+const css=[...document.styleSheets].map(s=>{try{return[...s.cssRules].map(r=>r.cssText).join('\n')}catch(e){return''}}).join('\n'),c=$('#P').cloneNode(true);c.style.zoom='1';
+const h=`<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${E(S.m.exam)} ${E(S.m.sub)}</title><link href="${FONTS}" rel="stylesheet"><style>${css}</style><style>html,body{height:auto}body{margin:0;padding:16px;background:#e9edf2}.np{display:block;margin:0 auto 12px;padding:10px 20px;font:600 16px sans-serif;background:#274690;color:#fff;border:0;border-radius:8px}@media print{.np{display:none}body{padding:0;background:#fff}}</style></head><body><button class="np" onclick="print()">PDF সেভ / প্রিন্ট</button>${c.outerHTML}</body></html>`;
+try{await d.save({filename:'question-paper.html',data:h})}catch(e){if(!e||e.code!=='declined')$('#ph2').hidden=false}};
+$('#pdf').textContent='📄 PDF ডাউনলোড';$('#dl').textContent='⬇ HTML ফাইল';
+claude.use('downloads').then(d=>{if(d)$('#dw').hidden=false}).catch(()=>{});
+function mkPDF(J,wp,hp){const en=new TextEncoder(),parts=[],off=[];let len=0;const add=x=>{const u=typeof x==='string'?en.encode(x):x;parts.push(u);len+=u.length};const obj=(n,b)=>{off[n]=len;add(n+' 0 obj\n'+b+'\nendobj\n')};
+add('%PDF-1.4\n');obj(1,'<</Type/Catalog/Pages 2 0 R>>');obj(2,`<</Type/Pages/Count ${J.length}/Kids[${J.map((_,i)=>(3+i*3)+' 0 R').join(' ')}]>>`);
+J.forEach((j,i)=>{const p=3+i*3,c=`q ${wp} 0 0 ${hp} 0 0 cm /I Do Q`;obj(p,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${wp} ${hp}]/Resources<</XObject<</I ${p+2} 0 R>>>>/Contents ${p+1} 0 R>>`);obj(p+1,`<</Length ${c.length}>>\nstream\n${c}\nendstream`);
+off[p+2]=len;add(`${p+2} 0 obj\n<</Type/XObject/Subtype/Image/Width ${j.w}/Height ${j.h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${j.b.length}>>\nstream\n`);add(j.b);add('\nendstream\nendobj\n')});
+const xr=len,tot=3+J.length*3;add(`xref\n0 ${tot}\n0000000000 65535 f \n`);for(let n=1;n<tot;n++)add(String(off[n]).padStart(10,'0')+' 00000 n \n');add(`trailer\n<</Size ${tot}/Root 1 0 R>>\nstartxref\n${xr}\n%%EOF`);return new Blob(parts,{type:'application/pdf'})}
+const css0=()=>[...document.styleSheets].map(s=>{try{return[...s.cssRules].map(r=>r.cssText).join('\n')}catch(e){return''}}).join('\n');
+async function makePDF(){const l=S.l,px=3.7795,[a,b]=SZ[l.size],land=l.ori==='l',W=Math.round((land?b:a)*px),H=Math.round((land?a:b)*px),M=Math.round(l.mg*px),cw=W-2*M,ch=(H-2*M)*.97,gap=Math.round(8*px),nc=+l.pc>1?2:1,colW=Math.round((cw-(nc-1)*gap)/nc),Pn=$('#P'),
+PF=l.lang==='ar'?"'Traditional Arabic','Noto Naskh Arabic','Geeza Pro',serif":"'Nirmala UI','Noto Sans Bengali','Bangla Sangam MN','Kohinoor Bangla',serif";
+const wrap=w=>{const d=document.createElement('div');d.className=Pn.className.replace(/\b(wc|rule)\b/g,'').trim();d.dir=Pn.dir;d.setAttribute('style',Pn.getAttribute('style'));Object.assign(d.style,{zoom:'1',width:w+'px',minHeight:'0',height:'auto',padding:'0',margin:'0',boxShadow:'none',columnCount:'1',fontFamily:PF});return d};
+const qs=Pn.querySelector('.qs'),hd=[...Pn.children].filter(e=>e!==qs),qb=[...qs.children],whole=nc===1||l.pcw==='a',top=whole?[]:hd,flow=whole?[...hd,...qb]:qb;
+const host=document.createElement('div');host.style.cssText='position:fixed;left:-99999px;top:0;visibility:hidden';document.body.append(host);
+const meas=(els,w)=>{const c=wrap(w);host.append(c);const r=els.map(e=>{const x=document.createElement('div');x.style.display='flow-root';x.append(e.cloneNode(true));c.append(x);return{el:x,sec:e.classList.contains('sec')}});r.forEach(o=>o.h=o.el.getBoundingClientRect().height);return r};
+const T1=meas(top,cw),F=meas(flow,colW),hh=T1.reduce((s,o)=>s+o.h,0),pages=[];let pg,ci,used;const np=()=>{pg={cols:Array.from({length:nc},()=>[]),top:pages.length?0:hh};pages.push(pg);ci=0;used=0};np();
+F.forEach((o,i)=>{const need=o.h+(o.sec&&F[i+1]?F[i+1].h:0);if(used+need>ch-pg.top&&pg.cols[ci].length){if(++ci>=nc)np();else used=0}pg.cols[ci].push(o.el);used+=o.h});host.remove();
+const css=css0().replace(/\]\]>/g,''),out=[];
+for(const p of pages){const d=wrap(W);Object.assign(d.style,{padding:M+'px',height:H+'px',overflow:'hidden',background:'#fff'});if(p===pages[0])T1.forEach(o=>d.append(o.el.cloneNode(true)));
+const fx=document.createElement('div');fx.style.cssText=`display:flex;align-items:flex-start;width:${cw}px`;
+p.cols.forEach((c,i)=>{if(i){const g=document.createElement('div');g.style.cssText=`width:${gap}px;align-self:stretch;position:relative`;if(l.rule)g.innerHTML='<i style="position:absolute;left:50%;top:0;bottom:0;border-left:1px solid #000"></i>';fx.append(g)}const cd=document.createElement('div');cd.style.width=colW+'px';c.forEach(e=>cd.append(e.cloneNode(true)));fx.append(cd)});d.append(fx);
+const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W*2}" height="${H*2}" viewBox="0 0 ${W} ${H}"><foreignObject width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml"><style><![CDATA[${css}]]></style>${new XMLSerializer().serializeToString(d)}</div></foreignObject></svg>`;
+const im=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(new Error('পাতার ছবি তৈরি হয়নি'));i.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)});
+const c=document.createElement('canvas');c.width=W*2;c.height=H*2;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);
+const bl=await new Promise(r=>c.toBlob(r,'image/jpeg',.9));out.push({b:new Uint8Array(await bl.arrayBuffer()),w:c.width,h:c.height})}
+return mkPDF(out,Math.round(W*.75),Math.round(H*.75))}
+async function makeDOCX(){const D=window.docx;if(!D)throw new Error('Word লাইব্রেরি লোড হয়নি। ইন্টারনেট দেখুন।');
+const{Document,Packer,Paragraph,TextRun,Table,TableRow,TableCell,WidthType,AlignmentType,TabStopType,BorderStyle,ImageRun,SectionType,PageOrientation}=D;
+const l=S.l,m=S.m,Lb=LB[l.lang],[a,b]=SZ[l.size],tw=x=>Math.round(x*56.7),land=l.ori==='l',mg=tw(l.mg),cw=tw(land?b:a)-2*mg,nc=+l.pc>1?2:1,colw=Math.round((cw-tw(8))/2),rtl=l.lang==='ar',FS=Math.round(l.fs*2),BN='Nirmala UI',AR='Traditional Arabic',C=AlignmentType.CENTER;
+let TW=nc>1&&l.pcw==='a'?colw:cw;
+const SUP=['⁰','¹','²','³','⁴','⁵','⁶','⁷','⁸','⁹'],SUB=['₀','₁','₂','₃','₄','₅','₆','₇','₈','₉'];
+const sp=(t,M)=>[...t].map(x=>/\d/.test(x)?M[+x]:x==='+'?(M===SUP?'⁺':'₊'):x==='-'?(M===SUP?'⁻':'₋'):x==='n'&&M===SUP?'ⁿ':x).join('');
+const G={pi:'π',theta:'θ',alpha:'α',beta:'β',sum:'Σ',pm:'±',times:'×',div:'÷',le:'≤',leq:'≤',ge:'≥',geq:'≥',ne:'≠',neq:'≠',cdot:'·',infty:'∞',circ:'°',angle:'∠',triangle:'△'};
+const tex=t=>{let s=t;for(let i=0;i<3;i++)s=s.replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g,(_,p,q)=>(p.length>1?'('+p+')':p)+'/'+(q.length>1?'('+q+')':q)).replace(/\\sqrt\{([^{}]*)\}/g,(_,p)=>'√'+(p.length>1?'('+p+')':p));
+s=s.replace(/\^\{([^{}]*)\}|\^(\w)/g,(_,p,q)=>sp(p||q,SUP)).replace(/_\{([^{}]*)\}|_(\w)/g,(_,p,q)=>sp(p||q,SUB));return s.replace(/\\([a-zA-Z]+)/g,(_,k)=>G[k]||k).replace(/[{}\\]/g,'')};
+const run=(t,o={})=>String(t??'').split(/(\$[^$]+\$)/).filter(Boolean).flatMap(p=>{const x=/^\$[^$]+\$$/.test(p)?tex(p.slice(1,-1)):p;return x.split('\n').map((ln,i)=>new TextRun({text:ln,break:i?1:0,size:o.sz||FS,sizeComplexScript:o.sz||FS,bold:!!o.b,boldComplexScript:!!o.b,rightToLeft:!!o.ar,font:{ascii:BN,hAnsi:BN,eastAsia:BN,cs:o.ar?AR:BN}}))});
+const para=(ch,o={})=>new Paragraph({children:ch,bidirectional:o.ar??rtl,alignment:o.al,spacing:{before:o.sb||0,after:o.sa??60},keepNext:!!o.kn,keepLines:true,indent:o.ind,tabStops:o.tab===0?[]:[{type:TabStopType.RIGHT,position:o.w||TW}]});
+const mkR=q=>q.marks?[new TextRun({text:'\t'+N(q.marks),bold:true,size:FS})]:[];
+let logo=[];if(m.logo){const u=Uint8Array.from(atob(m.logo.split(',')[1]),c=>c.charCodeAt(0)),im=await new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.src=m.logo}),k=60/Math.max(im.width,im.height);logo=[new Paragraph({alignment:C,children:[new ImageRun({data:u,type:'png',transformation:{width:Math.round(im.width*k),height:Math.round(im.height*k)}})]})]}
+const hd=[...logo,para(run(m.school,{b:1,sz:FS+8}),{al:C,tab:0}),...(m.school2?[para(run(m.school2,{b:1,ar:1,sz:FS+6}),{al:C,tab:0})]:[]),para(run(m.exam),{al:C,tab:0}),para(run(Lb.cl+': '+m.cls),{al:C,tab:0}),para(run(Lb.sb+': '+m.sub),{al:C,tab:0}),para([...run(Lb.t+': '+m.time,{b:1}),new TextRun({text:'\t'+Lb.m+': '+N(m.marks),bold:true,size:FS})],{sb:120})];
+const nb=[[l.nn,Lb.n,3],[l.nr,Lb.r,1],[l.no,Lb.o,1.4]].filter(x=>x[0]),tot=nb.reduce((s,x)=>s+x[2],0);
+if(l.nb&&nb.length)hd.push(new Table({width:{size:100,type:WidthType.PERCENTAGE},rows:[new TableRow({children:nb.map(x=>new TableCell({width:{size:Math.round(x[2]/tot*100),type:WidthType.PERCENTAGE},children:[para(run(x[1]+':'),{tab:0,sa:40})]}))})]}),para([],{tab:0}));
+TW=nc>1?colw:cw;
+const nbd={style:BorderStyle.NONE,size:0,color:'FFFFFF'},nob={top:nbd,bottom:nbd,left:nbd,right:nbd,insideHorizontal:nbd,insideVertical:nbd};
+const qd=(q,n)=>{const ar=q.lang==='ar',lt=q.lang==='en'?'abcdefghij':ar?'أبجدهوزحط':'কখগঘঙচছজঝঞ',no=numL(n),ind={left:420,hanging:420};
+if(q.type==='sec')return[para([...run(q.text,{b:1,ar}),...mkR(q)],{sb:160,kn:1,ar})];
+const first=ex=>para([...run((no?no+' ':'')+q.text,{ar}),...ex],{ind,ar,kn:q.type!=='short'&&q.type!=='fill'});
+if(q.type==='mcq'){const cols=ol(q),cells=q.opts.map((o,i)=>new TableCell({width:{size:Math.round(100/cols),type:WidthType.PERCENTAGE},children:[para(run(lt[i]+') '+o,{ar}),{tab:0,sa:20,ar})]})),rows=[];for(let i=0;i<cells.length;i+=cols){const r=cells.slice(i,i+cols);while(r.length<cols)r.push(new TableCell({children:[para([],{tab:0})]}));rows.push(new TableRow({children:r}))}return[first([]),new Table({width:{size:100,type:WidthType.PERCENTAGE},indent:{size:420,type:WidthType.DXA},borders:nob,rows})]}
+if(q.type==='cq')return[first([]),...q.parts.map((p,i)=>para([...run(lt[i]+') '+p.t,{ar}),new TextRun({text:'\t'+N(p.m),bold:true,size:FS})],{ind:{left:840,hanging:420},ar}))];
+if(q.type==='box'){const tk=q.cells?q.cells.split(',').map(x=>x.trim()):Array.from({length:+q.n||5},()=>''),rows=[];for(let i=0;i<tk.length;i+=10)rows.push(new TableRow({height:{value:560,rule:'atLeast'},children:tk.slice(i,i+10).map(t=>new TableCell({width:{size:600,type:WidthType.DXA},children:[para(run(t),{al:C,tab:0,sa:0})]}))}));return[first(mkR(q)),new Table({rows,indent:{size:420,type:WidthType.DXA}})]}
+return[first(mkR(q))]};
+let n=0;const qd2=[];S.qs.forEach(q=>{if(q.type==='sec'){if(l.rs)n=0;qd2.push(...qd(q,0))}else qd2.push(...qd(q,++n))});
+const pgp={size:{width:tw(a),height:tw(b),orientation:land?PageOrientation.LANDSCAPE:PageOrientation.PORTRAIT},margin:{top:mg,bottom:mg,left:mg,right:mg}},col=nc>1?{count:2,space:tw(8),separate:!!l.rule}:undefined;
+const secs=nc>1&&l.pcw!=='a'?[{properties:{page:pgp},children:hd},{properties:{page:pgp,type:SectionType.CONTINUOUS,column:col},children:qd2}]:[{properties:{page:pgp,column:col},children:[...hd,...qd2]}];
+return Packer.toBlob(new Document({styles:{default:{document:{run:{size:FS,font:BN}}}},sections:secs}))}
+const busy=async(btn,fn)=>{const t=btn.textContent;btn.disabled=true;btn.textContent='তৈরি হচ্ছে…';try{await fn()}catch(e){if(!e||e.code!=='declined'){const h=$('#ph2');h.hidden=false;h.insertAdjacentHTML('afterbegin','<b style="color:var(--wr)">ফাইল তৈরি হয়নি: '+E((e&&e.message)||'আবার চেষ্টা করুন')+'</b><br>')}}btn.disabled=false;btn.textContent=t};
+$('#pdf').onclick=()=>busy($('#pdf'),async()=>{const d=await claude.use('downloads');if(!d){try{window.print()}catch(x){}$('#ph2').hidden=false;return}await d.save({filename:'question-paper.pdf',data:await makePDF()})});
+$('#dw').onclick=()=>busy($('#dw'),async()=>{const d=await claude.use('downloads');if(!d)return;await d.save({filename:'question-paper.docx',data:await makeDOCX()})});
+addEventListener('resize',pv);ed();pv();
+</script></body></html>

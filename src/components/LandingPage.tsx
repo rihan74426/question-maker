@@ -46,10 +46,10 @@ export default function LandingPage({
               <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#475569]">
                 {s.tagline}.{' '}
                 {uiLang === 'bn'
-                  ? 'বাংলা, ইংরেজি ও আরবি (RTL), KaTeX গণিত সমীকরণ, ১৩+ রেডি প্যাটার্ন, PDF প্রিন্ট এবং আসল Word সমীকরণসহ .docx ফাইল ডাউনলোড—কোনো লগইন ছাড়াই।'
+                  ? 'বাংলা, ইংরেজি ও আরবি (RTL), ভয়েস কুইক-আস্ক, KaTeX গণিত সমীকরণ, ১১টি প্রশ্ন ফরম্যাট, ড্রয়িং শেপ, ২-আপ হাফ-শিট প্রিন্ট এবং লোগো ও আসল সমীকরণসহ Word (.docx) ডাউনলোড—কোনো লগইন ছাড়াই।'
                   : uiLang === 'ar'
-                  ? 'يدعم البنغالية والإنجليزية والعربية (من اليمين لليسار)، معادلات LaTeX، نماذج جاهزة، طباعة PDF، وتصدير ملف Word قابل للتعديل.'
-                  : 'Supports Bangla, English, and Arabic (RTL), LaTeX math equations, ready-made school and board patterns, crisp vector PDF printing, and editable Word (.docx) files with real equations.'}
+                  ? 'يدعم البنغالية والإنجليزية والعربية (من اليمين لليسار)، الإدخال الصوتي السريع، معادلات LaTeX، ١١ نوعًا من الأسئلة، طباعة PDF، وتصدير ملف Word بالشعار والمعادلات.'
+                  : 'Supports Bangla, English, and Arabic (RTL), voice quick-ask, LaTeX math equations, 11 question formats, drawing shapes, 2-up half-sheet printing, and editable Word (.docx) with logo and real equations.'}
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -74,7 +74,7 @@ export default function LandingPage({
             {/* Clean Typographic Paper Preview Visual */}
             <div className="lg:col-span-5">
               <div className="rounded-xl border border-[#DCE1E8] bg-[#F8FAFC] p-5">
-                <div className="rounded-lg border border-[#CBD5E1] bg-white p-6 shadow-xs paper-font-bn">
+                <div className="keep-paper-white rounded-lg border border-[#CBD5E1] bg-white p-6 shadow-xs paper-font-bn">
                   <div className="border-b-2 border-double border-[#1E293B] pb-2.5 text-center">
                     <div className="text-base font-bold text-[#0F172A]">আদর্শ মাধ্যমিক বিদ্যালয়</div>
                     <div className="text-xs text-[#334155]">অর্ধবার্ষিক পরীক্ষা — ২০২৬</div>
@@ -118,23 +118,23 @@ export default function LandingPage({
           </div>
           <div className="border-t border-[#CBD5E1] pt-4">
             <BookOpen className="h-5 w-5 text-[#0F5E4D]" />
-            <h2 className="mt-3 text-base font-semibold text-[#17202A]">6 Question Formats</h2>
+            <h2 className="mt-3 text-base font-semibold text-[#17202A]">11 Question Formats</h2>
             <p className="mt-1.5 text-sm leading-relaxed text-[#475569]">
-              Section headers, MCQ, CQ with sub-parts, Short answer, Fill-in-the-blank, and Play–Class 1 tracing boxes.
+              MCQ with auto-fit columns, CQ, sub-item lists with bulk paste, passages, box grids, matching tables, and SVG drawing shapes.
             </p>
           </div>
           <div className="border-t border-[#CBD5E1] pt-4">
             <Printer className="h-5 w-5 text-[#0F5E4D]" />
-            <h2 className="mt-3 text-base font-semibold text-[#17202A]">Crisp Vector PDF</h2>
+            <h2 className="mt-3 text-base font-semibold text-[#17202A]">Vector PDF & 2-Up Print</h2>
             <p className="mt-1.5 text-sm leading-relaxed text-[#475569]">
-              Native browser printing with dedicated A4/A5/B5/Legal CSS, 1–2 columns, and answer key pages.
+              A4/A5/B5/Legal portrait or landscape, 1–2 columns with divider lines, 2-up half-sheet mode, and answer key pages.
             </p>
           </div>
           <div className="border-t border-[#CBD5E1] pt-4">
             <FileText className="h-5 w-5 text-[#0F5E4D]" />
             <h2 className="mt-3 text-base font-semibold text-[#17202A]">Editable Word (.docx)</h2>
             <p className="mt-1.5 text-sm leading-relaxed text-[#475569]">
-              Exports real OMML Word equations, per-script fonts (Nirmala UI, Sakkal Majalla, Calibri), and RTL layout.
+              Embeds your school logo, real OMML Word equations, right-tab-aligned marks, hanging indents, and per-script fonts.
             </p>
           </div>
         </div>

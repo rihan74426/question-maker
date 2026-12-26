@@ -1,10 +1,48 @@
 export type UILang = 'bn' | 'en' | 'ar';
+export type ThemeMode = 'light' | 'dark';
 export type PaperLang = 'bn' | 'en' | 'ar';
 export type PaperSize = 'A4' | 'A5' | 'B5' | 'Legal';
-export type HeaderTemplate = 'classic' | 'boxed' | 'minimal';
+export type PaperOrientation = 'portrait' | 'landscape';
+export type HeaderTemplate = 'madrasa' | 'classic' | 'boxed' | 'minimal';
 export type ColumnScope = 'questions' | 'page';
-export type NumberingStyle = 'bn' | 'en' | 'bn-alpha' | 'en-alpha' | 'ar' | 'ar-alpha';
-export type QuestionKind = 'section' | 'mcq' | 'cq' | 'short' | 'fill' | 'writing';
+export type NumberingStyle =
+  | 'bn'
+  | 'en'
+  | 'bn-alpha'
+  | 'en-alpha'
+  | 'ar'
+  | 'ar-alpha'
+  | 'bullet'
+  | 'none';
+export type McqColsOption = 'auto' | 1 | 2 | 4;
+export type SubItemStyle = 'bn-paren' | 'en-paren' | 'roman' | 'bn-num' | 'ar-num' | 'ar-alpha';
+export type GridMode = 'empty' | 'fill' | 'label-eq' | 'arrange';
+export type DrawingShapeId =
+  | 'rectangle'
+  | 'balloon'
+  | 'flower'
+  | 'kite'
+  | 'mango'
+  | 'triangle'
+  | 'circle'
+  | 'star'
+  | 'house'
+  | 'fish'
+  | 'tree';
+
+export type QuestionKind =
+  | 'section'
+  | 'mcq'
+  | 'group'
+  | 'cq'
+  | 'passage'
+  | 'grid'
+  | 'table'
+  | 'drawing'
+  | 'short'
+  | 'fill'
+  | 'writing';
+
 export type ActiveRoute = 'landing' | 'app' | 'privacy' | 'terms';
 
 export interface CQPart {
@@ -14,24 +52,64 @@ export interface CQPart {
   marks: number;
 }
 
+export interface GroupSubItem {
+  id: string;
+  text: string;
+  marks?: number;
+}
+
+export interface DrawingItem {
+  id: string;
+  shape: DrawingShapeId;
+  caption: string;
+}
+
 export interface PaperQuestion {
   id: string;
   kind: QuestionKind;
   text: string;
   marks: number;
+  // Optional per-question language override (for mixed Bangla + Arabic papers)
+  lang?: PaperLang;
+  // Shared optional choice hint e.g. "(যেকোন ৫টি)" or "(any 5)"
+  choiceNote?: string;
   // Section fields
   subtitle?: string;
   // MCQ fields
+  stem?: string;
+  statements?: string[]; // For i), ii), iii) multi-statement MCQs
+  statementPrompt?: string; // e.g. "নিচের কোনটি সঠিক?"
   options?: string[];
   answerIndex?: number;
-  mcqCols?: 1 | 2 | 4;
+  mcqCols?: McqColsOption;
+  // Group / Sub-item list fields (word meanings, 10 fill-ins, 10 short Qs, translations, etc.)
+  subItems?: GroupSubItem[];
+  subStyle?: SubItemStyle;
+  subCols?: 1 | 2 | 3;
+  wordList?: string; // Comma-separated words rendered cleanly (e.g. Word meaning list or word bank)
+  wordListBoxed?: boolean;
+  // Passage / Reading text fields
+  passageTitle?: string;
+  passageBody?: string;
+  // Smart Box Grid fields (Play / Nursery / Class 1–2)
+  gridMode?: GridMode;
+  gridCols?: number;
+  gridRows?: number;
+  gridCells?: string[]; // For fill-in or label=box entries
+  gridArrangeText?: string; // Jumbled tokens shown above boxes
+  // Matching / Frequency / Info Table fields
+  tableHeaders?: string[];
+  tableRows?: string[][];
+  tableCompact?: boolean;
+  // Drawing / Coloring shapes (Play–Class 1)
+  drawings?: DrawingItem[];
   // CQ fields
   parts?: CQPart[];
   // Short / Fill fields
   lines?: number;
   answerText?: string;
   wordBank?: string[];
-  // Writing boxes (Play–Class 1)
+  // Legacy Writing boxes (kept for backward compatibility)
   boxCount?: number;
   boxRows?: number;
   traceText?: string;
@@ -42,23 +120,31 @@ export interface PaperQuestion {
 
 export interface PaperSettings {
   size: PaperSize;
+  orientation?: PaperOrientation;
   marginMm: number;
   fontSizePt: number;
   headerTemplate: HeaderTemplate;
   columns: 1 | 2;
   columnScope: ColumnScope;
+  columnRule?: boolean; // Vertical line between 2 columns
+  restartNumbering?: boolean; // Restart numbering at each section
+  useLocalDigits?: boolean; // Toggle Bangla/Arabic digits vs ASCII digits
+  mcqColsDefault?: McqColsOption; // Auto-fit or fixed 1/2/4 columns for MCQs
+  twoUpLandscape?: boolean; // Print 2 half-sheets side-by-side on A4 landscape
   showStudentBox: boolean;
   showMarksBox: boolean;
   showRollBox: boolean;
   showDateBox: boolean;
   showLogo: boolean;
   showAnswerKeyPage: boolean;
+  marksBrackets?: boolean; // Show "[10]" vs clean "১০" like the attached PDFs
   paperLang: PaperLang;
   numberingStyle: NumberingStyle;
 }
 
 export interface SchoolProfile {
   schoolName: string;
+  schoolNameAlt: string; // e.g. Arabic or English secondary name
   schoolAddress: string;
   examTitle: string;
   defaultDuration: string;
@@ -76,6 +162,7 @@ export interface QuestionPaper {
   id: string;
   title: string;
   schoolName: string;
+  schoolNameAlt?: string;
   schoolAddress: string;
   examTitle: string;
   className: string;
@@ -117,6 +204,8 @@ export interface PaperPattern {
   source: string;
   lastChecked: string;
   sections: PatternSectionSpec[];
+  // Optional exact pre-built questions matching real exam papers
+  presetQuestions?: PaperQuestion[];
 }
 
 export interface BankQuestion {
@@ -174,9 +263,4 @@ export const WORD_AR_FONTS = [
   'Times New Roman',
 ];
 
-export const WORD_EN_FONTS = [
-  'Calibri',
-  'Times New Roman',
-  'Arial',
-  'Georgia',
-];
+export const WORD_EN_FONTS = ['Calibri', 'Times New Roman', 'Arial', 'Georgia'];

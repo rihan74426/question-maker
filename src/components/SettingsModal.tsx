@@ -1,9 +1,10 @@
 import { ChangeEvent, useRef, useState } from 'react';
-import { Check, ExternalLink, Upload, X } from 'lucide-react';
+import { Check, ExternalLink, Moon, Sun, Upload, X } from 'lucide-react';
 import {
   AIProviderId,
   AISettings,
   SchoolProfile,
+  ThemeMode,
   UILang,
   WORD_AR_FONTS,
   WORD_BN_FONTS,
@@ -18,11 +19,13 @@ interface SettingsModalProps {
   open: boolean;
   initialTab?: 'ai' | 'school' | 'fonts' | 'lang';
   uiLang: UILang;
+  theme: ThemeMode;
   aiSettings: AISettings;
   schoolProfile: SchoolProfile;
   wordFonts: WordFontSettings;
   onClose: () => void;
   onChangeUILang: (lang: UILang) => void;
+  onChangeTheme: (mode: ThemeMode) => void;
   onSaveAISettings: (next: AISettings) => void;
   onSaveSchoolProfile: (next: SchoolProfile) => void;
   onSaveWordFonts: (next: WordFontSettings) => void;
@@ -33,11 +36,13 @@ export default function SettingsModal({
   open,
   initialTab = 'ai',
   uiLang,
+  theme,
   aiSettings,
   schoolProfile,
   wordFonts,
   onClose,
   onChangeUILang,
+  onChangeTheme,
   onSaveAISettings,
   onSaveSchoolProfile,
   onSaveWordFonts,
@@ -131,7 +136,7 @@ export default function SettingsModal({
               { id: 'ai', label: uiLang === 'bn' ? 'AI প্রোভাইডার' : uiLang === 'ar' ? 'مزود الذكاء' : 'AI Providers' },
               { id: 'school', label: s.schoolProfile },
               { id: 'fonts', label: uiLang === 'bn' ? 'Word ফন্ট' : uiLang === 'ar' ? 'خطوط Word' : 'Word Fonts' },
-              { id: 'lang', label: uiLang === 'bn' ? 'ভাষা' : uiLang === 'ar' ? 'اللغة' : 'Language' },
+              { id: 'lang', label: uiLang === 'bn' ? 'ভাষা ও থিম' : uiLang === 'ar' ? 'اللغة والمظهر' : 'Language & Theme' },
             ] as const
           ).map((item) => (
             <button
@@ -337,6 +342,21 @@ export default function SettingsModal({
                   />
                 </div>
                 <div className="space-y-1 sm:col-span-2">
+                  <label className="text-xs font-medium text-[#475569]">
+                    Arabic / Secondary Name (optional)
+                  </label>
+                  <input
+                    type="text"
+                    dir="auto"
+                    value={schoolProfile.schoolNameAlt}
+                    onChange={(e) =>
+                      onSaveSchoolProfile({ ...schoolProfile, schoolNameAlt: e.target.value })
+                    }
+                    placeholder="e.g. مدرسة التعليم النبوى العالم"
+                    className="w-full rounded-lg border border-[#DCE1E8] px-3 py-2 text-sm focus:border-[#0F5E4D] focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1 sm:col-span-2">
                   <label className="text-xs font-medium text-[#475569]">Address</label>
                   <input
                     type="text"
@@ -451,38 +471,92 @@ export default function SettingsModal({
           )}
 
           {tab === 'lang' && (
-            <div className="space-y-3">
-              <p className="text-xs text-[#5B6575]">
-                Choose the interface language. You can still set each question paper’s own language independently.
-              </p>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {(
-                  [
-                    { id: 'bn', label: 'বাংলা', sub: 'Bangla (Default)' },
-                    { id: 'en', label: 'English', sub: 'LTR interface' },
-                    { id: 'ar', label: 'العربية', sub: 'RTL interface' },
-                  ] as const
-                ).map((item) => {
-                  const active = uiLang === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onChangeUILang(item.id)}
-                      className={`flex items-center justify-between rounded-lg border px-4 py-3 text-start transition-colors ${
-                        active
-                          ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
-                          : 'border-[#DCE1E8] bg-white text-[#17202A] hover:border-[#94A3B8]'
-                      }`}
-                    >
+            <div className="space-y-6">
+              <div className="space-y-3">
+                <h3 className="text-xs font-semibold text-[#17202A]">
+                  {uiLang === 'bn' ? 'থিম (আলো / অন্ধকার)' : uiLang === 'ar' ? 'المظهر' : 'Appearance'}
+                </h3>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => onChangeTheme('light')}
+                    className={`flex items-center justify-between rounded-lg border px-4 py-3 text-start transition-colors ${
+                      theme === 'light'
+                        ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                        : 'border-[#DCE1E8] bg-white text-[#17202A] hover:border-[#94A3B8]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Sun className="h-4 w-4 shrink-0" />
                       <div>
-                        <div className="text-sm font-semibold">{item.label}</div>
-                        <div className="text-xs text-[#64748B]">{item.sub}</div>
+                        <div className="text-sm font-semibold">
+                          {uiLang === 'bn' ? 'হালকা মোড' : uiLang === 'ar' ? 'الوضع الفاتح' : 'Light Mode'}
+                        </div>
+                        <div className="text-xs text-[#64748B]">Crisp paper & emerald ink</div>
                       </div>
-                      {active && <Check className="h-4 w-4" />}
-                    </button>
-                  );
-                })}
+                    </div>
+                    {theme === 'light' && <Check className="h-4 w-4" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onChangeTheme('dark')}
+                    className={`flex items-center justify-between rounded-lg border px-4 py-3 text-start transition-colors ${
+                      theme === 'dark'
+                        ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                        : 'border-[#DCE1E8] bg-white text-[#17202A] hover:border-[#94A3B8]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Moon className="h-4 w-4 shrink-0" />
+                      <div>
+                        <div className="text-sm font-semibold">
+                          {uiLang === 'bn' ? 'আরামদায়ক ডার্ক' : uiLang === 'ar' ? 'الوضع الداكن الدافئ' : 'Soothing Dark'}
+                        </div>
+                        <div className="text-xs text-[#64748B]">Warm rosewood & muted wine</div>
+                      </div>
+                    </div>
+                    {theme === 'dark' && <Check className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-3 border-t border-[#EEF1F5] pt-5">
+                <h3 className="text-xs font-semibold text-[#17202A]">
+                  {uiLang === 'bn' ? 'ইন্টারফেসের ভাষা' : uiLang === 'ar' ? 'لغة الواجهة' : 'Interface Language'}
+                </h3>
+                <p className="text-xs text-[#5B6575]">
+                  Defaults automatically to your region’s native language (Bangla or Arabic), or English otherwise. You can override it anytime here.
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {(
+                    [
+                      { id: 'bn', label: 'বাংলা', sub: 'Bangla interface' },
+                      { id: 'en', label: 'English', sub: 'LTR interface' },
+                      { id: 'ar', label: 'العربية', sub: 'RTL interface' },
+                    ] as const
+                  ).map((item) => {
+                    const active = uiLang === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onChangeUILang(item.id)}
+                        className={`flex items-center justify-between rounded-lg border px-4 py-3 text-start transition-colors ${
+                          active
+                            ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                            : 'border-[#DCE1E8] bg-white text-[#17202A] hover:border-[#94A3B8]'
+                        }`}
+                      >
+                        <div>
+                          <div className="text-sm font-semibold">{item.label}</div>
+                          <div className="text-xs text-[#64748B]">{item.sub}</div>
+                        </div>
+                        {active && <Check className="h-4 w-4" />}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

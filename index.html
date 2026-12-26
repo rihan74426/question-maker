@@ -1,19 +1,27 @@
 <!doctype html>
-<html lang="bn">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>প্রশ্নপত্র নির্মাতা — Question Paper Maker</title>
+    <title>Question Paper Maker</title>
     <meta
       name="description"
-      content="Free, Bangla-first question paper maker for schools and madrasas. Supports Bangla, English, Arabic RTL, LaTeX equations, patterns, print-ready PDF, and editable Word (.docx) export."
+      content="Free question paper maker for schools and madrasas. Supports Bangla, English, Arabic RTL, LaTeX equations, patterns, print-ready PDF, and editable Word (.docx) export."
     />
-    <meta property="og:title" content="প্রশ্নপত্র নির্মাতা — Question Paper Maker" />
+    <meta property="og:title" content="Question Paper Maker" />
     <meta
       property="og:description"
-      content="Free, Bangla-first question paper maker for schools and madrasas with PDF print and Word export."
+      content="Free question paper maker for schools and madrasas with PDF print and Word export."
     />
     <meta name="theme-color" content="#0F5E4D" />
+    <script>
+      try {
+        var t = localStorage.getItem('qpm_theme_v1');
+        if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    </script>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { MessageSquare, Settings } from 'lucide-react';
+import { MessageSquare, Moon, Settings, Sun } from 'lucide-react';
 import {
   AISettings,
   ActiveRoute,
@@ -8,6 +8,7 @@ import {
   PaperQuestion,
   QuestionPaper,
   SchoolProfile,
+  ThemeMode,
   UILang,
   WordFontSettings,
 } from './types';
@@ -25,6 +26,7 @@ import {
   loadCustomPatterns,
   loadPapers,
   loadSchoolProfile,
+  loadTheme,
   loadTourDone,
   loadUILang,
   loadWordFonts,
@@ -34,6 +36,7 @@ import {
   saveCustomPatterns,
   savePapers,
   saveSchoolProfile,
+  saveTheme,
   saveTourDone,
   saveUILang,
   saveWordFonts,
@@ -51,6 +54,7 @@ import LegalPage from './components/LegalPage';
 export default function App() {
   const [route, setRoute] = useState<ActiveRoute>('landing');
   const [uiLang, setUILang] = useState<UILang>(() => loadUILang());
+  const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [papers, setPapers] = useState<QuestionPaper[]>(() => loadPapers());
   const [activePaperId, setActivePaperId] = useState<string>(() => loadActivePaperId(loadPapers()));
   const [schoolProfile, setSchoolProfile] = useState<SchoolProfile>(() => loadSchoolProfile());
@@ -95,9 +99,29 @@ export default function App() {
   useEffect(() => saveSchoolProfile(schoolProfile), [schoolProfile]);
   useEffect(() => saveWordFonts(wordFonts), [wordFonts]);
   useEffect(() => saveAISettings(aiSettings), [aiSettings]);
-  useEffect(() => saveUILang(uiLang), [uiLang]);
+  useEffect(() => {
+    document.documentElement.lang = uiLang;
+    document.documentElement.dir = uiLang === 'ar' ? 'rtl' : 'ltr';
+  }, [uiLang]);
+  useEffect(() => {
+    saveTheme(theme);
+    if (theme === 'dark') {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#181012' : '#0F5E4D');
+    }
+  }, [theme]);
   useEffect(() => saveCustomPatterns(customPatterns), [customPatterns]);
   useEffect(() => saveBank(bank), [bank]);
+
+  const handleChangeUILang = (lang: UILang) => {
+    setUILang(lang);
+    saveUILang(lang);
+  };
 
   const openEditor = () => {
     setRoute('app');
@@ -135,6 +159,7 @@ export default function App() {
       id: createId('paper'),
       title: `${pattern.classRange} — ${pattern.subject}`,
       schoolName: schoolProfile.schoolName,
+      schoolNameAlt: schoolProfile.schoolNameAlt,
       schoolAddress: schoolProfile.schoolAddress,
       examTitle: schoolProfile.examTitle,
       className: pattern.classRange,
@@ -159,6 +184,7 @@ export default function App() {
         showDateBox: true,
         showLogo: true,
         showAnswerKeyPage: true,
+        marksBrackets: false,
         paperLang: pattern.paperLang,
         numberingStyle: pattern.numberingStyle,
       },
@@ -177,6 +203,7 @@ export default function App() {
     fresh.id = createId('paper');
     fresh.title = uiLang === 'bn' ? 'নতুন প্রশ্নপত্র' : 'New Question Paper';
     fresh.schoolName = schoolProfile.schoolName;
+    fresh.schoolNameAlt = schoolProfile.schoolNameAlt;
     fresh.schoolAddress = schoolProfile.schoolAddress;
     fresh.examTitle = schoolProfile.examTitle;
     fresh.instructions = schoolProfile.defaultInstructions;
@@ -200,15 +227,29 @@ export default function App() {
       paperCode: nextCode,
       updatedAt: new Date().toISOString(),
       questions: activePaper.questions.map((q) => {
-        if (q.kind !== 'mcq' || !q.options) return { ...q, id: createId(q.kind === 'section' ? 'sec' : 'q') };
-        const tagged = q.options.map((text, idx) => ({ text, isAns: idx === (q.answerIndex ?? 0) }));
+        const cloned: PaperQuestion = {
+          ...q,
+          id: createId(q.kind === 'section' ? 'sec' : 'q'),
+          options: q.options ? [...q.options] : undefined,
+          statements: q.statements ? [...q.statements] : undefined,
+          parts: q.parts ? q.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
+          subItems: q.subItems ? q.subItems.map((si) => ({ ...si, id: createId('si') })) : undefined,
+          gridCells: q.gridCells ? [...q.gridCells] : undefined,
+          tableHeaders: q.tableHeaders ? [...q.tableHeaders] : undefined,
+          tableRows: q.tableRows ? q.tableRows.map((r) => [...r]) : undefined,
+          drawings: q.drawings ? q.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
+        };
+        if (cloned.kind !== 'mcq' || !cloned.options) return cloned;
+        const tagged = cloned.options.map((text, idx) => ({
+          text,
+          isAns: idx === (cloned.answerIndex ?? 0),
+        }));
         for (let i = tagged.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
           [tagged[i], tagged[j]] = [tagged[j], tagged[i]];
         }
         return {
-          ...q,
-          id: createId('q'),
+          ...cloned,
           options: tagged.map((t) => t.text),
           answerIndex: tagged.findIndex((t) => t.isAns),
         };
@@ -237,7 +278,13 @@ export default function App() {
         ...q,
         id: createId('q'),
         options: q.options ? [...q.options] : undefined,
+        statements: q.statements ? [...q.statements] : undefined,
         parts: q.parts ? q.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
+        subItems: q.subItems ? q.subItems.map((si) => ({ ...si, id: createId('si') })) : undefined,
+        gridCells: q.gridCells ? [...q.gridCells] : undefined,
+        tableHeaders: q.tableHeaders ? [...q.tableHeaders] : undefined,
+        tableRows: q.tableRows ? q.tableRows.map((r) => [...r]) : undefined,
+        drawings: q.drawings ? q.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
       },
     };
     setBank((prev) => [item, ...prev]);
@@ -309,6 +356,15 @@ export default function App() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to soothing dark mode'}
+              title={theme === 'dark' ? 'Light mode' : 'Soothing dark mode'}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DCE1E8] bg-white text-[#475569] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
             {route !== 'app' ? (
               <button
                 type="button"
@@ -349,6 +405,7 @@ export default function App() {
             activePaper={activePaper}
             schoolProfile={schoolProfile}
             wordFonts={wordFonts}
+            aiSettings={aiSettings}
             canUndo={past.length > 0}
             canRedo={future.length > 0}
             aiWarnings={aiWarnings}
@@ -371,6 +428,8 @@ export default function App() {
             onOpenPatterns={() => setPatternsOpen(true)}
             onOpenBank={() => setBankOpen(true)}
             onOpenAI={() => setAIOpen(true)}
+            onOpenAISettings={() => setSettingsOpen(true)}
+            onInsertAIQuestions={handleInsertAIQuestions}
             onOpenTour={() => setTourOpen(true)}
             onSaveQuestionToBank={handleSaveQuestionToBank}
           />
@@ -385,11 +444,13 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         uiLang={uiLang}
+        theme={theme}
         aiSettings={aiSettings}
         schoolProfile={schoolProfile}
         wordFonts={wordFonts}
         onClose={() => setSettingsOpen(false)}
-        onChangeUILang={setUILang}
+        onChangeUILang={handleChangeUILang}
+        onChangeTheme={setTheme}
         onSaveAISettings={setAISettings}
         onSaveSchoolProfile={setSchoolProfile}
         onSaveWordFonts={setWordFonts}
@@ -398,6 +459,7 @@ export default function App() {
           handleUpdatePaper({
             ...activePaper,
             schoolName: profile.schoolName,
+            schoolNameAlt: profile.schoolNameAlt,
             schoolAddress: profile.schoolAddress,
             examTitle: profile.examTitle,
             duration: profile.defaultDuration,
@@ -459,7 +521,13 @@ export default function App() {
                 ...q,
                 id: createId('q'),
                 options: q.options ? [...q.options] : undefined,
+                statements: q.statements ? [...q.statements] : undefined,
                 parts: q.parts ? q.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
+                subItems: q.subItems ? q.subItems.map((si) => ({ ...si, id: createId('si') })) : undefined,
+                gridCells: q.gridCells ? [...q.gridCells] : undefined,
+                tableHeaders: q.tableHeaders ? [...q.tableHeaders] : undefined,
+                tableRows: q.tableRows ? q.tableRows.map((r) => [...r]) : undefined,
+                drawings: q.drawings ? q.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
               },
             ],
           });

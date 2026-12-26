@@ -1,16 +1,22 @@
-import { ChangeEvent, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FocusEvent, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   BookmarkPlus,
   BookOpen,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Copy,
-  Download,
   FileCode2,
   FileJson,
   FileText,
   GripVertical,
   HelpCircle,
+  Loader2,
+  Mic,
+  MicOff,
   Plus,
   Printer,
   Redo2,
@@ -22,30 +28,73 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  AISettings,
+  DrawingShapeId,
+  GridMode,
   HeaderTemplate,
+  McqColsOption,
   NumberingStyle,
   PAPER_SIZES_MM,
   PaperLang,
+  PaperOrientation,
   PaperQuestion,
   PaperSize,
   QuestionKind,
   QuestionPaper,
   SchoolProfile,
+  SubItemStyle,
   UILang,
   WordFontSettings,
 } from '../types';
 import { STRINGS } from '../i18n/strings';
-import { createId, getCQPartLabels, getKindLabel, toLocalDigits } from '../utils/numbering';
-import { calculatePaperTotalMarks } from '../utils/storage';
+import {
+  createId,
+  formatSubItemLabel,
+  getCQPartLabels,
+  getKindLabel,
+  toLocalDigits,
+} from '../utils/numbering';
+import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
+import { generateQuestionsJSON } from '../ai/client';
 import { exportPaperToDocx } from '../export/docx';
 import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/html';
+import { DRAWING_SHAPE_OPTIONS } from './DrawingShape';
 import PaperPreview from './PaperPreview';
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<ArrayLike<{ transcript: string }>>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
 
 const MATH_SYMBOLS = [
   { label: 'a/b', insert: '$\\frac{a}{b}$' },
+  { label: '2⅓', insert: '$2\\frac{1}{3}$' },
   { label: '√x', insert: '$\\sqrt{x}$' },
   { label: 'x²', insert: '$x^{2}$' },
   { label: 'x₁', insert: '$x_{1}$' },
+  { label: '(a+b)²', insert: '$(a+b)^{2}$' },
+  { label: 'x=', insert: '$x = \\frac{-b \\pm \\sqrt{b^{2}-4ac}}{2a}$' },
   { label: 'π', insert: '$\\pi$' },
   { label: '±', insert: '$\\pm$' },
   { label: '×', insert: '$\\times$' },
@@ -59,7 +108,54 @@ const MATH_SYMBOLS = [
   { label: '∑', insert: '$\\sum$' },
 ];
 
-const ARABIC_HARAKAT = ['َ', 'ِ', 'ُ', 'ْ', 'ّ', 'ً', 'ٍ', 'ٌ', 'ٰ', 'ـ'];
+const ARABIC_HARAKAT = ['َ', 'ُ', 'ِ', 'ْ', 'ّ', 'ً', 'ٍ', 'ٌ', 'ٰ', 'ـ', 'ة', 'ء'];
+
+const QUICK_ASK_CHIPS = [
+  {
+    label: 'ভগ্নাংশ MCQ+CQ',
+    prompt: '৬ষ্ঠ শ্রেণি গণিত ভগ্নাংশ অধ্যায় থেকে ৫টি MCQ ও ১টি সৃজনশীল (CQ) প্রশ্ন দাও',
+  },
+  {
+    label: 'Quadratic eq',
+    prompt: 'Create 4 MCQs and 2 short questions on quadratic equations using LaTeX',
+  },
+  {
+    label: 'Full paper',
+    prompt: 'Create a complete 50-mark question paper with MCQ, short questions, and fill-in-the-blanks',
+  },
+  {
+    label: 'বিজ্ঞান MCQ',
+    prompt: '৭ম শ্রেণি বিজ্ঞান থেকে ৫টি বহুপদী সমাপ্তিসূচকসহ MCQ প্রশ্ন তৈরি করো',
+  },
+];
+
+const QUICK_ADD_KINDS: QuestionKind[] = [
+  'section',
+  'mcq',
+  'group',
+  'cq',
+  'passage',
+  'grid',
+  'table',
+  'drawing',
+  'short',
+  'fill',
+];
+
+function cloneQuestionDeep(q: PaperQuestion): PaperQuestion {
+  return {
+    ...q,
+    id: createId(q.kind === 'section' ? 'sec' : 'q'),
+    options: q.options ? [...q.options] : undefined,
+    statements: q.statements ? [...q.statements] : undefined,
+    parts: q.parts ? q.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
+    subItems: q.subItems ? q.subItems.map((item) => ({ ...item, id: createId('si') })) : undefined,
+    gridCells: q.gridCells ? [...q.gridCells] : undefined,
+    tableHeaders: q.tableHeaders ? [...q.tableHeaders] : undefined,
+    tableRows: q.tableRows ? q.tableRows.map((row) => [...row]) : undefined,
+    drawings: q.drawings ? q.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
+  };
+}
 
 interface PaperEditorWorkspaceProps {
   uiLang: UILang;
@@ -67,6 +163,7 @@ interface PaperEditorWorkspaceProps {
   activePaper: QuestionPaper;
   schoolProfile: SchoolProfile;
   wordFonts: WordFontSettings;
+  aiSettings: AISettings;
   canUndo: boolean;
   canRedo: boolean;
   aiWarnings: string[];
@@ -82,6 +179,8 @@ interface PaperEditorWorkspaceProps {
   onOpenPatterns: () => void;
   onOpenBank: () => void;
   onOpenAI: () => void;
+  onOpenAISettings: () => void;
+  onInsertAIQuestions: (questions: PaperQuestion[], replace: boolean, warnings: string[]) => void;
   onOpenTour: () => void;
   onSaveQuestionToBank: (q: PaperQuestion) => void;
 }
@@ -92,6 +191,7 @@ export default function PaperEditorWorkspace({
   activePaper,
   schoolProfile,
   wordFonts,
+  aiSettings,
   canUndo,
   canRedo,
   aiWarnings,
@@ -107,6 +207,8 @@ export default function PaperEditorWorkspace({
   onOpenPatterns,
   onOpenBank,
   onOpenAI,
+  onOpenAISettings,
+  onInsertAIQuestions,
   onOpenTour,
   onSaveQuestionToBank,
 }: PaperEditorWorkspaceProps) {
@@ -118,8 +220,19 @@ export default function PaperEditorWorkspace({
   const [exportingDocx, setExportingDocx] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [focusedQId, setFocusedQId] = useState<string | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [bulkOpenId, setBulkOpenId] = useState<string | null>(null);
+  const [bulkText, setBulkText] = useState('');
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [quickPrompt, setQuickPrompt] = useState('');
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
+  const [quickUndoReady, setQuickUndoReady] = useState(false);
+  const [listening, setListening] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
+  const lastEditableRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const voiceSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
 
   const totalMarks = useMemo(() => calculatePaperTotalMarks(activePaper), [activePaper]);
   const hasMarksMismatch =
@@ -138,9 +251,28 @@ export default function PaperEditorWorkspace({
     });
   };
 
+  const toggleCollapse = (id: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const collapseAll = () => {
+    setCollapsedIds(new Set(activePaper.questions.map((q) => q.id)));
+  };
+
+  const expandAll = () => {
+    setCollapsedIds(new Set());
+  };
+
   const addQuestion = (kind: QuestionKind) => {
     const lang = activePaper.settings.paperLang;
     const cqLabels = getCQPartLabels(lang);
+    const defaultSubStyle: SubItemStyle =
+      lang === 'bn' ? 'bn-paren' : lang === 'ar' ? 'ar-alpha' : 'en-paren';
     let q: PaperQuestion;
 
     if (kind === 'section') {
@@ -159,7 +291,91 @@ export default function PaperEditorWorkspace({
         marks: 1,
         options: ['', '', '', ''],
         answerIndex: 0,
-        mcqCols: 2,
+        mcqCols: 'auto',
+      };
+    } else if (kind === 'group') {
+      q = {
+        id: createId('q'),
+        kind: 'group',
+        text:
+          lang === 'bn'
+            ? 'নিচের প্রশ্নগুলোর উত্তর দাও:'
+            : lang === 'ar'
+            ? 'أجب عن الأسئلة التالية:'
+            : 'Answer the following questions:',
+        choiceNote: lang === 'bn' ? '(যেকোন ৫টি)' : lang === 'ar' ? '(خمسة فقط)' : '(any 5)',
+        marks: 10,
+        subStyle: defaultSubStyle,
+        subCols: 1,
+        subItems: [
+          { id: createId('si'), text: '' },
+          { id: createId('si'), text: '' },
+          { id: createId('si'), text: '' },
+        ],
+      };
+    } else if (kind === 'passage') {
+      q = {
+        id: createId('q'),
+        kind: 'passage',
+        text:
+          lang === 'bn'
+            ? 'নিচের অনুচ্ছেদটি পড়ো এবং প্রশ্নগুলোর উত্তর দাও:'
+            : lang === 'ar'
+            ? 'اقرأ النص التالي ثم أجب عن الأسئلة:'
+            : 'Read the passage and answer the questions:',
+        passageTitle: lang === 'en' ? 'Seen Passage' : '',
+        passageBody: '',
+        marks: 0,
+      };
+    } else if (kind === 'grid') {
+      q = {
+        id: createId('q'),
+        kind: 'grid',
+        text:
+          lang === 'bn'
+            ? 'খালিঘরে সঠিক বর্ণ/সংখ্যা লেখো:'
+            : lang === 'ar'
+            ? 'املأ الفراغ في المربعات:'
+            : 'Fill in the missing letters/numbers:',
+        marks: 20,
+        gridMode: 'fill',
+        gridCols: 6,
+        gridRows: 1,
+        gridCells: ['A', '', 'C', '', 'E', ''],
+      };
+    } else if (kind === 'table') {
+      q = {
+        id: createId('q'),
+        kind: 'table',
+        text:
+          lang === 'bn'
+            ? 'ডানবাম মিলাও:'
+            : lang === 'ar'
+            ? 'صل العمود الأول بالثاني:'
+            : 'Match Column A with Column B:',
+        marks: 5,
+        tableHeaders: [
+          lang === 'bn' ? 'কলাম ক' : 'Column A',
+          lang === 'bn' ? 'কলাম খ' : 'Column B',
+        ],
+        tableRows: [
+          ['', ''],
+          ['', ''],
+          ['', ''],
+        ],
+        tableCompact: false,
+      };
+    } else if (kind === 'drawing') {
+      q = {
+        id: createId('q'),
+        kind: 'drawing',
+        text: lang === 'bn' ? 'চিত্রে নিজে রং করো:' : 'Colour the pictures below:',
+        marks: 40,
+        subStyle: defaultSubStyle,
+        drawings: [
+          { id: createId('dr'), shape: 'flower', caption: lang === 'bn' ? 'চিত্রঃ ফুল' : 'Flower' },
+          { id: createId('dr'), shape: 'kite', caption: lang === 'bn' ? 'চিত্রঃ ঘুড়ি' : 'Kite' },
+        ],
       };
     } else if (kind === 'cq') {
       q = {
@@ -187,7 +403,14 @@ export default function PaperEditorWorkspace({
         boxRows: 2,
       };
     } else {
-      q = { id: createId('q'), kind: 'short', text: '', marks: 2, lines: 2, answerText: '' };
+      q = {
+        id: createId('q'),
+        kind: 'short',
+        text: '',
+        marks: 2,
+        lines: 0,
+        answerText: '',
+      };
     }
 
     onUpdatePaper({
@@ -196,6 +419,11 @@ export default function PaperEditorWorkspace({
       questions: [...activePaper.questions, q],
     });
     setFocusedQId(q.id);
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(q.id);
+      return next;
+    });
   };
 
   const updateQuestion = (id: string, next: PaperQuestion) => {
@@ -217,13 +445,7 @@ export default function PaperEditorWorkspace({
   const duplicateQuestion = (id: string) => {
     const idx = activePaper.questions.findIndex((q) => q.id === id);
     if (idx === -1) return;
-    const orig = activePaper.questions[idx];
-    const copy: PaperQuestion = {
-      ...orig,
-      id: createId(orig.kind === 'section' ? 'sec' : 'q'),
-      options: orig.options ? [...orig.options] : undefined,
-      parts: orig.parts ? orig.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
-    };
+    const copy = cloneQuestionDeep(activePaper.questions[idx]);
     const next = [...activePaper.questions];
     next.splice(idx + 1, 0, copy);
     onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next });
@@ -261,7 +483,89 @@ export default function PaperEditorWorkspace({
     flash('MCQ options shuffled (answer keys updated).');
   };
 
+  const toggleMultiStatementMcq = (q: PaperQuestion) => {
+    if (q.statements && q.statements.length > 0) {
+      updateQuestion(q.id, {
+        ...q,
+        statements: undefined,
+        statementPrompt: undefined,
+      });
+      return;
+    }
+    const isBn = activePaper.settings.paperLang === 'bn';
+    updateQuestion(q.id, {
+      ...q,
+      statements: ['', '', ''],
+      statementPrompt: isBn ? 'নিচের কোনটি সঠিক?' : 'Which of the following is correct?',
+      options: isBn
+        ? ['i ও ii', 'i ও iii', 'ii ও iii', 'i, ii ও iii']
+        : ['i & ii', 'i & iii', 'ii & iii', 'i, ii & iii'],
+      mcqCols: 4,
+    });
+  };
+
+  const applyBulkPasteToGroup = (q: PaperQuestion) => {
+    const lines = bulkText
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+    const newItems = lines.map((line) => ({
+      id: createId('si'),
+      text: line.replace(/^[ক-হa-zA-Z0-9১-৯٠-٩]+\s*[).।:-]\s*/, ''),
+    }));
+    updateQuestion(q.id, {
+      ...q,
+      subItems: [...(q.subItems || []), ...newItems],
+    });
+    setBulkText('');
+    setBulkOpenId(null);
+    flash(`Added ${newItems.length} sub-items.`);
+  };
+
+  const handleCaptureEditable = (e: FocusEvent<HTMLDivElement>) => {
+    const target = e.target;
+    if (target instanceof HTMLTextAreaElement) {
+      lastEditableRef.current = target;
+      return;
+    }
+    if (
+      target instanceof HTMLInputElement &&
+      (target.type === 'text' || target.type === 'search' || !target.type)
+    ) {
+      lastEditableRef.current = target;
+    }
+  };
+
   const insertTokenIntoFocused = (token: string) => {
+    const el = lastEditableRef.current;
+    if (el && el.isConnected) {
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? start;
+      const nextValue = el.value.slice(0, start) + token + el.value.slice(end);
+      const proto =
+        el instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) {
+        setter.call(el, nextValue);
+      } else {
+        el.value = nextValue;
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      const caret = start + token.length;
+      window.requestAnimationFrame(() => {
+        el.focus();
+        try {
+          el.setSelectionRange(caret, caret);
+        } catch {
+          // Ignore inputs that do not support selection ranges
+        }
+      });
+      return;
+    }
+
     const targetId = focusedQId ?? activePaper.questions[activePaper.questions.length - 1]?.id;
     if (!targetId) return;
     const target = activePaper.questions.find((q) => q.id === targetId);
@@ -272,10 +576,71 @@ export default function PaperEditorWorkspace({
     });
   };
 
+  const toggleVoiceInput = () => {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+    const rec = new Ctor();
+    rec.lang =
+      activePaper.settings.paperLang === 'bn'
+        ? 'bn-BD'
+        : activePaper.settings.paperLang === 'ar'
+        ? 'ar-SA'
+        : 'en-US';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (e) => {
+      const transcript = e.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        setQuickPrompt((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      }
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
+
+  const handleQuickAsk = async (promptOverride?: string) => {
+    const query = (promptOverride ?? quickPrompt).trim();
+    if (!query) return;
+    setQuickError(null);
+    if (!aiSettings.apiKey.trim()) {
+      setQuickError(
+        uiLang === 'bn'
+          ? 'প্রথমে সেটিংস থেকে আপনার AI API Key যোগ করুন।'
+          : 'Add your AI API key in Settings first.'
+      );
+      onOpenAISettings();
+      return;
+    }
+    setQuickBusy(true);
+    try {
+      const res = await generateQuestionsJSON(aiSettings, query, activePaper.settings.paperLang);
+      onInsertAIQuestions(res.questions, false, res.warnings);
+      setQuickUndoReady(true);
+      setQuickPrompt('');
+      flash(
+        uiLang === 'bn'
+          ? `${toLocalDigits(res.questions.length, 'bn')}টি প্রশ্ন যোগ হয়েছে।`
+          : `Added ${res.questions.length} questions.`
+      );
+    } catch (err) {
+      setQuickError(err instanceof Error ? err.message : 'Failed to generate questions.');
+    } finally {
+      setQuickBusy(false);
+    }
+  };
+
   const handleExportDocx = async () => {
     setExportingDocx(true);
     try {
-      await exportPaperToDocx(activePaper, wordFonts);
+      await exportPaperToDocx(activePaper, wordFonts, schoolProfile.logoDataUrl);
       flash('Word (.docx) downloaded.');
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Word export failed.');
@@ -301,17 +666,19 @@ export default function PaperEditorWorkspace({
     e.target.value = '';
   };
 
+  const allCollapsed =
+    activePaper.questions.length > 0 && collapsedIds.size === activePaper.questions.length;
+
   return (
     <div className="mx-auto max-w-[1440px] px-3 py-4 sm:px-5 lg:px-6">
       {/* Workspace Action Bar */}
       <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE1E8] bg-white px-3 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Paper Switcher */}
           <select
             aria-label={s.papers}
             value={activePaper.id}
             onChange={(e) => onSelectPaper(e.target.value)}
-            className="max-w-[200px] rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-medium text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
+            className="max-w-[210px] rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-medium text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
           >
             {papers.map((p) => (
               <option key={p.id} value={p.id}>
@@ -378,7 +745,6 @@ export default function PaperEditorWorkspace({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Pane mode switcher */}
           <div className="hidden items-center gap-0.5 rounded-lg bg-[#EEF1F5] p-0.5 lg:flex">
             {(['edit', 'split', 'preview'] as const).map((m) => (
               <button
@@ -438,7 +804,7 @@ export default function PaperEditorWorkspace({
         </div>
       </div>
 
-      {/* Marks Summary & AI Warning Strip */}
+      {/* Marks Summary & Quick Export Strip */}
       <div className="no-print mb-4 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#475569]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
@@ -579,6 +945,20 @@ export default function PaperEditorWorkspace({
             </label>
 
             <label className="space-y-1">
+              <span className="font-medium text-[#475569]">Orientation</span>
+              <select
+                value={activePaper.settings.orientation ?? 'portrait'}
+                onChange={(e) =>
+                  updateSettings({ orientation: e.target.value as PaperOrientation })
+                }
+                className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5"
+              >
+                <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
               <span className="font-medium text-[#475569]">Paper Language</span>
               <select
                 value={activePaper.settings.paperLang}
@@ -612,6 +992,27 @@ export default function PaperEditorWorkspace({
                 <option value="en-alpha">(a) (b) (c)</option>
                 <option value="ar">١- ٢- ٣-</option>
                 <option value="ar-alpha">أ- ب- ج-</option>
+                <option value="bullet">• Bullet</option>
+                <option value="none">None</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium text-[#475569]">Default MCQ Layout</span>
+              <select
+                value={String(activePaper.settings.mcqColsDefault ?? 'auto')}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateSettings({
+                    mcqColsDefault: val === 'auto' ? 'auto' : (Number(val) as 1 | 2 | 4),
+                  });
+                }}
+                className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5"
+              >
+                <option value="auto">Auto-fit</option>
+                <option value="4">4 in a row</option>
+                <option value="2">2 columns</option>
+                <option value="1">1 per line</option>
               </select>
             </label>
 
@@ -624,6 +1025,7 @@ export default function PaperEditorWorkspace({
                 }
                 className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5"
               >
+                <option value="madrasa">Madrasa (Bilingual)</option>
                 <option value="classic">Classic Centered</option>
                 <option value="boxed">Boxed Official</option>
                 <option value="minimal">Minimal Header</option>
@@ -656,7 +1058,7 @@ export default function PaperEditorWorkspace({
               <div className="flex items-center gap-2 pt-1">
                 <input
                   type="range"
-                  min={9}
+                  min={8.5}
                   max={14}
                   step={0.5}
                   value={activePaper.settings.fontSizePt}
@@ -665,7 +1067,7 @@ export default function PaperEditorWorkspace({
                 />
                 <input
                   type="range"
-                  min={8}
+                  min={6}
                   max={25}
                   step={1}
                   value={activePaper.settings.marginMm}
@@ -716,11 +1118,56 @@ export default function PaperEditorWorkspace({
             <label className="inline-flex cursor-pointer items-center gap-1.5">
               <input
                 type="checkbox"
+                checked={Boolean(activePaper.settings.twoUpLandscape)}
+                onChange={(e) => updateSettings({ twoUpLandscape: e.target.checked })}
+                className="accent-[#0F5E4D]"
+              />
+              2-up (A4 Landscape half-sheet)
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={Boolean(activePaper.settings.marksBrackets)}
+                onChange={(e) => updateSettings({ marksBrackets: e.target.checked })}
+                className="accent-[#0F5E4D]"
+              />
+              Brackets around marks ([১০])
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={activePaper.settings.columnRule !== false}
+                onChange={(e) => updateSettings({ columnRule: e.target.checked })}
+                className="accent-[#0F5E4D]"
+              />
+              Column divider line
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={Boolean(activePaper.settings.restartNumbering)}
+                onChange={(e) => updateSettings({ restartNumbering: e.target.checked })}
+                className="accent-[#0F5E4D]"
+              />
+              Restart numbering at each section
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={activePaper.settings.useLocalDigits !== false}
+                onChange={(e) => updateSettings({ useLocalDigits: e.target.checked })}
+                className="accent-[#0F5E4D]"
+              />
+              Use Bangla/Arabic digits
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
                 checked={activePaper.settings.showAnswerKeyPage}
                 onChange={(e) => updateSettings({ showAnswerKeyPage: e.target.checked })}
                 className="accent-[#0F5E4D]"
               />
-              Teacher answer key page
+              Answer key page
             </label>
             {papers.length > 1 && (
               <button
@@ -729,7 +1176,7 @@ export default function PaperEditorWorkspace({
                 className="ms-auto inline-flex items-center gap-1 font-medium text-[#B91C1C] hover:underline"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Delete current paper
+                Delete paper
               </button>
             )}
           </div>
@@ -745,11 +1192,98 @@ export default function PaperEditorWorkspace({
         {/* LEFT: Paper Metadata + Question Composer */}
         {paneMode !== 'preview' && (
           <section
-            className={`no-print space-y-4 ${paneMode === 'split' ? 'lg:col-span-5' : 'mx-auto w-full max-w-3xl'}`}
+            className={`no-print space-y-3.5 ${paneMode === 'split' ? 'lg:col-span-5' : 'mx-auto w-full max-w-3xl'}`}
           >
+            {/* Inline Natural-Language & Voice Quick-Ask Bar */}
+            <div className="rounded-xl border border-[#0F5E4D]/30 bg-[#F0FDF9]/65 p-3">
+              <div className="flex items-start gap-2">
+                <textarea
+                  rows={2}
+                  dir="auto"
+                  value={quickPrompt}
+                  onChange={(e) => setQuickPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleQuickAsk();
+                    }
+                  }}
+                  placeholder={
+                    uiLang === 'bn'
+                      ? 'বাংলায় লিখুন। যেমন: ৬ষ্ঠ শ্রেণি গণিত ভগ্নাংশ ৫টি MCQ ২টি CQ সহজ'
+                      : uiLang === 'ar'
+                      ? 'اكتب طلبك هنا، مثال: ٥ أسئلة اختيار من متعدد في الرياضيات'
+                      : 'Describe questions to add (e.g. "Class 6 Math fractions: 5 MCQ, 1 CQ, easy")'
+                  }
+                  className="min-w-0 flex-1 resize-none rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                />
+                <div className="flex shrink-0 flex-col gap-1.5">
+                  <button
+                    type="button"
+                    disabled={quickBusy || !quickPrompt.trim()}
+                    onClick={() => void handleQuickAsk()}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#0F5E4D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0B473A] disabled:opacity-50"
+                  >
+                    {quickBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    {uiLang === 'bn' ? 'প্রশ্ন বানাও' : 'Make'}
+                  </button>
+                  {voiceSupported && (
+                    <button
+                      type="button"
+                      onClick={toggleVoiceInput}
+                      title={listening ? 'Stop voice input' : 'Voice input'}
+                      aria-label={listening ? 'Stop voice input' : 'Voice input'}
+                      className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium ${
+                        listening
+                          ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C]'
+                          : 'border-[#DCE1E8] bg-white text-[#334155] hover:border-[#0F5E4D] hover:text-[#0F5E4D]'
+                      }`}
+                    >
+                      {listening ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+                      {listening ? 'Stop' : 'Mic'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center gap-1">
+                {QUICK_ASK_CHIPS.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={() => setQuickPrompt(chip.prompt)}
+                    className="rounded-md border border-[#0F5E4D]/25 bg-white px-2 py-0.5 text-[11px] text-[#0F5E4D] hover:bg-[#E1F7F1]"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+                {quickUndoReady && canUndo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUndo();
+                      setQuickUndoReady(false);
+                    }}
+                    className="ms-auto inline-flex items-center gap-1 text-[11px] font-medium text-[#B45309] hover:underline"
+                  >
+                    <Undo2 className="h-3 w-3" />
+                    Undo
+                  </button>
+                )}
+              </div>
+
+              {quickError && (
+                <p className="mt-1.5 text-[11px] font-medium text-[#B91C1C]">{quickError}</p>
+              )}
+            </div>
+
             {/* Header Info Card */}
-            <div className="rounded-xl border border-[#DCE1E8] bg-white p-4">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="rounded-xl border border-[#DCE1E8] bg-white p-3.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
                   type="text"
                   value={activePaper.schoolName}
@@ -761,12 +1295,13 @@ export default function PaperEditorWorkspace({
                 />
                 <input
                   type="text"
-                  value={activePaper.schoolAddress}
+                  dir="auto"
+                  value={activePaper.schoolNameAlt ?? ''}
                   onChange={(e) =>
-                    onUpdatePaper({ ...activePaper, schoolAddress: e.target.value })
+                    onUpdatePaper({ ...activePaper, schoolNameAlt: e.target.value })
                   }
-                  placeholder="Address"
-                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                  placeholder="Arabic / Secondary Name (e.g. مدرسة التعليم النبوى العالم)"
+                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
                 />
                 <input
                   type="text"
@@ -774,7 +1309,16 @@ export default function PaperEditorWorkspace({
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, examTitle: e.target.value })
                   }
-                  placeholder="Exam Title"
+                  placeholder="Exam Title (e.g. ২য় সাময়িক পরীক্ষা’২৩)"
+                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={activePaper.schoolAddress}
+                  onChange={(e) =>
+                    onUpdatePaper({ ...activePaper, schoolAddress: e.target.value })
+                  }
+                  placeholder="Address (optional)"
                   className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
                 />
                 <input
@@ -834,7 +1378,7 @@ export default function PaperEditorWorkspace({
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, instructions: e.target.value })
                   }
-                  placeholder="Instructions..."
+                  placeholder="Instructions (optional)..."
                   className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
                 />
               </div>
@@ -855,7 +1399,8 @@ export default function PaperEditorWorkspace({
                   </button>
                 ))}
               </div>
-              {activePaper.settings.paperLang === 'ar' && (
+              {(activePaper.settings.paperLang === 'ar' ||
+                activePaper.settings.paperLang === 'bn') && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-[#EEF1F5] pt-1.5">
                   <span className="me-1 text-[11px] font-medium text-[#64748B]">Harakat:</span>
                   {ARABIC_HARAKAT.map((ch, idx) => (
@@ -872,338 +1417,971 @@ export default function PaperEditorWorkspace({
               )}
             </div>
 
-            {/* Add Question Toolbar */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(['section', 'mcq', 'cq', 'short', 'fill', 'writing'] as QuestionKind[]).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => addQuestion(k)}
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#17202A] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {getKindLabel(k, uiLang)}
-                </button>
-              ))}
+            {/* Quick-Add Question Toolbar + Expand/Collapse */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {QUICK_ADD_KINDS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => addQuestion(k)}
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE1E8] bg-white px-2 py-1 text-[11.5px] font-medium text-[#17202A] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+                  >
+                    <Plus className="h-3 w-3" />
+                    {getKindLabel(k, uiLang)}
+                  </button>
+                ))}
+              </div>
+
+              {activePaper.questions.length > 1 && (
+                <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+                  <span>
+                    {activePaper.questions.length} blocks
+                  </span>
+                  <button
+                    type="button"
+                    onClick={allCollapsed ? expandAll : collapseAll}
+                    className="inline-flex items-center gap-1 font-medium text-[#0F5E4D] hover:underline"
+                  >
+                    {allCollapsed ? (
+                      <>
+                        <ChevronsUpDown className="h-3.5 w-3.5" />
+                        Expand all
+                      </>
+                    ) : (
+                      <>
+                        <ChevronsDownUp className="h-3.5 w-3.5" />
+                        Collapse all
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Editable Question Cards (with Drag-and-Drop) */}
-            <div className="space-y-3">
-              {activePaper.questions.map((q, idx) => (
-                <div
-                  key={q.id}
-                  draggable
-                  onDragStart={() => setDragIdx(idx)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => {
-                    if (dragIdx !== null && dragIdx !== idx) {
-                      moveQuestion(dragIdx, idx);
-                    }
-                    setDragIdx(null);
-                  }}
-                  onFocus={() => setFocusedQId(q.id)}
-                  className={`rounded-xl border bg-white p-3.5 transition-colors ${
-                    focusedQId === q.id ? 'border-[#0F5E4D]' : 'border-[#DCE1E8]'
-                  }`}
-                >
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-[#475569]">
-                      <GripVertical className="h-4 w-4 cursor-grab text-[#94A3B8]" />
-                      <span>{getKindLabel(q.kind, uiLang)}</span>
-                      {q.source === 'ai' && (
-                        <span className="text-[11px] font-medium text-[#B45309]">· AI</span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-0.5">
-                      {q.kind !== 'section' && q.kind !== 'cq' && (
-                        <input
-                          type="number"
-                          min={0}
-                          step={0.5}
-                          value={q.marks}
-                          onChange={(e) =>
-                            updateQuestion(q.id, {
-                              ...q,
-                              marks: Math.max(0, Number(e.target.value) || 0),
-                            })
-                          }
-                          aria-label="Marks"
-                          className="me-1 w-14 rounded border border-[#DCE1E8] px-1.5 py-0.5 text-center font-mono text-xs"
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => moveQuestion(idx, idx - 1)}
-                        disabled={idx === 0}
-                        aria-label="Move up"
-                        className="rounded p-1 text-[#64748B] hover:bg-[#F1F4F9] disabled:opacity-30"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveQuestion(idx, idx + 1)}
-                        disabled={idx === activePaper.questions.length - 1}
-                        aria-label="Move down"
-                        className="rounded p-1 text-[#64748B] hover:bg-[#F1F4F9] disabled:opacity-30"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      {q.kind !== 'section' && (
+            {/* Editable Question Cards (Collapsible + Drag-and-Drop) */}
+            <div className="space-y-2.5" onFocusCapture={handleCaptureEditable}>
+              {activePaper.questions.map((q, idx) => {
+                const isCollapsed = collapsedIds.has(q.id);
+                const qMarks = calculateQuestionMarks(q);
+                const subStyle =
+                  q.subStyle ??
+                  (activePaper.settings.paperLang === 'bn'
+                    ? 'bn-paren'
+                    : activePaper.settings.paperLang === 'ar'
+                    ? 'ar-alpha'
+                    : 'en-paren');
+
+                return (
+                  <div
+                    key={q.id}
+                    draggable
+                    onDragStart={() => setDragIdx(idx)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => {
+                      if (dragIdx !== null && dragIdx !== idx) {
+                        moveQuestion(dragIdx, idx);
+                      }
+                      setDragIdx(null);
+                    }}
+                    onFocus={() => setFocusedQId(q.id)}
+                    className={`rounded-xl border bg-white p-3 transition-colors ${
+                      focusedQId === q.id ? 'border-[#0F5E4D]' : 'border-[#DCE1E8]'
+                    }`}
+                  >
+                    {/* Card Header Bar */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-[#475569]">
+                        <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-[#94A3B8]" />
                         <button
                           type="button"
-                          onClick={() => {
-                            onSaveQuestionToBank(q);
-                            flash('Saved to question bank.');
-                          }}
-                          title={s.saveToBank}
-                          aria-label={s.saveToBank}
-                          className="rounded p-1 text-[#64748B] hover:bg-[#F0FDF9] hover:text-[#0F5E4D]"
+                          onClick={() => toggleCollapse(q.id)}
+                          aria-label={isCollapsed ? 'Expand question' : 'Collapse question'}
+                          className="rounded p-0.5 text-[#64748B] hover:bg-[#F1F4F9]"
                         >
-                          <BookmarkPlus className="h-3.5 w-3.5" />
+                          {isCollapsed ? (
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => duplicateQuestion(q.id)}
-                        aria-label="Duplicate"
-                        className="rounded p-1 text-[#64748B] hover:bg-[#F1F4F9]"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteQuestion(q.id)}
-                        aria-label="Delete"
-                        className="rounded p-1 text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <textarea
-                    rows={q.kind === 'section' ? 1 : 2}
-                    dir={activePaper.settings.paperLang === 'ar' ? 'rtl' : 'ltr'}
-                    value={q.text}
-                    onChange={(e) => updateQuestion(q.id, { ...q, text: e.target.value })}
-                    placeholder={
-                      q.kind === 'section'
-                        ? 'Section title...'
-                        : 'Write question text (use $LaTeX$ for equations)...'
-                    }
-                    className="w-full resize-y rounded-lg border border-[#DCE1E8] px-2.5 py-1.5 text-sm focus:border-[#0F5E4D] focus:outline-none"
-                  />
-
-                  {q.kind === 'section' && (
-                    <input
-                      type="text"
-                      value={q.subtitle ?? ''}
-                      onChange={(e) => updateQuestion(q.id, { ...q, subtitle: e.target.value })}
-                      placeholder="Subtitle / marks note (optional)"
-                      className="mt-1.5 w-full rounded-lg border border-[#EEF1F5] px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
-                    />
-                  )}
-
-                  {q.kind === 'mcq' && q.options && (
-                    <div className="mt-2 space-y-1.5">
-                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                        {q.options.map((opt, optIdx) => (
-                          <div key={optIdx} className="flex items-center gap-1.5">
-                            <input
-                              type="radio"
-                              name={`ans-${q.id}`}
-                              checked={(q.answerIndex ?? 0) === optIdx}
-                              onChange={() => updateQuestion(q.id, { ...q, answerIndex: optIdx })}
-                              title="Mark correct answer"
-                              className="accent-[#0F5E4D]"
-                            />
-                            <input
-                              type="text"
-                              dir={activePaper.settings.paperLang === 'ar' ? 'rtl' : 'ltr'}
-                              value={opt}
-                              onChange={(e) => {
-                                const opts = [...(q.options ?? [])];
-                                opts[optIdx] = e.target.value;
-                                updateQuestion(q.id, { ...q, options: opts });
-                              }}
-                              placeholder={`Option ${optIdx + 1}`}
-                              className="min-w-0 flex-1 rounded border border-[#DCE1E8] px-2 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
-                            />
-                          </div>
-                        ))}
+                        <span className="shrink-0 font-semibold text-[#17202A]">
+                          {getKindLabel(q.kind, uiLang)}
+                        </span>
+                        {isCollapsed && (
+                          <span className="truncate text-[#64748B]">
+                            — {q.passageTitle || q.text || '(empty)'}
+                          </span>
+                        )}
+                        {q.source === 'ai' && (
+                          <span className="shrink-0 text-[11px] font-medium text-[#B45309]">· AI</span>
+                        )}
                       </div>
-                      <div className="flex items-center justify-end gap-2 text-[11px] text-[#64748B]">
-                        <span>Grid:</span>
-                        {([1, 2, 4] as const).map((cols) => (
-                          <button
-                            key={cols}
-                            type="button"
-                            onClick={() => updateQuestion(q.id, { ...q, mcqCols: cols })}
-                            className={`rounded px-1.5 py-0.5 ${
-                              (q.mcqCols ?? 2) === cols
-                                ? 'bg-[#E6F2EF] font-semibold text-[#0F5E4D]'
-                                : 'hover:bg-[#F1F4F9]'
-                            }`}
-                          >
-                            {cols} col
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
 
-                  {q.kind === 'cq' && q.parts && (
-                    <div className="mt-2 space-y-1.5">
-                      {q.parts.map((part, pIdx) => (
-                        <div key={part.id} className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={part.label}
-                            onChange={(e) => {
-                              const nextParts = [...(q.parts ?? [])];
-                              nextParts[pIdx] = { ...part, label: e.target.value };
-                              updateQuestion(q.id, { ...q, parts: nextParts });
-                            }}
-                            className="w-8 rounded border border-[#DCE1E8] px-1 py-1 text-center text-xs font-semibold"
-                          />
-                          <input
-                            type="text"
-                            dir={activePaper.settings.paperLang === 'ar' ? 'rtl' : 'ltr'}
-                            value={part.text}
-                            onChange={(e) => {
-                              const nextParts = [...(q.parts ?? [])];
-                              nextParts[pIdx] = { ...part, text: e.target.value };
-                              updateQuestion(q.id, { ...q, parts: nextParts });
-                            }}
-                            placeholder="Sub-question prompt..."
-                            className="min-w-0 flex-1 rounded border border-[#DCE1E8] px-2 py-1 text-xs"
-                          />
-                          <input
-                            type="number"
-                            min={1}
-                            value={part.marks}
-                            onChange={(e) => {
-                              const nextParts = [...(q.parts ?? [])];
-                              nextParts[pIdx] = {
-                                ...part,
-                                marks: Math.max(1, Number(e.target.value) || 1),
-                              };
-                              updateQuestion(q.id, {
-                                ...q,
-                                parts: nextParts,
-                                marks: nextParts.reduce((s, item) => s + item.marks, 0),
-                              });
-                            }}
-                            className="w-12 rounded border border-[#DCE1E8] px-1 py-1 text-center font-mono text-xs"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {(q.kind === 'short' || q.kind === 'fill') && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                      <input
-                        type="text"
-                        value={q.answerText ?? ''}
-                        onChange={(e) => updateQuestion(q.id, { ...q, answerText: e.target.value })}
-                        placeholder="Answer / hint (optional, teacher copy)"
-                        className="min-w-[180px] flex-1 rounded border border-[#EEF1F5] px-2 py-1 text-xs"
-                      />
-                      {q.kind === 'short' && (
-                        <label className="flex items-center gap-1 text-[#64748B]">
-                          Lines:
-                          <input
-                            type="number"
-                            min={0}
-                            max={5}
-                            value={q.lines ?? 2}
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        {q.kind !== 'section' && (
+                          <select
+                            aria-label="Question language"
+                            title="Per-question language"
+                            value={q.lang ?? activePaper.settings.paperLang}
                             onChange={(e) =>
                               updateQuestion(q.id, {
                                 ...q,
-                                lines: Math.max(0, Math.min(5, Number(e.target.value) || 0)),
+                                lang: e.target.value as PaperLang,
                               })
                             }
-                            className="w-12 rounded border border-[#DCE1E8] px-1.5 py-0.5 font-mono text-xs"
+                            className="me-1 rounded border border-[#DCE1E8] bg-[#F8FAFC] px-1 py-0.5 text-[10.5px] font-medium text-[#475569]"
+                          >
+                            <option value="bn">BN</option>
+                            <option value="en">EN</option>
+                            <option value="ar">AR</option>
+                          </select>
+                        )}
+                        {q.kind !== 'section' && q.kind !== 'passage' && q.kind !== 'cq' && (
+                          <input
+                            type="number"
+                            min={0}
+                            step={0.5}
+                            value={q.marks}
+                            onChange={(e) =>
+                              updateQuestion(q.id, {
+                                ...q,
+                                marks: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            aria-label="Marks"
+                            title="Marks"
+                            className="me-1 w-14 rounded border border-[#DCE1E8] px-1.5 py-0.5 text-center font-mono text-xs"
                           />
-                        </label>
-                      )}
+                        )}
+                        {q.kind === 'cq' && (
+                          <span className="me-1 font-mono text-[11px] font-semibold text-[#475569]">
+                            {qMarks}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => moveQuestion(idx, idx - 1)}
+                          disabled={idx === 0}
+                          aria-label="Move up"
+                          className="rounded p-1 text-[#64748B] hover:bg-[#F1F4F9] disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveQuestion(idx, idx + 1)}
+                          disabled={idx === activePaper.questions.length - 1}
+                          aria-label="Move down"
+                          className="rounded p-1 text-[#64748B] hover:bg-[#F1F4F9] disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        {q.kind !== 'section' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSaveQuestionToBank(q);
+                              flash('Saved to question bank.');
+                            }}
+                            title={s.saveToBank}
+                            aria-label={s.saveToBank}
+                            className="rounded p-1 text-[#64748B] hover:bg-[#F0FDF9] hover:text-[#0F5E4D]"
+                          >
+                            <BookmarkPlus className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => duplicateQuestion(q.id)}
+                          aria-label="Duplicate"
+                          className="rounded p-1 text-[#64748B] hover:bg-[#F1F4F9]"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteQuestion(q.id)}
+                          aria-label="Delete"
+                          className="rounded p-1 text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  )}
 
-                  {q.kind === 'writing' && (
-                    <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
-                      <label className="col-span-3 space-y-0.5 sm:col-span-1">
-                        <span className="text-[11px] text-[#64748B]">Trace text (space-separated)</span>
-                        <input
-                          type="text"
-                          value={q.traceText ?? ''}
-                          onChange={(e) => updateQuestion(q.id, { ...q, traceText: e.target.value })}
-                          className="w-full rounded border border-[#DCE1E8] px-2 py-1 text-xs"
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className="text-[11px] text-[#64748B]">Boxes / row</span>
-                        <input
-                          type="number"
-                          min={2}
-                          max={8}
-                          value={q.boxCount ?? 6}
-                          onChange={(e) =>
-                            updateQuestion(q.id, {
-                              ...q,
-                              boxCount: Math.max(2, Math.min(8, Number(e.target.value) || 6)),
-                            })
+                    {/* Expanded Card Body */}
+                    {!isCollapsed && (
+                      <div className="mt-2 space-y-2">
+                        {q.kind === 'passage' && (
+                          <input
+                            type="text"
+                            dir="auto"
+                            value={q.passageTitle ?? ''}
+                            onChange={(e) =>
+                              updateQuestion(q.id, { ...q, passageTitle: e.target.value })
+                            }
+                            placeholder="Passage title (e.g. Seen Passage / النص المدروس)"
+                            className="w-full rounded-lg border border-[#DCE1E8] px-2.5 py-1 text-xs font-medium focus:border-[#0F5E4D] focus:outline-none"
+                          />
+                        )}
+
+                        {q.kind === 'mcq' && (
+                          <input
+                            type="text"
+                            dir="auto"
+                            value={q.stem ?? ''}
+                            onChange={(e) => updateQuestion(q.id, { ...q, stem: e.target.value })}
+                            placeholder="Optional stem / উদ্দীপক shown above this MCQ"
+                            className="w-full rounded-lg border border-[#EEF1F5] bg-[#FAFAFA] px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                          />
+                        )}
+
+                        <textarea
+                          rows={q.kind === 'section' || q.kind === 'grid' || q.kind === 'drawing' ? 1 : 2}
+                          dir={activePaper.settings.paperLang === 'ar' ? 'rtl' : 'ltr'}
+                          value={q.text}
+                          onChange={(e) => updateQuestion(q.id, { ...q, text: e.target.value })}
+                          placeholder={
+                            q.kind === 'section'
+                              ? 'Section title...'
+                              : q.kind === 'passage'
+                              ? 'Instruction (e.g. Read the passage and answer the questions):'
+                              : 'Write question text (use $LaTeX$ for equations)...'
                           }
-                          className="w-full rounded border border-[#DCE1E8] px-2 py-1 font-mono text-xs"
+                          className="w-full resize-y rounded-lg border border-[#DCE1E8] px-2.5 py-1.5 text-sm focus:border-[#0F5E4D] focus:outline-none"
                         />
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className="text-[11px] text-[#64748B]">Rows</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={4}
-                          value={q.boxRows ?? 2}
-                          onChange={(e) =>
-                            updateQuestion(q.id, {
-                              ...q,
-                              boxRows: Math.max(1, Math.min(4, Number(e.target.value) || 2)),
-                            })
-                          }
-                          className="w-full rounded border border-[#DCE1E8] px-2 py-1 font-mono text-xs"
-                        />
-                      </label>
-                    </div>
-                  )}
-                </div>
-              ))}
+
+                        {q.kind === 'passage' && (
+                          <textarea
+                            rows={4}
+                            dir="auto"
+                            value={q.passageBody ?? ''}
+                            onChange={(e) =>
+                              updateQuestion(q.id, { ...q, passageBody: e.target.value })
+                            }
+                            placeholder="Paste reading passage text here..."
+                            className="w-full resize-y rounded-lg border border-[#DCE1E8] px-2.5 py-1.5 text-xs leading-relaxed focus:border-[#0F5E4D] focus:outline-none"
+                          />
+                        )}
+
+                        {q.kind === 'section' && (
+                          <input
+                            type="text"
+                            value={q.subtitle ?? ''}
+                            onChange={(e) => updateQuestion(q.id, { ...q, subtitle: e.target.value })}
+                            placeholder="Subtitle / marks note (optional)"
+                            className="w-full rounded-lg border border-[#EEF1F5] px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                          />
+                        )}
+
+                        {q.kind !== 'section' && q.kind !== 'passage' && q.kind !== 'mcq' && (
+                          <input
+                            type="text"
+                            value={q.choiceNote ?? ''}
+                            onChange={(e) =>
+                              updateQuestion(q.id, { ...q, choiceNote: e.target.value })
+                            }
+                            placeholder="Optional choice note, e.g. (যেকোন ৫টি) or (any 10)"
+                            className="w-full rounded-lg border border-[#EEF1F5] px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                          />
+                        )}
+
+                        {/* MCQ Editor + i/ii/iii Toggle */}
+                        {q.kind === 'mcq' && (
+                          <div className="space-y-1.5">
+                            {q.statements && q.statements.length > 0 && (
+                              <div className="space-y-1 rounded-lg border border-[#E2E6EC] bg-[#F8FAFC] p-2">
+                                {q.statements.map((st, sIdx) => (
+                                  <div key={sIdx} className="flex items-center gap-1.5">
+                                    <span className="w-6 text-xs font-semibold text-[#475569]">
+                                      {['i)', 'ii)', 'iii)', 'iv)'][sIdx] ?? `${sIdx + 1})`}
+                                    </span>
+                                    <input
+                                      type="text"
+                                      dir="auto"
+                                      value={st}
+                                      onChange={(e) => {
+                                        const nextSt = [...(q.statements || [])];
+                                        nextSt[sIdx] = e.target.value;
+                                        updateQuestion(q.id, { ...q, statements: nextSt });
+                                      }}
+                                      placeholder={`Statement ${sIdx + 1}`}
+                                      className="min-w-0 flex-1 rounded border border-[#DCE1E8] bg-white px-2 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                                    />
+                                  </div>
+                                ))}
+                                <input
+                                  type="text"
+                                  value={q.statementPrompt ?? ''}
+                                  onChange={(e) =>
+                                    updateQuestion(q.id, { ...q, statementPrompt: e.target.value })
+                                  }
+                                  placeholder="নিচের কোনটি সঠিক?"
+                                  className="w-full rounded border border-[#DCE1E8] bg-white px-2 py-1 text-xs font-medium focus:border-[#0F5E4D] focus:outline-none"
+                                />
+                              </div>
+                            )}
+
+                            {q.options && (
+                              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                {q.options.map((opt, optIdx) => (
+                                  <div key={optIdx} className="flex items-center gap-1.5">
+                                    <input
+                                      type="radio"
+                                      name={`ans-${q.id}`}
+                                      checked={(q.answerIndex ?? 0) === optIdx}
+                                      onChange={() =>
+                                        updateQuestion(q.id, { ...q, answerIndex: optIdx })
+                                      }
+                                      title="Mark correct answer"
+                                      className="accent-[#0F5E4D]"
+                                    />
+                                    <input
+                                      type="text"
+                                      dir={activePaper.settings.paperLang === 'ar' ? 'rtl' : 'ltr'}
+                                      value={opt}
+                                      onChange={(e) => {
+                                        const opts = [...(q.options ?? [])];
+                                        opts[optIdx] = e.target.value;
+                                        updateQuestion(q.id, { ...q, options: opts });
+                                      }}
+                                      placeholder={`Option ${optIdx + 1}`}
+                                      className="min-w-0 flex-1 rounded border border-[#DCE1E8] px-2 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                                    />
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
+                              <button
+                                type="button"
+                                onClick={() => toggleMultiStatementMcq(q)}
+                                className={`rounded border px-2 py-0.5 font-medium ${
+                                  q.statements?.length
+                                    ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                                    : 'border-[#DCE1E8] hover:border-[#0F5E4D] hover:text-[#0F5E4D]'
+                                }`}
+                              >
+                                {q.statements?.length ? 'Remove i/ii/iii' : '+ Insert i/ii/iii'}
+                              </button>
+                              <div className="flex items-center gap-1">
+                                <span>Grid:</span>
+                                {(['auto', 1, 2, 4] as McqColsOption[]).map((cols) => (
+                                  <button
+                                    key={String(cols)}
+                                    type="button"
+                                    onClick={() => updateQuestion(q.id, { ...q, mcqCols: cols })}
+                                    className={`rounded px-1.5 py-0.5 ${
+                                      (q.mcqCols ?? 'auto') === cols
+                                        ? 'bg-[#E6F2EF] font-semibold text-[#0F5E4D]'
+                                        : 'hover:bg-[#F1F4F9]'
+                                    }`}
+                                  >
+                                    {cols === 'auto' ? 'Auto' : `${cols} col`}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Group / Sub-item List Editor with Bulk Quick-Paste */}
+                        {q.kind === 'group' && (
+                          <div className="space-y-2 rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <label className="flex items-center gap-1 text-[#475569]">
+                                Label:
+                                <select
+                                  value={subStyle}
+                                  onChange={(e) =>
+                                    updateQuestion(q.id, {
+                                      ...q,
+                                      subStyle: e.target.value as SubItemStyle,
+                                    })
+                                  }
+                                  className="rounded border border-[#DCE1E8] bg-white px-1.5 py-0.5"
+                                >
+                                  <option value="bn-paren">ক) খ) গ)</option>
+                                  <option value="en-paren">a) b) c)</option>
+                                  <option value="roman">i) ii) iii)</option>
+                                  <option value="bn-num">১) ২) ৩)</option>
+                                  <option value="ar-num">(١) (٢) (٣)</option>
+                                  <option value="ar-alpha">(أ) (ب) (ج)</option>
+                                </select>
+                              </label>
+                              <label className="flex items-center gap-1 text-[#475569]">
+                                Cols:
+                                <select
+                                  value={q.subCols ?? 1}
+                                  onChange={(e) =>
+                                    updateQuestion(q.id, {
+                                      ...q,
+                                      subCols: Number(e.target.value) as 1 | 2 | 3,
+                                    })
+                                  }
+                                  className="rounded border border-[#DCE1E8] bg-white px-1.5 py-0.5"
+                                >
+                                  <option value={1}>1</option>
+                                  <option value={2}>2</option>
+                                  <option value={3}>3</option>
+                                </select>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBulkOpenId(bulkOpenId === q.id ? null : q.id);
+                                  setBulkText('');
+                                }}
+                                className="ms-auto rounded border border-[#0F5E4D]/35 bg-white px-2 py-0.5 font-medium text-[#0F5E4D] hover:bg-[#F0FDF9]"
+                              >
+                                Bulk paste lines
+                              </button>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                dir="auto"
+                                value={q.wordList ?? ''}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, { ...q, wordList: e.target.value })
+                                }
+                                placeholder="Optional word list / word bank (comma-separated)"
+                                className="min-w-0 flex-1 rounded border border-[#DCE1E8] bg-white px-2 py-1 text-xs"
+                              />
+                              <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] text-[#475569]">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(q.wordListBoxed)}
+                                  onChange={(e) =>
+                                    updateQuestion(q.id, { ...q, wordListBoxed: e.target.checked })
+                                  }
+                                  className="accent-[#0F5E4D]"
+                                />
+                                Boxed
+                              </label>
+                            </div>
+
+                            {bulkOpenId === q.id && (
+                              <div className="space-y-1.5 rounded border border-[#0F5E4D]/30 bg-white p-2">
+                                <textarea
+                                  rows={4}
+                                  dir="auto"
+                                  value={bulkText}
+                                  onChange={(e) => setBulkText(e.target.value)}
+                                  placeholder="Paste one question per line. We'll automatically split & number them (ক/খ/গ or a/b/c)."
+                                  className="w-full rounded border border-[#DCE1E8] px-2 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                                />
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setBulkOpenId(null)}
+                                    className="text-xs text-[#64748B]"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => applyBulkPasteToGroup(q)}
+                                    className="rounded bg-[#0F5E4D] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#0B473A]"
+                                  >
+                                    Add lines
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="space-y-1">
+                              {(q.subItems || []).map((item, sIdx) => (
+                                <div key={item.id} className="flex items-center gap-1.5">
+                                  <span className="w-7 shrink-0 text-center text-xs font-semibold text-[#475569]">
+                                    {formatSubItemLabel(sIdx, subStyle)}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    dir="auto"
+                                    value={item.text}
+                                    onChange={(e) => {
+                                      const nextItems = [...(q.subItems || [])];
+                                      nextItems[sIdx] = { ...item, text: e.target.value };
+                                      updateQuestion(q.id, { ...q, subItems: nextItems });
+                                    }}
+                                    placeholder={`Item ${sIdx + 1}`}
+                                    className="min-w-0 flex-1 rounded border border-[#DCE1E8] bg-white px-2 py-1 text-xs"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={item.marks ?? ''}
+                                    onChange={(e) => {
+                                      const nextItems = [...(q.subItems || [])];
+                                      const val = e.target.value;
+                                      nextItems[sIdx] = {
+                                        ...item,
+                                        marks: val ? Math.max(0, Number(val) || 0) : undefined,
+                                      };
+                                      updateQuestion(q.id, { ...q, subItems: nextItems });
+                                    }}
+                                    placeholder="mk"
+                                    title="Optional per-item mark"
+                                    className="w-11 rounded border border-[#DCE1E8] bg-white px-1 py-1 text-center font-mono text-[11px]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextItems = (q.subItems || []).filter(
+                                        (it) => it.id !== item.id
+                                      );
+                                      updateQuestion(q.id, { ...q, subItems: nextItems });
+                                    }}
+                                    aria-label="Remove item"
+                                    className="rounded p-1 text-[#94A3B8] hover:text-[#B91C1C]"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateQuestion(q.id, {
+                                    ...q,
+                                    subItems: [...(q.subItems || []), { id: createId('si'), text: '' }],
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 pt-1 text-[11.5px] font-medium text-[#0F5E4D] hover:underline"
+                              >
+                                <Plus className="h-3 w-3" /> Add sub-item
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Smart Box Grid Editor (Play / Nursery / Class 1–2) */}
+                        {q.kind === 'grid' && (
+                          <div className="space-y-2 rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                value={q.gridMode || 'empty'}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    ...q,
+                                    gridMode: e.target.value as GridMode,
+                                  })
+                                }
+                                className="rounded border border-[#DCE1E8] bg-white px-2 py-1"
+                              >
+                                <option value="empty">Empty boxes (write range)</option>
+                                <option value="fill">Fill-in boxes (M, , P, , R)</option>
+                                <option value="label-eq">Label = Box (১=, ২=, A=)</option>
+                                <option value="arrange">Jumbled above boxes</option>
+                              </select>
+                              <label className="flex items-center gap-1 text-[#475569]">
+                                Cols
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={10}
+                                  value={q.gridCols || 5}
+                                  onChange={(e) =>
+                                    updateQuestion(q.id, {
+                                      ...q,
+                                      gridCols: Math.max(1, Math.min(10, Number(e.target.value) || 1)),
+                                    })
+                                  }
+                                  className="w-12 rounded border border-[#DCE1E8] bg-white px-1.5 py-0.5 text-center font-mono"
+                                />
+                              </label>
+                              <label className="flex items-center gap-1 text-[#475569]">
+                                Rows
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={6}
+                                  value={q.gridRows || 1}
+                                  onChange={(e) =>
+                                    updateQuestion(q.id, {
+                                      ...q,
+                                      gridRows: Math.max(1, Math.min(6, Number(e.target.value) || 1)),
+                                    })
+                                  }
+                                  className="w-12 rounded border border-[#DCE1E8] bg-white px-1.5 py-0.5 text-center font-mono"
+                                />
+                              </label>
+                            </div>
+
+                            {q.gridMode === 'arrange' && (
+                              <input
+                                type="text"
+                                dir="auto"
+                                value={q.gridArrangeText ?? ''}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, { ...q, gridArrangeText: e.target.value })
+                                }
+                                placeholder="Jumbled tokens above boxes, e.g. h  a  e  b  c  d  f  g"
+                                className="w-full rounded border border-[#DCE1E8] bg-white px-2 py-1"
+                              />
+                            )}
+
+                            {(q.gridMode === 'fill' || q.gridMode === 'label-eq') && (
+                              <div>
+                                <input
+                                  type="text"
+                                  dir="auto"
+                                  value={(q.gridCells || []).join(', ')}
+                                  onChange={(e) =>
+                                    updateQuestion(q.id, {
+                                      ...q,
+                                      gridCells: e.target.value.split(',').map((c) => c.trim()),
+                                    })
+                                  }
+                                  placeholder="Comma-separated boxes, e.g. M, , , P, , R, , T"
+                                  className="w-full rounded border border-[#DCE1E8] bg-white px-2 py-1"
+                                />
+                                <p className="mt-1 text-[10.5px] text-[#64748B]">
+                                  Leave an empty space between commas for a blank box.
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Table / Matching Editor */}
+                        {q.kind === 'table' && (
+                          <div className="space-y-2 rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const cols =
+                                      q.tableHeaders?.length || q.tableRows?.[0]?.length || 2;
+                                    updateQuestion(q.id, {
+                                      ...q,
+                                      tableRows: [
+                                        ...(q.tableRows || []),
+                                        Array.from({ length: cols }, () => ''),
+                                      ],
+                                    });
+                                  }}
+                                  className="rounded border border-[#DCE1E8] bg-white px-2 py-0.5 font-medium hover:border-[#0F5E4D]"
+                                >
+                                  + Row
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextHeaders = [...(q.tableHeaders || []), 'Col'];
+                                    const nextRows = (q.tableRows || []).map((r) => [...r, '']);
+                                    updateQuestion(q.id, {
+                                      ...q,
+                                      tableHeaders: nextHeaders,
+                                      tableRows: nextRows,
+                                    });
+                                  }}
+                                  className="rounded border border-[#DCE1E8] bg-white px-2 py-0.5 font-medium hover:border-[#0F5E4D]"
+                                >
+                                  + Col
+                                </button>
+                              </div>
+                              <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[#475569]">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(q.tableCompact)}
+                                  onChange={(e) =>
+                                    updateQuestion(q.id, { ...q, tableCompact: e.target.checked })
+                                  }
+                                  className="accent-[#0F5E4D]"
+                                />
+                                Compact center
+                              </label>
+                            </div>
+
+                            {q.tableHeaders && q.tableHeaders.length > 0 && (
+                              <div className="flex items-center gap-1">
+                                {q.tableHeaders.map((h, hIdx) => (
+                                  <input
+                                    key={hIdx}
+                                    type="text"
+                                    value={h}
+                                    onChange={(e) => {
+                                      const next = [...(q.tableHeaders || [])];
+                                      next[hIdx] = e.target.value;
+                                      updateQuestion(q.id, { ...q, tableHeaders: next });
+                                    }}
+                                    placeholder={`Header ${hIdx + 1}`}
+                                    className="min-w-0 flex-1 rounded border border-[#CBD5E1] bg-white px-1.5 py-1 text-[11px] font-semibold"
+                                  />
+                                ))}
+                                <span className="w-5" />
+                              </div>
+                            )}
+
+                            <div className="space-y-1">
+                              {(q.tableRows || []).map((row, rIdx) => (
+                                <div key={rIdx} className="flex items-center gap-1">
+                                  {row.map((cell, cIdx) => (
+                                    <input
+                                      key={cIdx}
+                                      type="text"
+                                      dir="auto"
+                                      value={cell}
+                                      onChange={(e) => {
+                                        const nextRows = (q.tableRows || []).map((r) => [...r]);
+                                        nextRows[rIdx][cIdx] = e.target.value;
+                                        updateQuestion(q.id, { ...q, tableRows: nextRows });
+                                      }}
+                                      placeholder={`R${rIdx + 1}C${cIdx + 1}`}
+                                      className="min-w-0 flex-1 rounded border border-[#DCE1E8] bg-white px-1.5 py-1 text-[11px]"
+                                    />
+                                  ))}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextRows = (q.tableRows || []).filter(
+                                        (_, i) => i !== rIdx
+                                      );
+                                      updateQuestion(q.id, { ...q, tableRows: nextRows });
+                                    }}
+                                    aria-label="Remove row"
+                                    className="w-5 text-[#94A3B8] hover:text-[#B91C1C]"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Drawing / Coloring SVG Shape Picker */}
+                        {q.kind === 'drawing' && (
+                          <div className="space-y-1.5 rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5 text-xs">
+                            {(q.drawings || []).map((d, dIdx) => (
+                              <div key={d.id} className="flex items-center gap-1.5">
+                                <span className="w-6 text-center font-semibold text-[#475569]">
+                                  {formatSubItemLabel(dIdx, subStyle)}
+                                </span>
+                                <select
+                                  value={d.shape}
+                                  onChange={(e) => {
+                                    const next = [...(q.drawings || [])];
+                                    const shape = e.target.value as DrawingShapeId;
+                                    next[dIdx] = { ...d, shape };
+                                    updateQuestion(q.id, { ...q, drawings: next });
+                                  }}
+                                  className="rounded border border-[#DCE1E8] bg-white px-2 py-1"
+                                >
+                                  {DRAWING_SHAPE_OPTIONS.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>
+                                      {activePaper.settings.paperLang === 'bn'
+                                        ? opt.labelBn
+                                        : opt.labelEn}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  type="text"
+                                  value={d.caption}
+                                  onChange={(e) => {
+                                    const next = [...(q.drawings || [])];
+                                    next[dIdx] = { ...d, caption: e.target.value };
+                                    updateQuestion(q.id, { ...q, drawings: next });
+                                  }}
+                                  placeholder="Caption (e.g. চিত্রঃ ফুল)"
+                                  className="min-w-0 flex-1 rounded border border-[#DCE1E8] bg-white px-2 py-1"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateQuestion(q.id, {
+                                      ...q,
+                                      drawings: (q.drawings || []).filter((it) => it.id !== d.id),
+                                    })
+                                  }
+                                  aria-label="Remove shape"
+                                  className="rounded p-1 text-[#94A3B8] hover:text-[#B91C1C]"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateQuestion(q.id, {
+                                  ...q,
+                                  drawings: [
+                                    ...(q.drawings || []),
+                                    {
+                                      id: createId('dr'),
+                                      shape: 'mango',
+                                      caption:
+                                        activePaper.settings.paperLang === 'bn'
+                                          ? 'চিত্রঃ আম'
+                                          : 'Mango',
+                                    },
+                                  ],
+                                })
+                              }
+                              className="inline-flex items-center gap-1 pt-0.5 text-[11.5px] font-medium text-[#0F5E4D] hover:underline"
+                            >
+                              <Plus className="h-3 w-3" /> Add shape
+                            </button>
+                          </div>
+                        )}
+
+                        {/* CQ Editor */}
+                        {q.kind === 'cq' && q.parts && (
+                          <div className="space-y-1.5">
+                            {q.parts.map((part, pIdx) => (
+                              <div key={part.id} className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={part.label}
+                                  onChange={(e) => {
+                                    const nextParts = [...(q.parts ?? [])];
+                                    nextParts[pIdx] = { ...part, label: e.target.value };
+                                    updateQuestion(q.id, { ...q, parts: nextParts });
+                                  }}
+                                  className="w-8 rounded border border-[#DCE1E8] px-1 py-1 text-center text-xs font-semibold"
+                                />
+                                <input
+                                  type="text"
+                                  dir={activePaper.settings.paperLang === 'ar' ? 'rtl' : 'ltr'}
+                                  value={part.text}
+                                  onChange={(e) => {
+                                    const nextParts = [...(q.parts ?? [])];
+                                    nextParts[pIdx] = { ...part, text: e.target.value };
+                                    updateQuestion(q.id, { ...q, parts: nextParts });
+                                  }}
+                                  placeholder="Sub-question prompt..."
+                                  className="min-w-0 flex-1 rounded border border-[#DCE1E8] px-2 py-1 text-xs"
+                                />
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={part.marks}
+                                  onChange={(e) => {
+                                    const nextParts = [...(q.parts ?? [])];
+                                    nextParts[pIdx] = {
+                                      ...part,
+                                      marks: Math.max(1, Number(e.target.value) || 1),
+                                    };
+                                    updateQuestion(q.id, {
+                                      ...q,
+                                      parts: nextParts,
+                                      marks: nextParts.reduce((s, item) => s + item.marks, 0),
+                                    });
+                                  }}
+                                  className="w-12 rounded border border-[#DCE1E8] px-1 py-1 text-center font-mono text-xs"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Short / Fill Editor */}
+                        {(q.kind === 'short' || q.kind === 'fill') && (
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <input
+                              type="text"
+                              value={q.answerText ?? ''}
+                              onChange={(e) =>
+                                updateQuestion(q.id, { ...q, answerText: e.target.value })
+                              }
+                              placeholder="Answer / hint (optional, teacher copy)"
+                              className="min-w-[180px] flex-1 rounded border border-[#EEF1F5] px-2 py-1 text-xs"
+                            />
+                            {q.kind === 'short' && (
+                              <label className="flex items-center gap-1 text-[#64748B]">
+                                Lines:
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={5}
+                                  value={q.lines ?? 0}
+                                  onChange={(e) =>
+                                    updateQuestion(q.id, {
+                                      ...q,
+                                      lines: Math.max(0, Math.min(5, Number(e.target.value) || 0)),
+                                    })
+                                  }
+                                  className="w-12 rounded border border-[#DCE1E8] px-1 py-0.5 text-center font-mono"
+                                />
+                              </label>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Legacy Writing Boxes Editor */}
+                        {q.kind === 'writing' && (
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <input
+                              type="text"
+                              value={q.traceText ?? ''}
+                              onChange={(e) =>
+                                updateQuestion(q.id, { ...q, traceText: e.target.value })
+                              }
+                              placeholder="Letters separated by space"
+                              className="min-w-[160px] flex-1 rounded border border-[#DCE1E8] px-2 py-1 text-xs"
+                            />
+                            <label className="flex items-center gap-1 text-[#64748B]">
+                              Cols
+                              <input
+                                type="number"
+                                min={2}
+                                max={8}
+                                value={q.boxCount ?? 6}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    ...q,
+                                    boxCount: Math.max(2, Math.min(8, Number(e.target.value) || 6)),
+                                  })
+                                }
+                                className="w-12 rounded border border-[#DCE1E8] px-1 py-0.5 text-center font-mono"
+                              />
+                            </label>
+                            <label className="flex items-center gap-1 text-[#64748B]">
+                              Rows
+                              <input
+                                type="number"
+                                min={1}
+                                max={4}
+                                value={q.boxRows ?? 2}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    ...q,
+                                    boxRows: Math.max(1, Math.min(4, Number(e.target.value) || 2)),
+                                  })
+                                }
+                                className="w-12 rounded border border-[#DCE1E8] px-1 py-0.5 text-center font-mono"
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </section>
         )}
 
-        {/* RIGHT: Live Printable A4/A5/B5/Legal Paper Preview */}
+        {/* RIGHT: Live Printable Preview */}
         {paneMode !== 'edit' && (
-          <section
-            className={`overflow-x-auto pb-8 ${paneMode === 'split' ? 'lg:col-span-7' : 'w-full'}`}
-          >
-            <PaperPreview
-              paper={activePaper}
-              schoolProfile={schoolProfile}
-              showInlineAnswers={showInlineAnswers}
-              includeAnswerKeyPage={activePaper.settings.showAnswerKeyPage}
-              compactScale={paneMode === 'split'}
-            />
-            <div className="no-print mt-4 flex justify-center">
-              <button
-                type="button"
-                onClick={handleExportDocx}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-4 py-2 text-xs font-medium text-[#17202A] hover:bg-[#F8FAFC]"
-              >
-                <Download className="h-3.5 w-3.5" />
-                {s.exportWord}
-              </button>
+          <section className={paneMode === 'split' ? 'lg:col-span-7' : 'mx-auto w-full max-w-5xl'}>
+            <div className="sticky top-20 overflow-x-auto rounded-xl border border-[#DCE1E8] bg-[#E8ECF2] p-3 sm:p-5">
+              <PaperPreview
+                paper={activePaper}
+                schoolProfile={schoolProfile}
+                showInlineAnswers={showInlineAnswers}
+                includeAnswerKeyPage={activePaper.settings.showAnswerKeyPage}
+                compactScale
+              />
             </div>
           </section>
         )}
