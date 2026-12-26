@@ -183,6 +183,7 @@ interface PaperEditorWorkspaceProps {
   onInsertAIQuestions: (questions: PaperQuestion[], replace: boolean, warnings: string[]) => void;
   onOpenTour: () => void;
   onSaveQuestionToBank: (q: PaperQuestion) => void;
+  onSwitchToGuided?: () => void;
 }
 
 export default function PaperEditorWorkspace({
@@ -211,6 +212,7 @@ export default function PaperEditorWorkspace({
   onInsertAIQuestions,
   onOpenTour,
   onSaveQuestionToBank,
+  onSwitchToGuided,
 }: PaperEditorWorkspaceProps) {
   const s = STRINGS[uiLang];
   const [paneMode, setPaneMode] = useState<'split' | 'edit' | 'preview'>('split');
@@ -674,6 +676,24 @@ export default function PaperEditorWorkspace({
       {/* Workspace Action Bar */}
       <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE1E8] bg-white px-3 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
+          {onSwitchToGuided && (
+            <div className="inline-flex rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] p-0.5">
+              <button
+                type="button"
+                onClick={onSwitchToGuided}
+                className="rounded-md px-2.5 py-1 text-xs font-medium text-[#475569] transition-colors hover:text-[#17202A]"
+              >
+                {uiLang === 'bn' ? 'সহজ মোড' : uiLang === 'ar' ? 'الوضع المبسّط' : 'Guided'}
+              </button>
+              <button
+                type="button"
+                aria-pressed="true"
+                className="rounded-md bg-[#0F5E4D] px-2.5 py-1 text-xs font-medium text-white"
+              >
+                {uiLang === 'bn' ? 'সম্পূর্ণ এডিটর' : uiLang === 'ar' ? 'المحرر الكامل' : 'Full Editor'}
+              </button>
+            </div>
+          )}
           <select
             aria-label={s.papers}
             value={activePaper.id}

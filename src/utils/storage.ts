@@ -22,6 +22,7 @@ const KEYS = {
   bank: 'qpm_question_bank_v3',
   tourDone: 'qpm_tour_done_v3',
   theme: 'qpm_theme_v1',
+  workspaceMode: 'qpm_workspace_mode_v1',
 };
 
 function readJSON<T>(key: string, fallback: T): T {
@@ -107,7 +108,7 @@ export function saveWordFonts(fonts: WordFontSettings): void {
 export const DEFAULT_AI_SETTINGS: AISettings = {
   provider: 'openrouter',
   apiKey: '',
-  model: 'google/gemini-2.0-flash-001',
+  model: 'openrouter/free',
   customBaseUrl: '',
 };
 
@@ -196,6 +197,26 @@ export function loadTheme(): ThemeMode {
 export function saveTheme(mode: ThemeMode): void {
   try {
     window.localStorage.setItem(KEYS.theme, mode);
+  } catch {
+    // ignore
+  }
+}
+
+export type WorkspaceMode = 'guided' | 'full';
+
+export function loadWorkspaceMode(): WorkspaceMode {
+  try {
+    const val = window.localStorage.getItem(KEYS.workspaceMode);
+    if (val === 'guided' || val === 'full') return val;
+  } catch {
+    // ignore
+  }
+  return 'guided';
+}
+
+export function saveWorkspaceMode(mode: WorkspaceMode): void {
+  try {
+    window.localStorage.setItem(KEYS.workspaceMode, mode);
   } catch {
     // ignore
   }

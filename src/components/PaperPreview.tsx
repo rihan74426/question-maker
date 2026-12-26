@@ -33,7 +33,9 @@ export default function PaperPreview({
   const lang = settings.paperLang;
   const isRtl = lang === 'ar';
   const useBrackets = Boolean(settings.marksBrackets);
-  const useLocal = settings.useLocalDigits !== false;
+  // §4.4: Arabic papers default to Western digits unless the teacher explicitly enables "local digits" in Advanced
+  const useLocal =
+    settings.useLocalDigits !== undefined ? settings.useLocalDigits : lang !== 'ar';
   const isLandscape = settings.orientation === 'landscape';
   const rawSize = PAPER_SIZES_MM[settings.size];
   const sizeMeta = isLandscape
@@ -321,7 +323,7 @@ export default function PaperPreview({
       const qLang = q.lang || lang;
       const qIsRtl = qLang === 'ar';
       const qFontClass = q.lang === 'ar' ? 'paper-font-ar' : q.lang === 'en' ? 'paper-font-en' : '';
-      const numLabel = formatQuestionNumber(qCounter - 1, settings.numberingStyle);
+      const numLabel = formatQuestionNumber(qCounter - 1, settings.numberingStyle, useLocal);
       const qMarks = calculateQuestionMarks(q);
       const markBadge = formatMarksBadge(qMarks, lang, useBrackets, useLocal);
       const subStyle =
@@ -350,7 +352,7 @@ export default function PaperPreview({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               {numLabel && <span className="me-1.5 font-bold">{numLabel}</span>}
-              <MathText text={q.text} />
+              <MathText text={q.text} isRtlContext={qIsRtl} />
               {q.choiceNote?.trim() && (
                 <span className="ms-1.5 text-[0.92em] font-medium text-[#334155]">
                   {q.choiceNote}
@@ -358,7 +360,7 @@ export default function PaperPreview({
               )}
             </div>
             {qMarks > 0 && q.kind !== 'cq' && (
-              <span className="shrink-0 font-mono text-[0.9em] font-semibold text-[#111827] tabular-nums">
+              <span dir="ltr" className="shrink-0 font-mono text-[0.9em] font-semibold text-[#111827] tabular-nums [unicode-bidi:isolate]">
                 {markBadge}
               </span>
             )}
@@ -400,7 +402,7 @@ export default function PaperPreview({
                     className={isCorrect ? 'font-semibold text-[#0F5E4D]' : 'text-[#111827]'}
                   >
                     <span className="me-1 font-semibold">{formatOptionLabel(idx, qLang)}</span>
-                    <MathText text={opt} />
+                    <MathText text={opt} isRtlContext={qIsRtl} />
                     {isCorrect && <span className="ms-1 text-[0.82em]">✓</span>}
                   </div>
                 );
@@ -459,9 +461,9 @@ export default function PaperPreview({
                 <div key={part.id} className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <span className="me-1.5 font-semibold">({part.label})</span>
-                    <MathText text={part.text || '...'} />
+                    <MathText text={part.text || '...'} isRtlContext={qIsRtl} />
                   </div>
-                  <span className="shrink-0 font-mono text-[0.86em] font-semibold text-[#1E293B] tabular-nums">
+                  <span dir="ltr" className="shrink-0 font-mono text-[0.86em] font-semibold text-[#1E293B] tabular-nums [unicode-bidi:isolate]">
                     {formatMarksBadge(part.marks, lang, useBrackets, useLocal)}
                   </span>
                 </div>
@@ -674,7 +676,7 @@ export default function PaperPreview({
     if (q.kind !== 'mcq') return [];
     return [
       {
-        num: formatQuestionNumber(akIndex - 1, settings.numberingStyle),
+        num: formatQuestionNumber(akIndex - 1, settings.numberingStyle, useLocal),
         label: formatOptionLabel(q.answerIndex ?? 0, q.lang || lang),
         text: q.options?.[q.answerIndex ?? 0] ?? '',
       },
@@ -772,24 +774,25 @@ export default function PaperPreview({
                       <td className="py-1.5">
                         {getKindLabel(row.kind as Parameters<typeof getKindLabel>[0], lang)}
                       </td>
-                      <td className="py-1.5 text-end font-mono tabular-nums">
-                        {toLocalDigits(row.count, lang)}
+                      <td dir="ltr" className="py-1.5 text-end font-mono tabular-nums">
+                        {toLocalDigits(row.count, lang, useLocal)}
                       </td>
-                      <td className="py-1.5 text-end font-mono tabular-nums">
-                        {toLocalDigits(row.sum, lang)}
+                      <td dir="ltr" className="py-1.5 text-end font-mono tabular-nums">
+                        {toLocalDigits(row.sum, lang, useLocal)}
                       </td>
                     </tr>
                   ))}
                   <tr className="border-t-2 border-[#1E293B] font-bold">
                     <td className="py-1.5">{labels.sum}</td>
-                    <td className="py-1.5 text-end font-mono tabular-nums">
+                    <td dir="ltr" className="py-1.5 text-end font-mono tabular-nums">
                       {toLocalDigits(
                         kindStats.reduce((s, r) => s + r.count, 0),
-                        lang
+                        lang,
+                        useLocal
                       )}
                     </td>
-                    <td className="py-1.5 text-end font-mono tabular-nums">
-                      {toLocalDigits(totalMarks, lang)}
+                    <td dir="ltr" className="py-1.5 text-end font-mono tabular-nums">
+                      {toLocalDigits(totalMarks, lang, useLocal)}
                     </td>
                   </tr>
                 </tbody>

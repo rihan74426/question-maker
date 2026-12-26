@@ -1,6 +1,117 @@
 import { AISettings, PaperLang, PaperQuestion, QuestionKind } from '../types';
 import { createId, getCQPartLabels } from '../utils/numbering';
+import {
+  ContractQuestion,
+  GeneratePaperRequest,
+  GeneratePaperResponse,
+  buildGeneratePrompts,
+  buildRepairPrompt,
+  extractJsonObjectFromText,
+  isBlurryOCRText,
+  validateGeneratedPaper,
+} from './contract';
 import { getProviderInfo } from './providers';
+
+export interface BuiltInAIStatus {
+  builtInAiConfigured: boolean;
+  builtInAiModel: string;
+}
+
+export class FriendlyAIError extends Error {
+  code: 'generation_failed' | 'provider_busy' | 'rate_limited' | 'ai_not_configured' | 'invalid_request' | 'other';
+  retryable: boolean;
+
+  constructor(
+    code: FriendlyAIError['code'],
+    message: string,
+    retryable = true
+  ) {
+    super(message);
+    this.name = 'FriendlyAIError';
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+export async function fetchBuiltInAIStatus(): Promise<BuiltInAIStatus> {
+  try {
+    const res = await fetch('/api/health');
+    if (!res.ok) return { builtInAiConfigured: false, builtInAiModel: 'openrouter/free' };
+    const data = (await res.json()) as Partial<BuiltInAIStatus>;
+    return {
+      builtInAiConfigured: Boolean(data.builtInAiConfigured),
+      builtInAiModel: typeof data.builtInAiModel === 'string' && data.builtInAiModel ? data.builtInAiModel : 'openrouter/free',
+    };
+  } catch {
+    return { builtInAiConfigured: false, builtInAiModel: 'openrouter/free' };
+  }
+}
+
+export function contractQuestionToPaperQuestion(
+  cq: ContractQuestion,
+  lang: PaperLang
+): PaperQuestion {
+  const base: PaperQuestion = {
+    id: createId('q'),
+    kind: cq.type,
+    text: cq.text,
+    marks: cq.marks,
+    source: 'ai',
+    answerText: cq.explanation,
+  };
+
+  if (cq.type === 'mcq') {
+    return {
+      ...base,
+      options: cq.options ? [...cq.options] : ['', '', '', ''],
+      answerIndex: typeof cq.correctIndex === 'number' ? cq.correctIndex : 0,
+      mcqCols: 'auto',
+    };
+  }
+
+  if (cq.type === 'short') {
+    return {
+      ...base,
+      lines: 2,
+    };
+  }
+
+  if (cq.type === 'cq') {
+    const hasEmbeddedSubparts = /(\(ক\)|\(খ\)|\(গ\)|\(ঘ\)|\(a\)|\(b\)|\(أ\)|\(ب\))/.test(cq.text);
+    if (hasEmbeddedSubparts) {
+      return {
+        ...base,
+        marks: cq.marks,
+      };
+    }
+    const labels = getCQPartLabels(lang);
+    const total = Math.max(2, cq.marks);
+    const partCount = total >= 10 ? 4 : total >= 4 ? 2 : 1;
+    const weights = partCount === 4 ? [1, 2, 3, 4] : partCount === 2 ? [1, 2] : [1];
+    const wSum = weights.reduce((a, b) => a + b, 0);
+    let remaining = total;
+    const parts = weights.map((w, idx) => {
+      const m =
+        idx === weights.length - 1
+          ? Math.max(1, remaining)
+          : Math.max(1, Math.round((total * w) / wSum));
+      remaining -= m;
+      return {
+        id: createId('p'),
+        label: labels[idx] ?? String(idx + 1),
+        text: '',
+        marks: m,
+      };
+    });
+    return {
+      ...base,
+      parts,
+      marks: parts.reduce((s, p) => s + p.marks, 0),
+    };
+  }
+
+  return base;
+}
 
 function resolveEndpoint(settings: AISettings): string {
   const info = getProviderInfo(settings.provider);
@@ -26,7 +137,7 @@ function resolveEndpoint(settings: AISettings): string {
 export async function callAIChat(
   settings: AISettings,
   prompt: string,
-  options: { imageDataUrl?: string; system?: string } = {}
+  options: { imageDataUrl?: string; system?: string; temperature?: number } = {}
 ): Promise<string> {
   if (!settings.apiKey.trim()) {
     throw new Error('No API key configured. Open Settings to add your provider key.');
@@ -62,6 +173,7 @@ export async function callAIChat(
       body: JSON.stringify({
         model,
         max_tokens: 4096,
+        temperature: options.temperature ?? 0.4,
         system: options.system || 'You are a helpful school exam question paper assistant.',
         messages: [{ role: 'user', content: contentBlocks }],
       }),
@@ -75,7 +187,6 @@ export async function callAIChat(
     return data?.content?.[0]?.text ?? '';
   }
 
-  // OpenAI-compatible path
   const userContent: unknown = options.imageDataUrl
     ? [
         { type: 'text', text: prompt },
@@ -103,7 +214,7 @@ export async function callAIChat(
     body: JSON.stringify({
       model,
       messages,
-      temperature: 0.4,
+      temperature: options.temperature ?? 0.4,
     }),
   });
 
@@ -115,6 +226,132 @@ export async function callAIChat(
   return data?.choices?.[0]?.message?.content ?? '';
 }
 
+export async function generatePaperViaContract(
+  request: GeneratePaperRequest,
+  aiSettings: AISettings,
+  useCustomKey: boolean
+): Promise<{ questions: PaperQuestion[]; repaired: boolean; model: string }> {
+  if (!useCustomKey) {
+    const res = await fetch('/api/ai/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as Partial<GeneratePaperResponse> & {
+      error?: string;
+      message?: string;
+      retryable?: boolean;
+    };
+
+    if (!res.ok) {
+      const code =
+        data.error === 'generation_failed' ||
+        data.error === 'provider_busy' ||
+        data.error === 'rate_limited' ||
+        data.error === 'ai_not_configured' ||
+        data.error === 'invalid_request'
+          ? data.error
+          : 'other';
+      throw new FriendlyAIError(
+        code,
+        data.message || data.error || 'Could not generate questions right now.',
+        Boolean(data.retryable ?? true)
+      );
+    }
+
+    if (!data.paper || !Array.isArray(data.paper.questions)) {
+      throw new FriendlyAIError('generation_failed', 'Could not build a clean set of questions.', true);
+    }
+
+    return {
+      questions: data.paper.questions.map((q) => contractQuestionToPaperQuestion(q, request.language)),
+      repaired: Boolean(data.meta?.repaired),
+      model: data.meta?.model || 'openrouter/free',
+    };
+  }
+
+  // Custom BYOK path enforces the exact same contract, validation rules, and single repair loop
+  const { system, user } = buildGeneratePrompts(request);
+  const first = await callAIChat(aiSettings, user, { system, temperature: 0.4 });
+  let errors: string[] = [];
+  try {
+    const parsed = extractJsonObjectFromText(first);
+    const checked = validateGeneratedPaper(parsed, request);
+    if (checked.ok) {
+      return {
+        questions: checked.paper.questions.map((q) => contractQuestionToPaperQuestion(q, request.language)),
+        repaired: false,
+        model: aiSettings.model || getProviderInfo(aiSettings.provider).defaultModel,
+      };
+    }
+    errors = checked.errors;
+  } catch (err) {
+    errors = [err instanceof Error ? `Invalid JSON: ${err.message}` : 'Output was not valid JSON.'];
+  }
+
+  const repairPrompt = buildRepairPrompt(first, errors);
+  const second = await callAIChat(aiSettings, repairPrompt, { system, temperature: 0.2 });
+  try {
+    const repairedParsed = extractJsonObjectFromText(second);
+    const repairedCheck = validateGeneratedPaper(repairedParsed, request);
+    if (repairedCheck.ok) {
+      return {
+        questions: repairedCheck.paper.questions.map((q) =>
+          contractQuestionToPaperQuestion(q, request.language)
+        ),
+        repaired: true,
+        model: aiSettings.model || getProviderInfo(aiSettings.provider).defaultModel,
+      };
+    }
+  } catch {
+    // Fall through to friendly error
+  }
+
+  throw new FriendlyAIError('generation_failed', 'Could not build a clean set of questions.', true);
+}
+
+export async function extractTextViaVision(
+  imageDataUrl: string,
+  paperLang: PaperLang,
+  aiSettings: AISettings,
+  useCustomKey: boolean
+): Promise<{ text: string; blurry: boolean }> {
+  if (!useCustomKey) {
+    const res = await fetch('/api/ai/vision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageDataUrl, language: paperLang }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      text?: string;
+      blurry?: boolean;
+      error?: string;
+      message?: string;
+      retryable?: boolean;
+    };
+    if (!res.ok) {
+      const code =
+        data.error === 'provider_busy' ||
+        data.error === 'rate_limited' ||
+        data.error === 'ai_not_configured' ||
+        data.error === 'invalid_request'
+          ? data.error
+          : 'other';
+      throw new FriendlyAIError(
+        code,
+        data.message || data.error || 'Could not read this photo right now.',
+        Boolean(data.retryable ?? true)
+      );
+    }
+    const text = typeof data.text === 'string' ? data.text.trim() : '';
+    return { text, blurry: typeof data.blurry === 'boolean' ? data.blurry : isBlurryOCRText(text) };
+  }
+
+  const text = (await extractTextFromChapterPhoto(aiSettings, imageDataUrl, paperLang)).trim();
+  return { text, blurry: isBlurryOCRText(text) };
+}
+
 export async function testAIConnection(settings: AISettings): Promise<string> {
   const reply = await callAIChat(settings, 'Reply with the single word: OK');
   return reply.trim().slice(0, 40) || 'OK';
@@ -123,17 +360,6 @@ export async function testAIConnection(settings: AISettings): Promise<string> {
 export interface GeneratedCheckResult {
   questions: PaperQuestion[];
   warnings: string[];
-}
-
-function extractJsonObject(raw: string): unknown {
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : raw.trim();
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start !== -1 && end > start) {
-    return JSON.parse(candidate.slice(start, end + 1));
-  }
-  return JSON.parse(candidate);
 }
 
 const VALID_KINDS = new Set<QuestionKind>(['section', 'mcq', 'cq', 'short', 'fill', 'writing']);
@@ -148,7 +374,7 @@ function validateAndNormalize(parsed: unknown, paperLang: PaperLang): GeneratedC
   const cqLabels = getCQPartLabels(paperLang);
 
   const questions: PaperQuestion[] = rawList.map((item, idx) => {
-    const kindRaw = String(item.kind || 'short').toLowerCase() as QuestionKind;
+    const kindRaw = String(item.kind || item.type || 'short').toLowerCase() as QuestionKind;
     const kind: QuestionKind = VALID_KINDS.has(kindRaw) ? kindRaw : 'short';
     const text = String(item.text ?? '').trim();
 
@@ -171,6 +397,7 @@ function validateAndNormalize(parsed: unknown, paperLang: PaperLang): GeneratedC
     if (typeof item.subtitle === 'string') q.subtitle = item.subtitle;
     if (typeof item.topic === 'string') q.topic = item.topic;
     if (typeof item.answerText === 'string') q.answerText = item.answerText;
+    if (typeof item.explanation === 'string' && !q.answerText) q.answerText = item.explanation;
 
     if (kind === 'mcq') {
       const opts = Array.isArray(item.options)
@@ -180,7 +407,7 @@ function validateAndNormalize(parsed: unknown, paperLang: PaperLang): GeneratedC
         warnings.push(`MCQ #${idx + 1} has ${opts.length} options (expected 4).`);
       }
       while (opts.length < 4) opts.push(`Option ${opts.length + 1}`);
-      const ans = Number(item.answerIndex);
+      const ans = Number(item.answerIndex ?? item.correctIndex);
       if (!Number.isInteger(ans) || ans < 0 || ans >= opts.length) {
         warnings.push(`MCQ #${idx + 1} was missing a valid answerIndex; defaulted to first option.`);
         q.answerIndex = 0;
@@ -188,7 +415,7 @@ function validateAndNormalize(parsed: unknown, paperLang: PaperLang): GeneratedC
         q.answerIndex = ans;
       }
       q.options = opts;
-      q.mcqCols = 2;
+      q.mcqCols = 'auto';
     }
 
     if (kind === 'cq') {
@@ -237,7 +464,7 @@ export async function generateQuestionsJSON(
   "questions": [
     { "kind": "section", "text": "Section title", "subtitle": "optional", "marks": 0 },
     { "kind": "mcq", "text": "prompt (use $LaTeX$ for maths)", "marks": 1, "options": ["A","B","C","D"], "answerIndex": 0, "topic": "optional" },
-    { "kind": "fill", "text": "Sentence with ____ blank", "marks": 1, "answerText": "answer" },
+    { "kind": "fill", "text": "Sentence with ___ blank", "marks": 1, "answerText": "answer" },
     { "kind": "short", "text": "Short question", "marks": 2, "answerText": "sample answer" },
     { "kind": "cq", "text": "Stem / Uddipok", "marks": 10, "parts": [{"label":"ক","text":"...","marks":1},{"label":"খ","text":"...","marks":2},{"label":"গ","text":"...","marks":3},{"label":"ঘ","text":"...","marks":4}] }
   ]
@@ -257,7 +484,7 @@ Rules: Every MCQ must have exactly 4 options and a valid 0-based answerIndex. Us
       system: 'You generate structured school exam question papers strictly in JSON.',
     });
     try {
-      const parsed = extractJsonObject(raw);
+      const parsed = extractJsonObjectFromText(raw);
       return validateAndNormalize(parsed, paperLang);
     } catch (err) {
       lastError = err instanceof Error ? err.message : 'Invalid JSON';
@@ -276,8 +503,8 @@ export async function extractTextFromChapterPhoto(
   if (!info.supportsVision) {
     throw new Error(`${info.name} does not support vision/photo OCR. Switch to Gemini, OpenRouter, OpenAI, or Claude.`);
   }
-  const prompt = `Carefully transcribe all readable text from this textbook page image in ${
+  const prompt = `Carefully transcribe all readable text from this single textbook column photo in ${
     paperLang === 'bn' ? 'Bangla' : paperLang === 'ar' ? 'Arabic' : 'English'
   }. Keep headings, numbers, and any math equations (using $LaTeX$). Output plain text only.`;
-  return callAIChat(settings, prompt, { imageDataUrl });
+  return callAIChat(settings, prompt, { imageDataUrl, temperature: 0.1 });
 }

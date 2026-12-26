@@ -1,4 +1,4 @@
-import { ChangeEvent, useRef, useState } from 'react';
+import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import { Check, ExternalLink, Moon, Sun, Upload, X } from 'lucide-react';
 import {
   AIProviderId,
@@ -30,6 +30,8 @@ interface SettingsModalProps {
   onSaveSchoolProfile: (next: SchoolProfile) => void;
   onSaveWordFonts: (next: WordFontSettings) => void;
   onApplySchoolToPaper: (profile: SchoolProfile) => void;
+  builtInAiConfigured?: boolean;
+  builtInAiModel?: string;
 }
 
 export default function SettingsModal({
@@ -47,6 +49,8 @@ export default function SettingsModal({
   onSaveSchoolProfile,
   onSaveWordFonts,
   onApplySchoolToPaper,
+  builtInAiConfigured = false,
+  builtInAiModel = 'openrouter/free',
 }: SettingsModalProps) {
   const s = STRINGS[uiLang];
   const [tab, setTab] = useState<'ai' | 'school' | 'fonts' | 'lang'>(initialTab);
@@ -55,6 +59,10 @@ export default function SettingsModal({
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [logoError, setLogoError] = useState<string | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
 
   if (!open) return null;
 
@@ -157,6 +165,28 @@ export default function SettingsModal({
         <div className="flex-1 overflow-y-auto p-5">
           {tab === 'ai' && (
             <div className="space-y-4">
+              <div
+                className={`rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed ${
+                  builtInAiConfigured && !aiSettings.apiKey.trim()
+                    ? 'border-[#0F5E4D]/30 bg-[#F0FDF9] text-[#0F5E4D]'
+                    : 'border-[#E2E6EC] bg-[#F8FAFC] text-[#475569]'
+                }`}
+              >
+                {aiSettings.apiKey.trim() ? (
+                  <span>
+                    Currently using <strong>your personal key</strong> ({providerInfo.name}). Remove the key below anytime to switch back to the built-in free helper.
+                  </span>
+                ) : builtInAiConfigured ? (
+                  <span>
+                    <strong>Built-in Free Helper is ready</strong> (<code className="font-mono text-[11px]">{builtInAiModel}</code>). Regular teachers need no API key. Only fill in the fields below if you want to use your own personal quota.
+                  </span>
+                ) : (
+                  <span>
+                    The built-in server helper is not configured yet. Add a server-side <code className="font-mono text-[11px]">OPENROUTER_API_KEY</code> for everyone, or paste your own personal key below.
+                  </span>
+                )}
+              </div>
+
               <div className="rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3.5 py-2.5 text-xs leading-relaxed text-[#92400E]">
                 {s.sharedKeyWarning}
               </div>

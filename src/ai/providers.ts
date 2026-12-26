@@ -17,9 +17,9 @@ export const AI_PROVIDERS: AIProviderInfo[] = [
     name: 'OpenRouter (Default)',
     style: 'openai',
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-    defaultModel: 'google/gemini-2.0-flash-001',
+    defaultModel: 'openrouter/free',
     supportsVision: true,
-    note: 'One key, hundreds of models including free tiers.',
+    note: 'Auto-routes to live free models for JSON, Bangla/Arabic, and textbook photos.',
     keyUrl: 'https://openrouter.ai/keys',
   },
   {

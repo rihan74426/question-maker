@@ -23,21 +23,25 @@ export function toLocalDigits(
   return s;
 }
 
-export function formatQuestionNumber(index: number, style: NumberingStyle): string {
+export function formatQuestionNumber(
+  index: number,
+  style: NumberingStyle,
+  useLocal = true
+): string {
   const n = index + 1;
   switch (style) {
     case 'bn':
-      return `${toLocalDigits(n, 'bn')}।`;
+      return `${toLocalDigits(n, 'bn', useLocal)}।`;
     case 'en':
       return `${n}.`;
     case 'bn-alpha':
-      return `${BN_LETTERS[index] ?? toLocalDigits(n, 'bn')}।`;
+      return `${BN_LETTERS[index] ?? toLocalDigits(n, 'bn', useLocal)}।`;
     case 'en-alpha':
       return `(${String.fromCharCode(97 + (index % 26))})`;
     case 'ar':
-      return `${toLocalDigits(n, 'ar')}-`;
+      return `${toLocalDigits(n, 'ar', useLocal)}-`;
     case 'ar-alpha':
-      return `${AR_LETTERS[index] ?? toLocalDigits(n, 'ar')}-`;
+      return `${AR_LETTERS[index] ?? toLocalDigits(n, 'ar', useLocal)}-`;
     case 'bullet':
       return '•';
     case 'none':

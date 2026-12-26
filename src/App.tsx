@@ -20,6 +20,7 @@ import {
 } from './data/patterns';
 import { createId } from './utils/numbering';
 import {
+  WorkspaceMode,
   loadAISettings,
   loadActivePaperId,
   loadBank,
@@ -27,9 +28,9 @@ import {
   loadPapers,
   loadSchoolProfile,
   loadTheme,
-  loadTourDone,
   loadUILang,
   loadWordFonts,
+  loadWorkspaceMode,
   saveAISettings,
   saveActivePaperId,
   saveBank,
@@ -40,8 +41,11 @@ import {
   saveTourDone,
   saveUILang,
   saveWordFonts,
+  saveWorkspaceMode,
 } from './utils/storage';
+import { BuiltInAIStatus, fetchBuiltInAIStatus } from './ai/client';
 import LandingPage from './components/LandingPage';
+import GuidedWorkspace from './components/GuidedWorkspace';
 import PaperEditorWorkspace from './components/PaperEditorWorkspace';
 import SettingsModal from './components/SettingsModal';
 import FeedbackModal from './components/FeedbackModal';
@@ -75,6 +79,12 @@ export default function App() {
   const [bankOpen, setBankOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [aiWarnings, setAIWarnings] = useState<string[]>([]);
+  const [settingsTab, setSettingsTab] = useState<'ai' | 'school' | 'fonts' | 'lang'>('ai');
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => loadWorkspaceMode());
+  const [builtInAi, setBuiltInAi] = useState<BuiltInAIStatus>({
+    builtInAiConfigured: false,
+    builtInAiModel: 'openrouter/free',
+  });
 
   const s = STRINGS[uiLang];
   const allPatterns = useMemo(
@@ -117,6 +127,16 @@ export default function App() {
   }, [theme]);
   useEffect(() => saveCustomPatterns(customPatterns), [customPatterns]);
   useEffect(() => saveBank(bank), [bank]);
+  useEffect(() => saveWorkspaceMode(workspaceMode), [workspaceMode]);
+  useEffect(() => {
+    let active = true;
+    fetchBuiltInAIStatus().then((status) => {
+      if (active) setBuiltInAi(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleChangeUILang = (lang: UILang) => {
     setUILang(lang);
@@ -125,9 +145,11 @@ export default function App() {
 
   const openEditor = () => {
     setRoute('app');
-    if (!loadTourDone()) {
-      setTourOpen(true);
-    }
+  };
+
+  const openSettingsWithTab = (tab: 'ai' | 'school' | 'fonts' | 'lang' = 'ai') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
   };
 
   const handleUpdatePaper = (next: QuestionPaper, pushUndo = true) => {
@@ -183,7 +205,8 @@ export default function App() {
         showRollBox: true,
         showDateBox: true,
         showLogo: true,
-        showAnswerKeyPage: true,
+        showAnswerKeyPage: false,
+        useLocalDigits: pattern.paperLang === 'ar' ? false : undefined,
         marksBrackets: false,
         paperLang: pattern.paperLang,
         numberingStyle: pattern.numberingStyle,
@@ -398,7 +421,42 @@ export default function App() {
           />
         )}
 
-        {route === 'app' && activePaper && (
+        {route === 'app' && activePaper && workspaceMode === 'guided' && (
+          <GuidedWorkspace
+            uiLang={uiLang}
+            papers={papers}
+            activePaper={activePaper}
+            patterns={allPatterns}
+            schoolProfile={schoolProfile}
+            wordFonts={wordFonts}
+            aiSettings={aiSettings}
+            builtInAi={builtInAi}
+            canUndo={past.length > 0}
+            aiWarnings={aiWarnings}
+            onDismissAIWarnings={() => setAIWarnings([])}
+            onSwitchToFull={() => setWorkspaceMode('full')}
+            onUpdatePaper={handleUpdatePaper}
+            onSelectPaper={(id) => {
+              setActivePaperId(id);
+              setPast([]);
+              setFuture([]);
+            }}
+            onCreateNewPaper={handleCreateNewPaper}
+            onApplyPattern={handleApplyPattern}
+            onDuplicateAsSetB={handleDuplicateAsSetB}
+            onImportPaper={(p) => {
+              setPapers((prev) => [p, ...prev]);
+              setActivePaperId(p.id);
+            }}
+            onUndo={handleUndo}
+            onOpenPatterns={() => setPatternsOpen(true)}
+            onOpenBank={() => setBankOpen(true)}
+            onOpenSettings={openSettingsWithTab}
+            onInsertAIQuestions={handleInsertAIQuestions}
+          />
+        )}
+
+        {route === 'app' && activePaper && workspaceMode === 'full' && (
           <PaperEditorWorkspace
             uiLang={uiLang}
             papers={papers}
@@ -428,10 +486,11 @@ export default function App() {
             onOpenPatterns={() => setPatternsOpen(true)}
             onOpenBank={() => setBankOpen(true)}
             onOpenAI={() => setAIOpen(true)}
-            onOpenAISettings={() => setSettingsOpen(true)}
+            onOpenAISettings={() => openSettingsWithTab('ai')}
             onInsertAIQuestions={handleInsertAIQuestions}
             onOpenTour={() => setTourOpen(true)}
             onSaveQuestionToBank={handleSaveQuestionToBank}
+            onSwitchToGuided={() => setWorkspaceMode('guided')}
           />
         )}
 
@@ -443,11 +502,14 @@ export default function App() {
       {/* Modals */}
       <SettingsModal
         open={settingsOpen}
+        initialTab={settingsTab}
         uiLang={uiLang}
         theme={theme}
         aiSettings={aiSettings}
         schoolProfile={schoolProfile}
         wordFonts={wordFonts}
+        builtInAiConfigured={builtInAi.builtInAiConfigured}
+        builtInAiModel={builtInAi.builtInAiModel}
         onClose={() => setSettingsOpen(false)}
         onChangeUILang={handleChangeUILang}
         onChangeTheme={setTheme}

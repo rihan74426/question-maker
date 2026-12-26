@@ -777,7 +777,7 @@ export function createSamplePaper(): QuestionPaper {
       showRollBox: false,
       showDateBox: false,
       showLogo: true,
-      showAnswerKeyPage: true,
+      showAnswerKeyPage: false,
       marksBrackets: false,
       paperLang: 'bn',
       numberingStyle: 'bn',
