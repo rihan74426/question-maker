@@ -1,0 +1,10 @@
+{
+  "name": "Question Paper Maker — প্রশ্নপত্র নির্মাতা",
+  "short_name": "প্রশ্নপত্র",
+  "description": "Free Bangla, English, and Arabic question paper maker for schools and madrasas with print-ready PDF and editable Word export.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F6F8",
+  "theme_color": "#0F5E4D",
+  "lang": "bn"
+}
