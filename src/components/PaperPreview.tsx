@@ -1,4 +1,12 @@
-import { PAPER_SIZES_MM, QuestionPaper, SchoolProfile } from '../types';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Check, Minus, Pencil, Plus, Trash2, X } from 'lucide-react';
+import {
+  PAPER_SIZES_MM,
+  PreviewHeaderField,
+  PreviewTarget,
+  QuestionPaper,
+  SchoolProfile,
+} from '../types';
 import {
   formatMarksBadge,
   formatOptionLabel,
@@ -18,6 +26,26 @@ interface PaperPreviewProps {
   showInlineAnswers?: boolean;
   includeAnswerKeyPage?: boolean;
   compactScale?: boolean;
+  interactive?: boolean;
+  selectedTarget?: PreviewTarget | null;
+  onSelectTarget?: (target: PreviewTarget | null) => void;
+  onInlineUpdatePaper?: (next: QuestionPaper) => void;
+  onInlineMoveQuestion?: (questionId: string, dir: -1 | 1) => void;
+  onInlineDeleteQuestion?: (questionId: string) => void;
+}
+
+function sameTarget(a: PreviewTarget | null | undefined, b: PreviewTarget | null | undefined): boolean {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === 'header' && b.kind === 'header') return a.field === b.field;
+  if (a.kind === 'section' && b.kind === 'section') return a.questionId === b.questionId;
+  if (a.kind === 'question' && b.kind === 'question') return a.questionId === b.questionId;
+  if (a.kind === 'option' && b.kind === 'option') {
+    return a.questionId === b.questionId && a.optionIndex === b.optionIndex;
+  }
+  if (a.kind === 'cqPart' && b.kind === 'cqPart') {
+    return a.questionId === b.questionId && a.partId === b.partId;
+  }
+  return false;
 }
 
 const ROMAN_LOWER = ['i', 'ii', 'iii', 'iv', 'v', 'vi'];
@@ -28,10 +56,216 @@ export default function PaperPreview({
   showInlineAnswers = false,
   includeAnswerKeyPage = false,
   compactScale = false,
+  interactive = false,
+  selectedTarget = null,
+  onSelectTarget,
+  onInlineUpdatePaper,
+  onInlineMoveQuestion,
+  onInlineDeleteQuestion,
 }: PaperPreviewProps) {
   const { settings } = paper;
   const lang = settings.paperLang;
   const isRtl = lang === 'ar';
+
+  const [editingTarget, setEditingTarget] = useState<PreviewTarget | null>(null);
+  const [draftValue, setDraftValue] = useState('');
+  const inlineInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (editingTarget) {
+      window.requestAnimationFrame(() => {
+        inlineInputRef.current?.focus();
+        inlineInputRef.current?.select();
+      });
+    }
+  }, [editingTarget]);
+
+  // Clear stale inline edit if the active paper changes underneath
+  useEffect(() => {
+    setEditingTarget(null);
+  }, [paper.id]);
+
+  const canEdit = Boolean(interactive && onInlineUpdatePaper);
+
+  const startInlineEdit = (target: PreviewTarget, initial: string) => {
+    if (!canEdit) return;
+    onSelectTarget?.(target);
+    setEditingTarget(target);
+    setDraftValue(initial);
+  };
+
+  const cancelInlineEdit = () => {
+    setEditingTarget(null);
+    setDraftValue('');
+  };
+
+  const commitInlineEdit = () => {
+    if (!editingTarget || !onInlineUpdatePaper) {
+      cancelInlineEdit();
+      return;
+    }
+    const updatedAt = new Date().toISOString();
+    if (editingTarget.kind === 'header') {
+      const f = editingTarget.field;
+      if (f === 'fullMarks') {
+        const parsed = Math.max(0, Math.min(1000, Number(draftValue) || 0));
+        onInlineUpdatePaper({ ...paper, updatedAt, fullMarks: parsed });
+      } else {
+        onInlineUpdatePaper({ ...paper, updatedAt, [f]: draftValue });
+      }
+    } else if (editingTarget.kind === 'section' || editingTarget.kind === 'question') {
+      onInlineUpdatePaper({
+        ...paper,
+        updatedAt,
+        questions: paper.questions.map((q) =>
+          q.id === editingTarget.questionId ? { ...q, text: draftValue } : q
+        ),
+      });
+    } else if (editingTarget.kind === 'option') {
+      onInlineUpdatePaper({
+        ...paper,
+        updatedAt,
+        questions: paper.questions.map((q) => {
+          if (q.id !== editingTarget.questionId) return q;
+          const nextOpts = [...(q.options ?? [])];
+          nextOpts[editingTarget.optionIndex] = draftValue;
+          return { ...q, options: nextOpts };
+        }),
+      });
+    } else if (editingTarget.kind === 'cqPart') {
+      onInlineUpdatePaper({
+        ...paper,
+        updatedAt,
+        questions: paper.questions.map((q) => {
+          if (q.id !== editingTarget.questionId || !q.parts) return q;
+          return {
+            ...q,
+            parts: q.parts.map((p) =>
+              p.id === editingTarget.partId ? { ...p, text: draftValue } : p
+            ),
+          };
+        }),
+      });
+    }
+    cancelInlineEdit();
+  };
+
+  const adjustQuestionMarks = (questionId: string, delta: number) => {
+    if (!onInlineUpdatePaper) return;
+    onInlineUpdatePaper({
+      ...paper,
+      updatedAt: new Date().toISOString(),
+      questions: paper.questions.map((q) =>
+        q.id === questionId ? { ...q, marks: Math.max(0, (Number(q.marks) || 0) + delta) } : q
+      ),
+    });
+  };
+
+  const setMcqCorrectOption = (questionId: string, optIdx: number) => {
+    if (!onInlineUpdatePaper) return;
+    onInlineUpdatePaper({
+      ...paper,
+      updatedAt: new Date().toISOString(),
+      questions: paper.questions.map((q) =>
+        q.id === questionId ? { ...q, answerIndex: optIdx } : q
+      ),
+    });
+  };
+
+  const headerInteractiveProps = (field: PreviewHeaderField, rawValue: string) => {
+    if (!interactive) return {};
+    const target: PreviewTarget = { kind: 'header', field };
+    const selected = sameTarget(selectedTarget, target);
+    return {
+      className: `preview-editable ${selected ? 'preview-selected' : ''} relative inline-block`,
+      title: lang === 'bn' ? 'ক্লিক করে ফোকাস · ডাবল ক্লিকে এখানেই এডিট' : 'Click to focus · Double-click to edit here',
+      onClick: (e: React.MouseEvent) => {
+        e.stopPropagation();
+        onSelectTarget?.(target);
+      },
+      onDoubleClick: (e: React.MouseEvent) => {
+        e.stopPropagation();
+        startInlineEdit(target, rawValue);
+      },
+    };
+  };
+
+  const renderHeaderField = (
+    field: PreviewHeaderField,
+    rawValue: string,
+    displayNode: React.ReactNode,
+    inputDir?: 'ltr' | 'rtl' | 'auto',
+    inputType: 'text' | 'number' = 'text'
+  ) => {
+    const target: PreviewTarget = { kind: 'header', field };
+    const isEditing = sameTarget(editingTarget, target);
+    const isSelected = interactive && sameTarget(selectedTarget, target);
+
+    if (isEditing) {
+      return (
+        <span
+          className="no-print inline-flex max-w-full flex-wrap items-center gap-1 rounded bg-white px-1 py-0.5 ring-2 ring-[#0F5E4D]"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <input
+            ref={inlineInputRef as React.RefObject<HTMLInputElement>}
+            type={inputType}
+            dir={inputDir ?? (isRtl ? 'rtl' : 'ltr')}
+            value={draftValue}
+            onChange={(e) => setDraftValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitInlineEdit();
+              } else if (e.key === 'Escape') {
+                cancelInlineEdit();
+              }
+            }}
+            className="min-w-[110px] max-w-full rounded border border-[#94A3B8] bg-white px-1.5 py-0.5 text-[0.95em] font-medium text-[#0F172A] focus:border-[#0F5E4D] focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={commitInlineEdit}
+            aria-label="Save"
+            className="rounded bg-[#0F5E4D] p-1 text-white hover:bg-[#0B473A]"
+          >
+            <Check className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={cancelInlineEdit}
+            aria-label="Cancel"
+            className="rounded border border-[#CBD5E1] bg-white p-1 text-[#475569] hover:bg-[#F8FAFC]"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </span>
+      );
+    }
+
+    if (!interactive) return displayNode;
+
+    return (
+      <span {...headerInteractiveProps(field, rawValue)}>
+        {displayNode}
+        {isSelected && canEdit && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              startInlineEdit(target, rawValue);
+            }}
+            aria-label="Edit here"
+            title="Edit right here"
+            className="no-print preview-quick-bar absolute -top-6 start-0 z-20 inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-sans text-[10px] font-semibold leading-none"
+          >
+            <Pencil className="h-2.5 w-2.5" />
+            {lang === 'bn' ? 'এডিট' : lang === 'ar' ? 'تعديل' : 'Edit'}
+          </button>
+        )}
+      </span>
+    );
+  };
   const useBrackets = Boolean(settings.marksBrackets);
   // §4.4: Arabic papers default to Western digits unless the teacher explicitly enables "local digits" in Advanced
   const useLocal =
@@ -147,7 +381,7 @@ export default function PaperPreview({
           <div className="px-16 text-center">
             {paper.schoolName.trim() && (
               <h1 className="text-[1.45em] font-bold leading-snug text-[#0F172A]">
-                {paper.schoolName}
+                {renderHeaderField('schoolName', paper.schoolName, paper.schoolName)}
               </h1>
             )}
             {paper.schoolNameAlt?.trim() && (
@@ -155,25 +389,39 @@ export default function PaperPreview({
                 dir="auto"
                 className="mt-0.5 text-[1.08em] font-semibold leading-snug text-[#0F172A]"
               >
-                {paper.schoolNameAlt}
+                {renderHeaderField('schoolNameAlt', paper.schoolNameAlt, paper.schoolNameAlt, 'auto')}
               </p>
             )}
             {paper.schoolAddress.trim() && (
-              <p className="text-[0.82em] text-[#334155]">{paper.schoolAddress}</p>
+              <p className="text-[0.82em] text-[#334155]">
+                {renderHeaderField('schoolAddress', paper.schoolAddress, paper.schoolAddress)}
+              </p>
             )}
             {paper.examTitle.trim() && (
               <p className="mt-0.5 text-[0.98em] font-semibold text-[#0F172A]">
-                {paper.examTitle}
+                {renderHeaderField('examTitle', paper.examTitle, paper.examTitle)}
               </p>
             )}
             {paper.className.trim() && (
               <p className="text-[0.92em] text-[#111827]">
-                {labels.cls}: {paper.className}
+                {renderHeaderField(
+                  'className',
+                  paper.className,
+                  <>
+                    {labels.cls}: {paper.className}
+                  </>
+                )}
               </p>
             )}
             {paper.subject.trim() && (
               <p className="text-[0.92em] text-[#111827]">
-                {labels.subject}: {paper.subject}
+                {renderHeaderField(
+                  'subject',
+                  paper.subject,
+                  <>
+                    {labels.subject}: {paper.subject}
+                  </>
+                )}
               </p>
             )}
           </div>
@@ -181,26 +429,40 @@ export default function PaperPreview({
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[0.92em] font-medium text-[#111827]">
           <div className="flex flex-wrap items-center gap-3">
-            {paper.duration && (
-              <span>
-                {labels.time}: {paper.duration}
-              </span>
-            )}
-            {paper.paperCode && (
-              <span>
-                {labels.set}: {paper.paperCode}
-              </span>
-            )}
+            {paper.duration &&
+              renderHeaderField(
+                'duration',
+                paper.duration,
+                <span>
+                  {labels.time}: {paper.duration}
+                </span>
+              )}
+            {paper.paperCode &&
+              renderHeaderField(
+                'paperCode',
+                paper.paperCode,
+                <span>
+                  {labels.set}: {paper.paperCode}
+                </span>
+              )}
           </div>
-          <span>
-            {labels.marks}: {toLocalDigits(fullMarks, lang, useLocal)}
-          </span>
+          {renderHeaderField(
+            'fullMarks',
+            String(fullMarks),
+            <span>
+              {labels.marks}: {toLocalDigits(fullMarks, lang, useLocal)}
+            </span>,
+            'ltr',
+            'number'
+          )}
         </div>
 
         {studentBoxes}
 
         {paper.instructions.trim() && (
-          <p className="mt-2 text-[0.84em] italic text-[#334155]">{paper.instructions}</p>
+          <p className="mt-2 text-[0.84em] italic text-[#334155]">
+            {renderHeaderField('instructions', paper.instructions, paper.instructions)}
+          </p>
         )}
       </div>
     ) : (
@@ -224,54 +486,78 @@ export default function PaperPreview({
           <div className={settings.headerTemplate === 'minimal' ? 'flex-1 text-start' : 'text-center'}>
             {paper.schoolName.trim() && (
               <h1 className="text-[1.4em] font-bold leading-tight text-[#0F172A]">
-                {paper.schoolName}
+                {renderHeaderField('schoolName', paper.schoolName, paper.schoolName)}
               </h1>
             )}
             {paper.schoolNameAlt?.trim() && (
               <p dir="auto" className="mt-0.5 text-[1em] font-semibold text-[#1E293B]">
-                {paper.schoolNameAlt}
+                {renderHeaderField('schoolNameAlt', paper.schoolNameAlt, paper.schoolNameAlt, 'auto')}
               </p>
             )}
             {paper.schoolAddress.trim() && (
-              <p className="mt-0.5 text-[0.86em] text-[#334155]">{paper.schoolAddress}</p>
+              <p className="mt-0.5 text-[0.86em] text-[#334155]">
+                {renderHeaderField('schoolAddress', paper.schoolAddress, paper.schoolAddress)}
+              </p>
             )}
             {paper.examTitle.trim() && (
-              <p className="mt-1 text-[1.05em] font-semibold text-[#0F172A]">{paper.examTitle}</p>
+              <p className="mt-1 text-[1.05em] font-semibold text-[#0F172A]">
+                {renderHeaderField('examTitle', paper.examTitle, paper.examTitle)}
+              </p>
             )}
           </div>
         </div>
 
         {/* Exam Meta Bar */}
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-[#94A3B8] pt-2 text-[0.9em] font-medium text-[#111827]">
-          {paper.className && (
+          {paper.className &&
+            renderHeaderField(
+              'className',
+              paper.className,
+              <span>
+                {labels.cls}: {paper.className}
+              </span>
+            )}
+          {paper.subject &&
+            renderHeaderField(
+              'subject',
+              paper.subject,
+              <span>
+                {labels.subject}: {paper.subject}
+              </span>
+            )}
+          {paper.paperCode &&
+            renderHeaderField(
+              'paperCode',
+              paper.paperCode,
+              <span>
+                {labels.set}: {paper.paperCode}
+              </span>
+            )}
+          {paper.duration &&
+            renderHeaderField(
+              'duration',
+              paper.duration,
+              <span>
+                {labels.time}: {paper.duration}
+              </span>
+            )}
+          {renderHeaderField(
+            'fullMarks',
+            String(fullMarks),
             <span>
-              {labels.cls}: {paper.className}
-            </span>
+              {labels.marks}: {toLocalDigits(fullMarks, lang, useLocal)}
+            </span>,
+            'ltr',
+            'number'
           )}
-          {paper.subject && (
-            <span>
-              {labels.subject}: {paper.subject}
-            </span>
-          )}
-          {paper.paperCode && (
-            <span>
-              {labels.set}: {paper.paperCode}
-            </span>
-          )}
-          {paper.duration && (
-            <span>
-              {labels.time}: {paper.duration}
-            </span>
-          )}
-          <span>
-            {labels.marks}: {toLocalDigits(fullMarks, lang, useLocal)}
-          </span>
         </div>
 
         {studentBoxes}
 
         {paper.instructions.trim() && (
-          <p className="mt-2 text-[0.85em] italic text-[#334155]">{paper.instructions}</p>
+          <p className="mt-2 text-[0.85em] italic text-[#334155]">
+            {renderHeaderField('instructions', paper.instructions, paper.instructions)}
+          </p>
         )}
       </div>
     );
@@ -282,14 +568,97 @@ export default function PaperPreview({
     return paper.questions.map((q) => {
       if (q.kind === 'section') {
         if (settings.restartNumbering) qCounter = 0;
+        const secTarget: PreviewTarget = { kind: 'section', questionId: q.id };
+        const isSecSelected = interactive && sameTarget(selectedTarget, secTarget);
+        const isSecEditing = sameTarget(editingTarget, secTarget);
         return (
           <div
             key={q.id}
-            className="paper-section-head mb-2 mt-4 border-b border-[#475569] pb-0.5 first:mt-0"
+            onClick={
+              interactive
+                ? (e) => {
+                    e.stopPropagation();
+                    onSelectTarget?.(secTarget);
+                  }
+                : undefined
+            }
+            onDoubleClick={
+              canEdit
+                ? (e) => {
+                    e.stopPropagation();
+                    startInlineEdit(secTarget, q.text);
+                  }
+                : undefined
+            }
+            className={`paper-section-head relative mb-2 mt-4 border-b border-[#475569] pb-0.5 first:mt-0 ${
+              interactive ? 'preview-editable' : ''
+            } ${isSecSelected ? 'preview-selected' : ''}`}
           >
+            {isSecSelected && canEdit && !isSecEditing && (
+              <div
+                className="no-print preview-quick-bar absolute -top-6 end-0 z-20 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => startInlineEdit(secTarget, q.text)}
+                  className="inline-flex items-center gap-1 hover:text-[#0F5E4D]"
+                >
+                  <Pencil className="h-2.5 w-2.5" />
+                  {lang === 'bn' ? 'এডিট' : lang === 'ar' ? 'تعديل' : 'Edit'}
+                </button>
+                {onInlineDeleteQuestion && (
+                  <button
+                    type="button"
+                    onClick={() => onInlineDeleteQuestion(q.id)}
+                    aria-label="Delete section"
+                    className="rounded p-0.5 text-[#B91C1C] hover:bg-[#FEF2F2]"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-[1.05em] font-bold text-[#0F172A]">{q.text}</h2>
-              {q.subtitle && (
+              {isSecEditing ? (
+                <div className="no-print flex w-full items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    ref={inlineInputRef as React.RefObject<HTMLInputElement>}
+                    type="text"
+                    dir={isRtl ? 'rtl' : 'ltr'}
+                    value={draftValue}
+                    onChange={(e) => setDraftValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitInlineEdit();
+                      } else if (e.key === 'Escape') {
+                        cancelInlineEdit();
+                      }
+                    }}
+                    className="flex-1 rounded border border-[#0F5E4D] bg-white px-1.5 py-0.5 text-[1em] font-bold text-[#0F172A] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={commitInlineEdit}
+                    aria-label="Save"
+                    className="rounded bg-[#0F5E4D] p-1 text-white"
+                  >
+                    <Check className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cancelInlineEdit}
+                    aria-label="Cancel"
+                    className="rounded border border-[#CBD5E1] bg-white p-1 text-[#475569]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <h2 className="text-[1.05em] font-bold text-[#0F172A]">{q.text}</h2>
+              )}
+              {q.subtitle && !isSecEditing && (
                 <span className="text-[0.85em] italic text-[#334155]">{q.subtitle}</span>
               )}
             </div>
@@ -335,12 +704,106 @@ export default function PaperPreview({
         settings.columns
       );
 
+      const qTarget: PreviewTarget = { kind: 'question', questionId: q.id };
+      const isQSelected = interactive && sameTarget(selectedTarget, qTarget);
+      const isQEditing = sameTarget(editingTarget, qTarget);
+      const qIdx = paper.questions.findIndex((item) => item.id === q.id);
+
       return (
         <div
           key={q.id}
           dir={qIsRtl ? 'rtl' : 'ltr'}
-          className={`paper-q-item mb-3 text-[1em] leading-relaxed ${qFontClass}`}
+          onClick={
+            interactive
+              ? (e) => {
+                  e.stopPropagation();
+                  onSelectTarget?.(qTarget);
+                }
+              : undefined
+          }
+          onDoubleClick={
+            canEdit
+              ? (e) => {
+                  e.stopPropagation();
+                  startInlineEdit(qTarget, q.text);
+                }
+              : undefined
+          }
+          className={`paper-q-item relative mb-3 text-[1em] leading-relaxed ${qFontClass} ${
+            interactive ? 'preview-editable px-1 py-0.5' : ''
+          } ${isQSelected ? 'preview-selected' : ''}`}
         >
+          {/* Floating screen-only quick action bar on selected question */}
+          {isQSelected && canEdit && !isQEditing && (
+            <div
+              className="no-print preview-quick-bar absolute -top-7 end-0 z-20 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-sans text-[10.5px] font-medium"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => startInlineEdit(qTarget, q.text)}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[#F1F5F9]"
+                title="Edit wording right on the paper"
+              >
+                <Pencil className="h-2.5 w-2.5" />
+                {lang === 'bn' ? 'এডিট' : lang === 'ar' ? 'تعديل' : 'Edit'}
+              </button>
+              {q.kind !== 'cq' && (
+                <div className="mx-0.5 inline-flex items-center border-x border-[#CBD5E1] px-0.5">
+                  <button
+                    type="button"
+                    onClick={() => adjustQuestionMarks(q.id, -1)}
+                    aria-label="Decrease marks"
+                    className="rounded p-0.5 hover:bg-[#F1F5F9]"
+                  >
+                    <Minus className="h-2.5 w-2.5" />
+                  </button>
+                  <span className="px-1 font-mono text-[10px] tabular-nums">{qMarks}</span>
+                  <button
+                    type="button"
+                    onClick={() => adjustQuestionMarks(q.id, 1)}
+                    aria-label="Increase marks"
+                    className="rounded p-0.5 hover:bg-[#F1F5F9]"
+                  >
+                    <Plus className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              )}
+              {onInlineMoveQuestion && (
+                <>
+                  <button
+                    type="button"
+                    disabled={qIdx <= 0}
+                    onClick={() => onInlineMoveQuestion(q.id, -1)}
+                    aria-label="Move up"
+                    className="rounded p-0.5 hover:bg-[#F1F5F9] disabled:opacity-30"
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={qIdx < 0 || qIdx >= paper.questions.length - 1}
+                    onClick={() => onInlineMoveQuestion(q.id, 1)}
+                    aria-label="Move down"
+                    className="rounded p-0.5 hover:bg-[#F1F5F9] disabled:opacity-30"
+                  >
+                    <ArrowDown className="h-3 w-3" />
+                  </button>
+                </>
+              )}
+              {onInlineDeleteQuestion && (
+                <button
+                  type="button"
+                  onClick={() => onInlineDeleteQuestion(q.id)}
+                  aria-label="Delete question"
+                  className="rounded p-0.5 text-[#B91C1C] hover:bg-[#FEF2F2]"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
+
           {/* MCQ optional stem above the question number */}
           {q.kind === 'mcq' && q.stem?.trim() && (
             <div className="mb-1.5 rounded-[2px] border border-[#CBD5E1] bg-[#FAFAFA] px-2.5 py-1.5 text-[0.93em] text-[#111827]">
@@ -352,8 +815,49 @@ export default function PaperPreview({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               {numLabel && <span className="me-1.5 font-bold">{numLabel}</span>}
-              <MathText text={q.text} isRtlContext={qIsRtl} />
-              {q.choiceNote?.trim() && (
+              {isQEditing ? (
+                <div
+                  className="no-print mt-1 space-y-1.5 rounded border border-[#0F5E4D] bg-white p-1.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <textarea
+                    ref={inlineInputRef as React.RefObject<HTMLTextAreaElement>}
+                    rows={q.kind === 'cq' ? 3 : 2}
+                    dir={qIsRtl ? 'rtl' : 'ltr'}
+                    value={draftValue}
+                    onChange={(e) => setDraftValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        commitInlineEdit();
+                      } else if (e.key === 'Escape') {
+                        cancelInlineEdit();
+                      }
+                    }}
+                    className="w-full resize-y rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[0.96em] text-[#0F172A] focus:border-[#0F5E4D] focus:outline-none"
+                  />
+                  <div className="flex items-center justify-end gap-1.5 font-sans text-[11px]">
+                    <button
+                      type="button"
+                      onClick={cancelInlineEdit}
+                      className="rounded border border-[#CBD5E1] bg-white px-2 py-0.5 text-[#475569] hover:bg-[#F8FAFC]"
+                    >
+                      {lang === 'bn' ? 'বাতিল' : lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={commitInlineEdit}
+                      className="inline-flex items-center gap-1 rounded bg-[#0F5E4D] px-2 py-0.5 font-semibold text-white hover:bg-[#0B473A]"
+                    >
+                      <Check className="h-3 w-3" />
+                      {lang === 'bn' ? 'সেভ' : lang === 'ar' ? 'حفظ' : 'Save'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <MathText text={q.text} isRtlContext={qIsRtl} />
+              )}
+              {q.choiceNote?.trim() && !isQEditing && (
                 <span className="ms-1.5 text-[0.92em] font-medium text-[#334155]">
                   {q.choiceNote}
                 </span>
@@ -396,14 +900,116 @@ export default function PaperPreview({
             >
               {q.options.map((opt, idx) => {
                 const isCorrect = showInlineAnswers && q.answerIndex === idx;
+                const optTarget: PreviewTarget = { kind: 'option', questionId: q.id, optionIndex: idx };
+                const isOptSelected = interactive && sameTarget(selectedTarget, optTarget);
+                const isOptEditing = sameTarget(editingTarget, optTarget);
+                const isAns = q.answerIndex === idx;
                 return (
                   <div
                     key={idx}
-                    className={isCorrect ? 'font-semibold text-[#0F5E4D]' : 'text-[#111827]'}
+                    onClick={
+                      interactive
+                        ? (e) => {
+                            e.stopPropagation();
+                            onSelectTarget?.(optTarget);
+                          }
+                        : undefined
+                    }
+                    onDoubleClick={
+                      canEdit
+                        ? (e) => {
+                            e.stopPropagation();
+                            startInlineEdit(optTarget, opt);
+                          }
+                        : undefined
+                    }
+                    className={`relative ${
+                      isCorrect ? 'font-semibold text-[#0F5E4D]' : 'text-[#111827]'
+                    } ${interactive ? 'preview-editable px-1' : ''} ${
+                      isOptSelected ? 'preview-selected' : ''
+                    }`}
                   >
-                    <span className="me-1 font-semibold">{formatOptionLabel(idx, qLang)}</span>
-                    <MathText text={opt} isRtlContext={qIsRtl} />
-                    {isCorrect && <span className="ms-1 text-[0.82em]">✓</span>}
+                    {isOptEditing ? (
+                      <div
+                        className="no-print flex flex-wrap items-center gap-1 rounded border border-[#0F5E4D] bg-white p-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          ref={inlineInputRef as React.RefObject<HTMLInputElement>}
+                          type="text"
+                          dir={qIsRtl ? 'rtl' : 'ltr'}
+                          value={draftValue}
+                          onChange={(e) => setDraftValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitInlineEdit();
+                            } else if (e.key === 'Escape') {
+                              cancelInlineEdit();
+                            }
+                          }}
+                          className="min-w-[80px] flex-1 rounded border border-[#CBD5E1] bg-white px-1.5 py-0.5 text-[0.92em] text-[#0F172A] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setMcqCorrectOption(q.id, idx)}
+                          title="Mark as right answer"
+                          className={`rounded px-1.5 py-0.5 font-sans text-[10px] font-semibold ${
+                            isAns
+                              ? 'bg-[#0F5E4D] text-white'
+                              : 'border border-[#CBD5E1] bg-white text-[#475569]'
+                          }`}
+                        >
+                          ✓
+                        </button>
+                        <button
+                          type="button"
+                          onClick={commitInlineEdit}
+                          aria-label="Save option"
+                          className="rounded bg-[#0F5E4D] p-1 text-white"
+                        >
+                          <Check className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={cancelInlineEdit}
+                          aria-label="Cancel"
+                          className="rounded border border-[#CBD5E1] bg-white p-1 text-[#475569]"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <span className="me-1 font-semibold">{formatOptionLabel(idx, qLang)}</span>
+                        <MathText text={opt} isRtlContext={qIsRtl} />
+                        {isCorrect && <span className="ms-1 text-[0.82em]">✓</span>}
+                        {isOptSelected && canEdit && (
+                          <span
+                            className="no-print preview-quick-bar absolute -top-6 start-0 z-20 inline-flex items-center gap-1 rounded px-1 py-0.5 font-sans text-[10px] font-medium"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => startInlineEdit(optTarget, opt)}
+                              className="inline-flex items-center gap-0.5 rounded px-1 hover:bg-[#F1F5F9]"
+                            >
+                              <Pencil className="h-2.5 w-2.5" />
+                              {lang === 'bn' ? 'এডিট' : lang === 'ar' ? 'تعديل' : 'Edit'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setMcqCorrectOption(q.id, idx)}
+                              className={`rounded px-1 font-semibold ${
+                                isAns ? 'bg-[#0F5E4D] text-white' : 'hover:bg-[#F1F5F9]'
+                              }`}
+                            >
+                              ✓
+                            </button>
+                          </span>
+                        )}
+                      </>
+                    )}
                   </div>
                 );
               })}
@@ -457,17 +1063,100 @@ export default function PaperPreview({
           {/* CQ Sub-parts */}
           {q.kind === 'cq' && q.parts && q.parts.length > 0 && (
             <div className="mt-1.5 space-y-1 ps-5 text-[0.95em]">
-              {q.parts.map((part) => (
-                <div key={part.id} className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <span className="me-1.5 font-semibold">({part.label})</span>
-                    <MathText text={part.text || '...'} isRtlContext={qIsRtl} />
+              {q.parts.map((part) => {
+                const partTarget: PreviewTarget = {
+                  kind: 'cqPart',
+                  questionId: q.id,
+                  partId: part.id,
+                };
+                const isPartSelected = interactive && sameTarget(selectedTarget, partTarget);
+                const isPartEditing = sameTarget(editingTarget, partTarget);
+                return (
+                  <div
+                    key={part.id}
+                    onClick={
+                      interactive
+                        ? (e) => {
+                            e.stopPropagation();
+                            onSelectTarget?.(partTarget);
+                          }
+                        : undefined
+                    }
+                    onDoubleClick={
+                      canEdit
+                        ? (e) => {
+                            e.stopPropagation();
+                            startInlineEdit(partTarget, part.text);
+                          }
+                        : undefined
+                    }
+                    className={`relative flex items-start justify-between gap-3 ${
+                      interactive ? 'preview-editable px-1' : ''
+                    } ${isPartSelected ? 'preview-selected' : ''}`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="me-1.5 font-semibold">({part.label})</span>
+                      {isPartEditing ? (
+                        <span
+                          className="no-print inline-flex w-[calc(100%-2.5rem)] items-center gap-1 rounded border border-[#0F5E4D] bg-white p-0.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            ref={inlineInputRef as React.RefObject<HTMLInputElement>}
+                            type="text"
+                            dir={qIsRtl ? 'rtl' : 'ltr'}
+                            value={draftValue}
+                            onChange={(e) => setDraftValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitInlineEdit();
+                              } else if (e.key === 'Escape') {
+                                cancelInlineEdit();
+                              }
+                            }}
+                            className="flex-1 rounded border border-[#CBD5E1] bg-white px-1.5 py-0.5 text-[0.94em] text-[#0F172A] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={commitInlineEdit}
+                            aria-label="Save part"
+                            className="rounded bg-[#0F5E4D] p-1 text-white"
+                          >
+                            <Check className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelInlineEdit}
+                            aria-label="Cancel"
+                            className="rounded border border-[#CBD5E1] bg-white p-1 text-[#475569]"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ) : (
+                        <MathText text={part.text || '...'} isRtlContext={qIsRtl} />
+                      )}
+                    </div>
+                    <span dir="ltr" className="shrink-0 font-mono text-[0.86em] font-semibold text-[#1E293B] tabular-nums [unicode-bidi:isolate]">
+                      {formatMarksBadge(part.marks, lang, useBrackets, useLocal)}
+                    </span>
+                    {isPartSelected && canEdit && !isPartEditing && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startInlineEdit(partTarget, part.text);
+                        }}
+                        className="no-print preview-quick-bar absolute -top-6 end-0 z-20 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium"
+                      >
+                        <Pencil className="h-2.5 w-2.5" />
+                        {lang === 'bn' ? 'এডিট' : lang === 'ar' ? 'تعديل' : 'Edit'}
+                      </button>
+                    )}
                   </div>
-                  <span dir="ltr" className="shrink-0 font-mono text-[0.86em] font-semibold text-[#1E293B] tabular-nums [unicode-bidi:isolate]">
-                    {formatMarksBadge(part.marks, lang, useBrackets, useLocal)}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -695,6 +1384,7 @@ export default function PaperPreview({
       {twoUp ? (
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
+          onClick={interactive ? () => onSelectTarget?.(null) : undefined}
           className={`paper-sheet mx-auto ${fontClass}`}
           style={{
             width: compactScale ? '100%' : '285mm',
@@ -711,6 +1401,7 @@ export default function PaperPreview({
       ) : (
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
+          onClick={interactive ? () => onSelectTarget?.(null) : undefined}
           className={`paper-sheet mx-auto ${fontClass} ${
             wholePageTwoCols ? `paper-cols-2 ${colRuleClass}` : ''
           }`}

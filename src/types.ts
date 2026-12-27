@@ -179,6 +179,25 @@ export interface QuestionPaper {
   questions: PaperQuestion[];
 }
 
+export type PreviewHeaderField =
+  | 'schoolName'
+  | 'schoolNameAlt'
+  | 'schoolAddress'
+  | 'examTitle'
+  | 'className'
+  | 'subject'
+  | 'paperCode'
+  | 'duration'
+  | 'fullMarks'
+  | 'instructions';
+
+export type PreviewTarget =
+  | { kind: 'header'; field: PreviewHeaderField }
+  | { kind: 'section'; questionId: string }
+  | { kind: 'question'; questionId: string }
+  | { kind: 'option'; questionId: string; optionIndex: number }
+  | { kind: 'cqPart'; questionId: string; partId: string };
+
 export interface PatternSectionSpec {
   title: string;
   subtitle?: string;

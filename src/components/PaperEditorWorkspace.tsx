@@ -20,6 +20,7 @@ import {
   Plus,
   Printer,
   Redo2,
+  RotateCcw,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
@@ -39,6 +40,7 @@ import {
   PaperOrientation,
   PaperQuestion,
   PaperSize,
+  PreviewTarget,
   QuestionKind,
   QuestionPaper,
   SchoolProfile,
@@ -47,6 +49,7 @@ import {
   WordFontSettings,
 } from '../types';
 import { STRINGS } from '../i18n/strings';
+import { applyLanguageDefaults, createFreshPaper } from '../data/patterns';
 import {
   createId,
   formatSubItemLabel,
@@ -231,7 +234,10 @@ export default function PaperEditorWorkspace({
   const [quickError, setQuickError] = useState<string | null>(null);
   const [quickUndoReady, setQuickUndoReady] = useState(false);
   const [listening, setListening] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [selectedTarget, setSelectedTarget] = useState<PreviewTarget | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
+  const leftColumnRef = useRef<HTMLElement>(null);
   const lastEditableRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const voiceSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
@@ -251,6 +257,60 @@ export default function PaperEditorWorkspace({
       updatedAt: new Date().toISOString(),
       settings: { ...activePaper.settings, ...patch },
     });
+  };
+
+  const handleConfirmClearPaper = () => {
+    const fresh = createFreshPaper(activePaper.settings.paperLang, activePaper.id);
+    onUpdatePaper(fresh, true);
+    setSelectedTarget(null);
+    setFocusedQId(null);
+    setConfirmClear(false);
+    flash(
+      uiLang === 'bn'
+        ? 'প্রশ্নপত্র পরিষ্কার করা হয়েছে (Undo দিয়ে ফিরে পাবেন)'
+        : uiLang === 'ar'
+        ? 'تم مسح الورقة (اضغط تراجع للاستعادة)'
+        : 'Paper cleared (click Undo anytime to bring it back)'
+    );
+  };
+
+  const handleInlineMoveQuestion = (questionId: string, dir: -1 | 1) => {
+    const fromIdx = activePaper.questions.findIndex((q) => q.id === questionId);
+    if (fromIdx === -1) return;
+    moveQuestion(fromIdx, fromIdx + dir);
+  };
+
+  const focusOriginField = (target: PreviewTarget | null) => {
+    setSelectedTarget(target);
+    if (!target) return;
+
+    if (paneMode === 'preview') setPaneMode('split');
+
+    if (target.kind !== 'header') {
+      setFocusedQId(target.questionId);
+      setCollapsedIds((prev) => {
+        if (!prev.has(target.questionId)) return prev;
+        const next = new Set(prev);
+        next.delete(target.questionId);
+        return next;
+      });
+    }
+
+    const key =
+      target.kind === 'header' ? `header:${target.field}` : `q:${target.questionId}`;
+
+    window.setTimeout(() => {
+      const root = leftColumnRef.current ?? document;
+      const el = root.querySelector<HTMLElement>(`[data-origin-key="${key}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus({ preventScroll: true });
+        el.classList.remove('origin-pulse');
+        void el.offsetWidth;
+        el.classList.add('origin-pulse');
+        window.setTimeout(() => el.classList.remove('origin-pulse'), 1000);
+      }
+    }, 60);
   };
 
   const toggleCollapse = (id: string) => {
@@ -762,6 +822,38 @@ export default function PaperEditorWorkspace({
           >
             <Redo2 className="h-4 w-4" />
           </button>
+
+          {confirmClear ? (
+            <div className="inline-flex items-center gap-1 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-2 py-1 text-[11px]">
+              <span className="font-medium text-[#991B1B]">
+                {uiLang === 'bn' ? 'সব মুছবেন?' : uiLang === 'ar' ? 'مسح الورقة؟' : 'Clear?'}
+              </span>
+              <button
+                type="button"
+                onClick={handleConfirmClearPaper}
+                className="rounded bg-[#B91C1C] px-1.5 py-0.5 font-semibold text-white"
+              >
+                {uiLang === 'bn' ? 'হ্যাঁ' : uiLang === 'ar' ? 'نعم' : 'Yes'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClear(false)}
+                className="rounded border border-[#DCE1E8] bg-white px-1.5 py-0.5 text-[#475569]"
+              >
+                {uiLang === 'bn' ? 'না' : uiLang === 'ar' ? 'لا' : 'No'}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmClear(true)}
+              title={uiLang === 'bn' ? 'নতুন করে শুরু' : uiLang === 'ar' ? 'بدء جديد' : 'Start Fresh'}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#DCE1E8] px-2 py-1 text-xs font-medium text-[#475569] hover:border-[#B91C1C] hover:text-[#B91C1C]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {uiLang === 'bn' ? 'রিসেট' : uiLang === 'ar' ? 'مسح' : 'Clear'}
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -984,10 +1076,16 @@ export default function PaperEditorWorkspace({
                 value={activePaper.settings.paperLang}
                 onChange={(e) => {
                   const pl = e.target.value as PaperLang;
-                  updateSettings({
-                    paperLang: pl,
-                    numberingStyle: pl === 'bn' ? 'bn' : pl === 'ar' ? 'ar' : 'en',
-                  });
+                  if (pl === activePaper.settings.paperLang) return;
+                  onUpdatePaper(applyLanguageDefaults(activePaper, pl), true);
+                  setSelectedTarget(null);
+                  flash(
+                    uiLang === 'bn'
+                      ? 'ভাষা অনুযায়ী ডিফল্ট তথ্য আপডেট হয়েছে'
+                      : uiLang === 'ar'
+                      ? 'تم تحديث القيم الافتراضية لتناسب اللغة الجديدة'
+                      : 'Defaults updated to match the selected language'
+                  );
                 }}
                 className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5"
               >
@@ -1212,6 +1310,7 @@ export default function PaperEditorWorkspace({
         {/* LEFT: Paper Metadata + Question Composer */}
         {paneMode !== 'preview' && (
           <section
+            ref={leftColumnRef}
             className={`no-print space-y-3.5 ${paneMode === 'split' ? 'lg:col-span-5' : 'mx-auto w-full max-w-3xl'}`}
           >
             {/* Inline Natural-Language & Voice Quick-Ask Bar */}
@@ -1306,6 +1405,8 @@ export default function PaperEditorWorkspace({
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
                   type="text"
+                  data-origin-key="header:schoolName"
+                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'schoolName' })}
                   value={activePaper.schoolName}
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, schoolName: e.target.value })
@@ -1316,6 +1417,8 @@ export default function PaperEditorWorkspace({
                 <input
                   type="text"
                   dir="auto"
+                  data-origin-key="header:schoolNameAlt"
+                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'schoolNameAlt' })}
                   value={activePaper.schoolNameAlt ?? ''}
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, schoolNameAlt: e.target.value })
@@ -1325,6 +1428,8 @@ export default function PaperEditorWorkspace({
                 />
                 <input
                   type="text"
+                  data-origin-key="header:examTitle"
+                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'examTitle' })}
                   value={activePaper.examTitle}
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, examTitle: e.target.value })
@@ -1334,6 +1439,8 @@ export default function PaperEditorWorkspace({
                 />
                 <input
                   type="text"
+                  data-origin-key="header:schoolAddress"
+                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'schoolAddress' })}
                   value={activePaper.schoolAddress}
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, schoolAddress: e.target.value })
@@ -1343,6 +1450,8 @@ export default function PaperEditorWorkspace({
                 />
                 <input
                   type="text"
+                  data-origin-key="header:className"
+                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'className' })}
                   value={activePaper.className}
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, className: e.target.value })
@@ -1352,6 +1461,8 @@ export default function PaperEditorWorkspace({
                 />
                 <input
                   type="text"
+                  data-origin-key="header:subject"
+                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'subject' })}
                   value={activePaper.subject}
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, subject: e.target.value })
@@ -1361,6 +1472,8 @@ export default function PaperEditorWorkspace({
                 />
                 <input
                   type="text"
+                  data-origin-key="header:duration"
+                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'duration' })}
                   value={activePaper.duration}
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, duration: e.target.value })
@@ -1372,6 +1485,8 @@ export default function PaperEditorWorkspace({
                   <input
                     type="number"
                     min={0}
+                    data-origin-key="header:fullMarks"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'fullMarks' })}
                     value={activePaper.fullMarks}
                     onChange={(e) =>
                       onUpdatePaper({
@@ -1384,6 +1499,8 @@ export default function PaperEditorWorkspace({
                   />
                   <input
                     type="text"
+                    data-origin-key="header:paperCode"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'paperCode' })}
                     value={activePaper.paperCode}
                     onChange={(e) =>
                       onUpdatePaper({ ...activePaper, paperCode: e.target.value })
@@ -1394,6 +1511,8 @@ export default function PaperEditorWorkspace({
                 </div>
                 <input
                   type="text"
+                  data-origin-key="header:instructions"
+                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'instructions' })}
                   value={activePaper.instructions}
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, instructions: e.target.value })
@@ -1660,6 +1779,13 @@ export default function PaperEditorWorkspace({
                         <textarea
                           rows={q.kind === 'section' || q.kind === 'grid' || q.kind === 'drawing' ? 1 : 2}
                           dir={activePaper.settings.paperLang === 'ar' ? 'rtl' : 'ltr'}
+                          data-origin-key={`q:${q.id}`}
+                          onFocus={() =>
+                            setSelectedTarget({
+                              kind: q.kind === 'section' ? 'section' : 'question',
+                              questionId: q.id,
+                            })
+                          }
                           value={q.text}
                           onChange={(e) => updateQuestion(q.id, { ...q, text: e.target.value })}
                           placeholder={
@@ -2394,6 +2520,13 @@ export default function PaperEditorWorkspace({
         {/* RIGHT: Live Printable Preview */}
         {paneMode !== 'edit' && (
           <section className={paneMode === 'split' ? 'lg:col-span-7' : 'mx-auto w-full max-w-5xl'}>
+            <div className="no-print mb-1.5 text-[11px] text-[#64748B]">
+              {uiLang === 'bn'
+                ? 'যেকোনো লাইনে ক্লিক করে ঘরে যান · ডাবল ক্লিকে এখানেই এডিট করুন'
+                : uiLang === 'ar'
+                ? 'اضغط على أي سطر للانتقال إلى حقله · أو انقر مرتين للتعديل هنا'
+                : 'Click any line to jump to its field · Double-click to edit right here'}
+            </div>
             <div className="sticky top-20 overflow-x-auto rounded-xl border border-[#DCE1E8] bg-[#E8ECF2] p-3 sm:p-5">
               <PaperPreview
                 paper={activePaper}
@@ -2401,6 +2534,12 @@ export default function PaperEditorWorkspace({
                 showInlineAnswers={showInlineAnswers}
                 includeAnswerKeyPage={activePaper.settings.showAnswerKeyPage}
                 compactScale
+                interactive
+                selectedTarget={selectedTarget}
+                onSelectTarget={focusOriginField}
+                onInlineUpdatePaper={(next) => onUpdatePaper(next, true)}
+                onInlineMoveQuestion={handleInlineMoveQuestion}
+                onInlineDeleteQuestion={deleteQuestion}
               />
             </div>
           </section>

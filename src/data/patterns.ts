@@ -1,4 +1,4 @@
-import { PaperPattern, PaperQuestion, QuestionPaper } from '../types';
+import { NumberingStyle, PaperLang, PaperPattern, PaperQuestion, QuestionPaper } from '../types';
 import { createId, getCQPartLabels } from '../utils/numbering';
 
 export const BUILTIN_PATTERNS: PaperPattern[] = [
@@ -855,3 +855,191 @@ export function createSamplePaper(): QuestionPaper {
     ],
   };
 }
+
+export interface PaperLangDefaults {
+  title: string;
+  schoolName: string;
+  schoolNameAlt: string;
+  schoolAddress: string;
+  examTitle: string;
+  className: string;
+  subject: string;
+  paperCode: string;
+  duration: string;
+  instructions: string;
+  numberingStyle: NumberingStyle;
+  useLocalDigits: boolean;
+}
+
+export const PAPER_LANG_DEFAULTS: Record<PaperLang, PaperLangDefaults> = {
+  bn: {
+    title: 'নতুন প্রশ্নপত্র',
+    schoolName: 'আত্-তালিমুন নববী আলিম মাদ্রাসা',
+    schoolNameAlt: 'مدرسة التعليم النبوى العالم',
+    schoolAddress: 'বহদ্দারহাট, চট্টগ্রাম',
+    examTitle: '২য় সাময়িক পরীক্ষা’২৬',
+    className: '৭ম শ্রেণি',
+    subject: 'গণিত ও বিজ্ঞান',
+    paperCode: 'ক-সেট',
+    duration: '৩ ঘণ্টা',
+    instructions: '',
+    numberingStyle: 'bn',
+    useLocalDigits: true,
+  },
+  en: {
+    title: 'New Question Paper',
+    schoolName: 'Ideal High School',
+    schoolNameAlt: '',
+    schoolAddress: '',
+    examTitle: 'Half-Yearly Examination 2026',
+    className: 'Class 6',
+    subject: 'Mathematics',
+    paperCode: 'Set A',
+    duration: '2 hours 30 minutes',
+    instructions: '',
+    numberingStyle: 'en',
+    useLocalDigits: false,
+  },
+  ar: {
+    title: 'ورقة اختبار جديدة',
+    schoolName: 'مدرسة التعليم النبوي العالم',
+    schoolNameAlt: '',
+    schoolAddress: '',
+    examTitle: 'الامتحان الثاني 2026',
+    className: 'الصف السادس',
+    subject: 'اللغة العربية',
+    paperCode: 'نموذج أ',
+    duration: '2 ساعة 30 دقيقة',
+    instructions: '',
+    numberingStyle: 'ar',
+    useLocalDigits: false,
+  },
+};
+
+const EXTRA_KNOWN_DEFAULTS: Record<string, string[]> = {
+  title: ['৭ম শ্রেণি — সমাজ ও বিজ্ঞান (নমুনা)'],
+  duration: ['২ ঘণ্টা ৩০ মিনিট'],
+  schoolNameAlt: ['مدرسة التعليم النبوى العالم', 'مدرسة التعليم النبوي العالم'],
+};
+
+function isDefaultOrEmpty(
+  field: keyof Pick<
+    PaperLangDefaults,
+    | 'title'
+    | 'schoolName'
+    | 'schoolNameAlt'
+    | 'schoolAddress'
+    | 'examTitle'
+    | 'className'
+    | 'subject'
+    | 'paperCode'
+    | 'duration'
+    | 'instructions'
+  >,
+  value: string | undefined
+): boolean {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return true;
+  const known = [
+    PAPER_LANG_DEFAULTS.bn[field],
+    PAPER_LANG_DEFAULTS.en[field],
+    PAPER_LANG_DEFAULTS.ar[field],
+    ...(EXTRA_KNOWN_DEFAULTS[field] ?? []),
+  ].map((s) => s.trim());
+  return known.includes(trimmed);
+}
+
+/**
+ * Updates default paper metadata fields to match `nextLang` while preserving
+ * genuinely custom user-typed values (unless `forceResetAll` is true).
+ */
+export function applyLanguageDefaults(
+  paper: QuestionPaper,
+  nextLang: PaperLang,
+  forceResetAll = false
+): QuestionPaper {
+  const d = PAPER_LANG_DEFAULTS[nextLang];
+  const pick = (
+    field: keyof Pick<
+      PaperLangDefaults,
+      | 'title'
+      | 'schoolName'
+      | 'schoolNameAlt'
+      | 'schoolAddress'
+      | 'examTitle'
+      | 'className'
+      | 'subject'
+      | 'paperCode'
+      | 'duration'
+      | 'instructions'
+    >,
+    current: string | undefined
+  ) => (forceResetAll || isDefaultOrEmpty(field, current) ? d[field] : current ?? '');
+
+  return {
+    ...paper,
+    title: pick('title', paper.title),
+    schoolName: pick('schoolName', paper.schoolName),
+    schoolNameAlt: pick('schoolNameAlt', paper.schoolNameAlt),
+    schoolAddress: pick('schoolAddress', paper.schoolAddress),
+    examTitle: pick('examTitle', paper.examTitle),
+    className: pick('className', paper.className),
+    subject: pick('subject', paper.subject),
+    paperCode: pick('paperCode', paper.paperCode),
+    duration: pick('duration', paper.duration),
+    instructions: pick('instructions', paper.instructions),
+    updatedAt: new Date().toISOString(),
+    settings: {
+      ...paper.settings,
+      paperLang: nextLang,
+      numberingStyle: d.numberingStyle,
+      useLocalDigits: d.useLocalDigits,
+    },
+  };
+}
+
+/**
+ * Creates a clean blank-questions starter paper in `lang` with localized defaults.
+ * Pass `preserveId` when resetting the active paper so Undo stack restores cleanly.
+ */
+export function createFreshPaper(lang: PaperLang, preserveId?: string): QuestionPaper {
+  const d = PAPER_LANG_DEFAULTS[lang];
+  return {
+    id: preserveId ?? createId('paper'),
+    title: d.title,
+    schoolName: d.schoolName,
+    schoolNameAlt: d.schoolNameAlt,
+    schoolAddress: d.schoolAddress,
+    examTitle: d.examTitle,
+    className: d.className,
+    subject: d.subject,
+    paperCode: d.paperCode,
+    duration: d.duration,
+    fullMarks: 50,
+    dateText: '',
+    instructions: d.instructions,
+    aiGenerated: false,
+    updatedAt: new Date().toISOString(),
+    settings: {
+      size: 'A4',
+      marginMm: 12,
+      fontSizePt: 10.5,
+      headerTemplate: lang === 'bn' ? 'madrasa' : 'classic',
+      columns: 1,
+      columnScope: 'questions',
+      twoUpLandscape: false,
+      showStudentBox: false,
+      showMarksBox: false,
+      showRollBox: false,
+      showDateBox: false,
+      showLogo: true,
+      showAnswerKeyPage: false,
+      marksBrackets: false,
+      paperLang: lang,
+      numberingStyle: d.numberingStyle,
+      useLocalDigits: d.useLocalDigits,
+    },
+    questions: [],
+  };
+}
+

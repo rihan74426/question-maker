@@ -395,4 +395,67 @@
   html[data-theme="dark"] .paper-sheet .text-\[\#0F5E4D\] {
     color: #0f5e4d !important;
   }
+
+  /* Interactive screen-only preview selection & inline editing */
+  .preview-editable {
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background-color 140ms ease, outline-color 140ms ease;
+    outline: 1px dashed transparent;
+    outline-offset: 2px;
+  }
+  .preview-editable:hover {
+    background-color: rgba(15, 94, 77, 0.05);
+    outline-color: rgba(15, 94, 77, 0.35);
+  }
+  .preview-selected {
+    background-color: rgba(15, 94, 77, 0.08) !important;
+    outline: 1.5px solid #0f5e4d !important;
+    outline-offset: 2px;
+  }
+  html[data-theme="dark"] .preview-editable:hover {
+    background-color: rgba(158, 63, 78, 0.08);
+    outline-color: rgba(158, 63, 78, 0.45);
+  }
+  html[data-theme="dark"] .preview-selected {
+    background-color: rgba(158, 63, 78, 0.12) !important;
+    outline: 1.5px solid #9e3f4e !important;
+    outline-offset: 2px;
+  }
+  .preview-quick-bar {
+    color-scheme: light;
+    background-color: #ffffff !important;
+    color: #1e293b !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+  }
+  html[data-theme="dark"] .preview-quick-bar {
+    border-color: #9e3f4e !important;
+  }
+  .origin-pulse {
+    animation: qpmOriginPulse 950ms ease-out;
+  }
+}
+
+@keyframes qpmOriginPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(15, 94, 77, 0.45);
+  }
+  40% {
+    box-shadow: 0 0 0 5px rgba(15, 94, 77, 0.18);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(15, 94, 77, 0);
+  }
+}
+
+@media print {
+  .preview-editable,
+  .preview-selected {
+    outline: none !important;
+    background: transparent !important;
+  }
+  .preview-quick-bar {
+    display: none !important;
+  }
 }

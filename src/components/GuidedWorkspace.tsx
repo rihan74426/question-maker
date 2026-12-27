@@ -17,6 +17,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Settings2,
   Shuffle,
   SlidersHorizontal,
@@ -29,13 +30,13 @@ import {
 import {
   AISettings,
   HeaderTemplate,
-  NumberingStyle,
   PAPER_SIZES_MM,
   PaperLang,
   PaperOrientation,
   PaperPattern,
   PaperQuestion,
   PaperSize,
+  PreviewTarget,
   QuestionPaper,
   SchoolProfile,
   UILang,
@@ -52,6 +53,7 @@ import {
   extractTextViaVision,
   generatePaperViaContract,
 } from '../ai/client';
+import { applyLanguageDefaults, createFreshPaper } from '../data/patterns';
 import { validateAndDownscaleOCRImage } from '../utils/image';
 import {
   createId,
@@ -153,6 +155,13 @@ const COPY = {
     buildTab: 'তৈরি করুন',
     previewTab: 'প্রিভিউ',
     undo: 'পিছনে যান',
+    startFresh: 'নতুন করে শুরু',
+    confirmResetLabel: 'সব মুছে নতুন শুরু?',
+    confirmYes: 'মুছে ফেলুন',
+    confirmCancel: 'বাতিল',
+    paperCleared: 'প্রশ্নপত্র পরিষ্কার করা হয়েছে (পিছনে যান বাটনে ফিরে পাবেন)',
+    langSwitched: 'ভাষা অনুযায়ী ডিফল্ট তথ্য আপডেট হয়েছে',
+    previewHint: 'যেকোনো লাইনে ক্লিক করে ঘরে যান · ডাবল ক্লিকে এখানেই এডিট করুন',
     livePreview: 'লাইভ প্রশ্নপত্র',
     totalMarks: 'মোট নম্বর',
     targetMarks: 'পূর্ণমান',
@@ -225,6 +234,13 @@ const COPY = {
     buildTab: 'Build',
     previewTab: 'Preview',
     undo: 'Undo',
+    startFresh: 'Start Fresh',
+    confirmResetLabel: 'Clear paper?',
+    confirmYes: 'Clear',
+    confirmCancel: 'Cancel',
+    paperCleared: 'Paper cleared (click Undo anytime to bring it back)',
+    langSwitched: 'Defaults updated to match the selected language',
+    previewHint: 'Click any line to jump to its field · Double-click to edit right here',
     livePreview: 'Live Paper Preview',
     totalMarks: 'Total Marks',
     targetMarks: 'Full Marks',
@@ -297,6 +313,13 @@ const COPY = {
     buildTab: 'إعداد',
     previewTab: 'معاينة',
     undo: 'تراجع',
+    startFresh: 'بدء جديد',
+    confirmResetLabel: 'مسح الورقة؟',
+    confirmYes: 'مسح',
+    confirmCancel: 'إلغاء',
+    paperCleared: 'تم مسح الورقة (يمكنك الضغط على تراجع لاستعادتها)',
+    langSwitched: 'تم تحديث القيم الافتراضية لتناسب اللغة الجديدة',
+    previewHint: 'اضغط على أي سطر للانتقال إلى حقله · أو انقر مرتين للتعديل هنا',
     livePreview: 'معاينة الورقة مباشرة',
     totalMarks: 'مجموع الدرجات',
     targetMarks: 'الدرجة الكاملة',
@@ -439,15 +462,18 @@ export default function GuidedWorkspace({
   const [symbolsOpenFor, setSymbolsOpenFor] = useState<string | null>(null);
   const lastInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
-  // Block 4: Export
+  // Block 4: Export & Workspace actions
   const [exportingDocx, setExportingDocx] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [selectedTarget, setSelectedTarget] = useState<PreviewTarget | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
+  const leftColumnRef = useRef<HTMLDivElement>(null);
 
   const flash = (msg: string) => {
     setNotice(msg);
-    window.setTimeout(() => setNotice(null), 2600);
+    window.setTimeout(() => setNotice(null), 2800);
   };
 
   const suggestedPattern = useMemo(() => {
@@ -474,15 +500,67 @@ export default function GuidedWorkspace({
   };
 
   const handlePaperLangChange = (lang: PaperLang) => {
-    const defaultNumbering: NumberingStyle =
-      lang === 'bn' ? 'bn' : lang === 'ar' ? 'ar' : 'en';
-    // §4.4: Arabic papers default to Western digits unless explicitly toggled on in Advanced
-    const useLocalDigits = lang === 'ar' ? false : activePaper.settings.useLocalDigits !== false;
-    updateSettings({
-      paperLang: lang,
-      numberingStyle: defaultNumbering,
-      useLocalDigits,
-    });
+    if (lang === paperLang) return;
+    const next = applyLanguageDefaults(activePaper, lang);
+    onUpdatePaper(next, true);
+    setTopic('');
+    setSelectedTarget(null);
+    flash(t.langSwitched);
+  };
+
+  const handleConfirmClearPaper = () => {
+    const fresh = createFreshPaper(paperLang, activePaper.id);
+    onUpdatePaper(fresh, true);
+    setTopic('');
+    setAiError(null);
+    setExtractedText('');
+    setPhotoDataUrl('');
+    setPhotoBlurry(false);
+    setPhotoError(null);
+    setSelectedTarget(null);
+    setConfirmClear(false);
+    setOpenBlock('basics');
+    setMobilePane('build');
+    flash(t.paperCleared);
+  };
+
+  const focusOriginField = (target: PreviewTarget | null) => {
+    setSelectedTarget(target);
+    if (!target) return;
+
+    const targetBlock: BlockId = target.kind === 'header' ? 'basics' : 'review';
+    setOpenBlock(targetBlock);
+    setMobilePane('build');
+
+    const key =
+      target.kind === 'header'
+        ? `header:${target.field}`
+        : target.kind === 'option'
+        ? `opt:${target.questionId}:${target.optionIndex}`
+        : `q:${target.questionId}`;
+
+    window.setTimeout(() => {
+      const root = leftColumnRef.current ?? document;
+      const el =
+        root.querySelector<HTMLElement>(`[data-origin-key="${key}"]`) ??
+        (target.kind === 'header'
+          ? root.querySelector<HTMLElement>('[data-origin-key="header:schoolName"]')
+          : root.querySelector<HTMLElement>(`[data-origin-key="q:${target.questionId}"]`));
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus({ preventScroll: true });
+        el.classList.remove('origin-pulse');
+        void el.offsetWidth;
+        el.classList.add('origin-pulse');
+        window.setTimeout(() => el.classList.remove('origin-pulse'), 1000);
+      }
+    }, 60);
+  };
+
+  const handleInlineMoveQuestion = (questionId: string, dir: -1 | 1) => {
+    const idx = activePaper.questions.findIndex((q) => q.id === questionId);
+    if (idx === -1) return;
+    moveQuestion(idx, dir);
   };
 
   const handleClickBlock = (id: BlockId) => {
@@ -799,6 +877,35 @@ export default function GuidedWorkspace({
                 {t.undo}
               </button>
             )}
+
+            {confirmClear ? (
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-2.5 py-1 text-xs">
+                <span className="font-medium text-[#991B1B]">{t.confirmResetLabel}</span>
+                <button
+                  type="button"
+                  onClick={handleConfirmClearPaper}
+                  className="rounded bg-[#B91C1C] px-2 py-0.5 text-[11px] font-semibold text-white hover:opacity-90"
+                >
+                  {t.confirmYes}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(false)}
+                  className="rounded border border-[#DCE1E8] bg-white px-2 py-0.5 text-[11px] font-medium text-[#475569]"
+                >
+                  {t.confirmCancel}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClear(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] hover:border-[#B91C1C] hover:text-[#B91C1C]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {t.startFresh}
+              </button>
+            )}
           </div>
 
           {/* Mobile Build / Preview Switch */}
@@ -844,6 +951,7 @@ export default function GuidedWorkspace({
       <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-6 px-4 py-5 sm:px-6 lg:grid-cols-12 lg:px-8">
         {/* LEFT COLUMN: 4 Click-to-Learn Blocks + Collapsed Advanced Drawer */}
         <div
+          ref={leftColumnRef}
           className={`no-print space-y-3.5 lg:col-span-5 ${
             mobilePane === 'preview' ? 'hidden lg:block' : 'block'
           }`}
@@ -938,6 +1046,8 @@ export default function GuidedWorkspace({
                   </div>
                   <input
                     type="text"
+                    data-origin-key="header:className"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'className' })}
                     value={activePaper.className}
                     onChange={(e) => updatePaperField('className', e.target.value)}
                     placeholder={t.classLabel}
@@ -966,6 +1076,8 @@ export default function GuidedWorkspace({
                   </div>
                   <input
                     type="text"
+                    data-origin-key="header:subject"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'subject' })}
                     value={activePaper.subject}
                     onChange={(e) => updatePaperField('subject', e.target.value)}
                     placeholder={t.subjectLabel}
@@ -996,6 +1108,8 @@ export default function GuidedWorkspace({
                     <label className="text-xs font-medium text-[#475569]">{t.schoolLabel}</label>
                     <input
                       type="text"
+                      data-origin-key="header:schoolName"
+                      onFocus={() => setSelectedTarget({ kind: 'header', field: 'schoolName' })}
                       value={activePaper.schoolName}
                       onChange={(e) => updatePaperField('schoolName', e.target.value)}
                       className="w-full rounded-lg border border-[#DCE1E8] px-3 py-2 text-sm focus:border-[#0F5E4D] focus:outline-none"
@@ -1005,6 +1119,8 @@ export default function GuidedWorkspace({
                     <label className="text-xs font-medium text-[#475569]">{t.examTitleLabel}</label>
                     <input
                       type="text"
+                      data-origin-key="header:examTitle"
+                      onFocus={() => setSelectedTarget({ kind: 'header', field: 'examTitle' })}
                       value={activePaper.examTitle}
                       onChange={(e) => updatePaperField('examTitle', e.target.value)}
                       className="w-full rounded-lg border border-[#DCE1E8] px-3 py-2 text-sm focus:border-[#0F5E4D] focus:outline-none"
@@ -1014,6 +1130,8 @@ export default function GuidedWorkspace({
                     <label className="text-xs font-medium text-[#475569]">{t.timeLabel}</label>
                     <input
                       type="text"
+                      data-origin-key="header:duration"
+                      onFocus={() => setSelectedTarget({ kind: 'header', field: 'duration' })}
                       value={activePaper.duration}
                       onChange={(e) => updatePaperField('duration', e.target.value)}
                       className="w-full rounded-lg border border-[#DCE1E8] px-3 py-2 text-sm focus:border-[#0F5E4D] focus:outline-none"
@@ -1025,6 +1143,8 @@ export default function GuidedWorkspace({
                       type="number"
                       min={1}
                       max={500}
+                      data-origin-key="header:fullMarks"
+                      onFocus={() => setSelectedTarget({ kind: 'header', field: 'fullMarks' })}
                       value={activePaper.fullMarks}
                       onChange={(e) =>
                         updatePaperField('fullMarks', Math.max(1, Number(e.target.value) || 0))
@@ -1474,7 +1594,14 @@ export default function GuidedWorkspace({
                             rows={q.kind === 'cq' ? 3 : 2}
                             dir={qLang === 'ar' ? 'rtl' : 'ltr'}
                             data-qid={q.id}
-                            onFocus={handleTrackFocus}
+                            data-origin-key={`q:${q.id}`}
+                            onFocus={(e) => {
+                              handleTrackFocus(e);
+                              setSelectedTarget({
+                                kind: q.kind === 'section' ? 'section' : 'question',
+                                questionId: q.id,
+                              });
+                            }}
                             value={q.text}
                             onChange={(e) => updateQuestion(q.id, { text: e.target.value })}
                             className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-2 text-sm leading-relaxed focus:border-[#0F5E4D] focus:outline-none"
@@ -1503,6 +1630,14 @@ export default function GuidedWorkspace({
                                     <input
                                       type="text"
                                       dir={qLang === 'ar' ? 'rtl' : 'ltr'}
+                                      data-origin-key={`opt:${q.id}:${optIdx}`}
+                                      onFocus={() =>
+                                        setSelectedTarget({
+                                          kind: 'option',
+                                          questionId: q.id,
+                                          optionIndex: optIdx,
+                                        })
+                                      }
                                       value={opt}
                                       onChange={(e) => {
                                         const nextOpts = [...(q.options ?? [])];
@@ -1911,8 +2046,13 @@ export default function GuidedWorkspace({
             mobilePane === 'build' ? 'hidden lg:block' : 'block'
           }`}
         >
-          <div className="no-print mb-2 flex items-center justify-between text-xs text-[#5B6575]">
-            <span className="font-medium">{t.livePreview}</span>
+          <div className="no-print mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5B6575]">
+            <div>
+              <span className="font-medium text-[#17202A]">{t.livePreview}</span>
+              <span className="ms-2 hidden text-[11px] text-[#64748B] sm:inline">
+                {t.previewHint}
+              </span>
+            </div>
             <span className="font-mono tabular-nums">
               {activePaper.settings.size} · {toLocalDigits(totalMarks, paperLang, useLocal)} {t.totalMarks}
             </span>
@@ -1924,6 +2064,12 @@ export default function GuidedWorkspace({
               showInlineAnswers={false}
               includeAnswerKeyPage={activePaper.settings.showAnswerKeyPage}
               compactScale
+              interactive
+              selectedTarget={selectedTarget}
+              onSelectTarget={focusOriginField}
+              onInlineUpdatePaper={(next) => onUpdatePaper(next, true)}
+              onInlineMoveQuestion={handleInlineMoveQuestion}
+              onInlineDeleteQuestion={removeQuestion}
             />
           </div>
         </div>

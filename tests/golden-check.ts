@@ -6,6 +6,12 @@ import {
   validateGeneratedPaper,
 } from '../src/ai/contract.ts';
 import { formatQuestionNumber, toLocalDigits } from '../src/utils/numbering.ts';
+import {
+  PAPER_LANG_DEFAULTS,
+  applyLanguageDefaults,
+  createFreshPaper,
+  createSamplePaper,
+} from '../src/data/patterns.ts';
 
 // 1. Golden fixture: Class-1 MCQ (English)
 {
@@ -175,5 +181,45 @@ assert.equal(
   false,
   'Clear paragraph should pass blurry check'
 );
+
+// 5. Language-aware defaults & Start Fresh reset checks
+{
+  const bnSample = createSamplePaper();
+  const enPaper = applyLanguageDefaults(bnSample, 'en');
+  assert.equal(enPaper.settings.paperLang, 'en');
+  assert.equal(enPaper.settings.numberingStyle, 'en');
+  assert.equal(enPaper.settings.useLocalDigits, false);
+  assert.equal(enPaper.schoolName, PAPER_LANG_DEFAULTS.en.schoolName);
+  assert.equal(enPaper.className, PAPER_LANG_DEFAULTS.en.className);
+  assert.equal(enPaper.subject, PAPER_LANG_DEFAULTS.en.subject);
+  assert.equal(enPaper.examTitle, PAPER_LANG_DEFAULTS.en.examTitle);
+  assert.equal(enPaper.duration, PAPER_LANG_DEFAULTS.en.duration);
+  assert.equal(enPaper.paperCode, PAPER_LANG_DEFAULTS.en.paperCode);
+
+  // Preserve custom school name while updating remaining default fields to Arabic
+  const withCustomSchool = { ...enPaper, schoolName: 'Sunrise Academy' };
+  const arPaper = applyLanguageDefaults(withCustomSchool, 'ar');
+  assert.equal(arPaper.schoolName, 'Sunrise Academy', 'Custom school name must be preserved');
+  assert.equal(arPaper.settings.paperLang, 'ar');
+  assert.equal(arPaper.settings.useLocalDigits, false, 'Arabic must default to Western digits');
+  assert.equal(arPaper.className, PAPER_LANG_DEFAULTS.ar.className);
+  assert.equal(arPaper.subject, PAPER_LANG_DEFAULTS.ar.subject);
+  assert.equal(arPaper.paperCode, PAPER_LANG_DEFAULTS.ar.paperCode);
+
+  // Switching back to Bangla restores Bangla defaults on untouched fields
+  const backToBn = applyLanguageDefaults(arPaper, 'bn');
+  assert.equal(backToBn.schoolName, 'Sunrise Academy', 'Custom school name stays preserved');
+  assert.equal(backToBn.className, PAPER_LANG_DEFAULTS.bn.className);
+  assert.equal(backToBn.schoolNameAlt, PAPER_LANG_DEFAULTS.bn.schoolNameAlt);
+  assert.equal(backToBn.settings.useLocalDigits, true);
+
+  // Fresh paper preserves requested ID for seamless Undo and clears questions
+  const fresh = createFreshPaper('en', 'paper_keep_id');
+  assert.equal(fresh.id, 'paper_keep_id');
+  assert.equal(fresh.questions.length, 0);
+  assert.equal(fresh.className, PAPER_LANG_DEFAULTS.en.className);
+  assert.equal(fresh.settings.paperLang, 'en');
+  assert.equal(fresh.settings.showAnswerKeyPage, false);
+}
 
 console.log('ALL_GOLDEN_CHECKS_PASSED');
