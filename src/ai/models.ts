@@ -1,0 +1,95 @@
+export interface SuggestedModelOption {
+  id: string;
+  label: string;
+  role: 'text' | 'vision' | 'both';
+  note: string;
+}
+
+export const DEFAULT_TEXT_FALLBACK_MODELS: string[] = [
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'z-ai/glm-5.3:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'prime-intellect/intellect-4:free',
+  'liquid/lfm-3-1.7b:free',
+  'openrouter/free',
+];
+
+export const DEFAULT_VISION_FALLBACK_MODELS: string[] = [
+  'nvidia/nemotron-3.5-super-vl:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'openrouter/free',
+];
+
+export const SUGGESTED_FREE_MODELS: SuggestedModelOption[] = [
+  {
+    id: 'nvidia/nemotron-3-ultra-550b-a55b:free',
+    label: 'Nemotron 3 Ultra 550B',
+    role: 'text',
+    note: 'Primary for complex MCQ, CQ & structured JSON papers',
+  },
+  {
+    id: 'z-ai/glm-5.3:free',
+    label: 'GLM 5.3',
+    role: 'text',
+    note: 'Strong multilingual & Bangla/English reasoning fallback',
+  },
+  {
+    id: 'nvidia/nemotron-3.5-super-vl:free',
+    label: 'Nemotron 3.5 Super VL',
+    role: 'vision',
+    note: 'Primary for textbook photo OCR & visual extraction',
+  },
+  {
+    id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    label: 'Nemotron 3 Nano Omni 30B',
+    role: 'both',
+    note: 'Fast reasoning & multimodal backup model',
+  },
+  {
+    id: 'prime-intellect/intellect-4:free',
+    label: 'Intellect 4',
+    role: 'text',
+    note: 'Capable reasoning fallback for exam stems & math',
+  },
+  {
+    id: 'liquid/lfm-3-1.7b:free',
+    label: 'LFM 3 1.7B',
+    role: 'text',
+    note: 'Lightweight ultra-fast fallback when larger models throttle',
+  },
+  {
+    id: 'openrouter/free',
+    label: 'OpenRouter Free Auto',
+    role: 'both',
+    note: 'Automatic OpenRouter free-tier router safety net',
+  },
+];
+
+const MODEL_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{2,119}$/;
+
+export function isValidModelSlug(slug: string): boolean {
+  return MODEL_SLUG_RE.test(slug.trim());
+}
+
+export function normalizeModelList(raw: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(raw)) return [...fallback];
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!isValidModelSlug(trimmed) || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    cleaned.push(trimmed);
+    if (cleaned.length >= 12) break;
+  }
+  return cleaned.length > 0 ? cleaned : [...fallback];
+}
+
+export function parseCsvModelList(csv: string | undefined): string[] {
+  if (!csv || !csv.trim()) return [];
+  return csv
+    .split(/[,|\n]/)
+    .map((s) => s.trim())
+    .filter((s) => isValidModelSlug(s));
+}

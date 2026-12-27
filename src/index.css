@@ -840,7 +840,8 @@
   .qpm-hero-glow,
   .qpm-secondary-glow,
   .qpm-ambient-cell,
-  .qpm-command-sweep {
+  .qpm-command-sweep,
+  .qpm-navbar-sweep {
     animation: none !important;
   }
   .qpm-reveal {
@@ -848,4 +849,144 @@
     transform: none !important;
   }
 }
+
+/* ============================================================================
+   Living Top Navbar UX & Motion (theme-synced to light emerald & dark wine)
+   ============================================================================ */
+@media screen {
+  .qpm-navbar {
+    --nav-bg: rgba(244, 245, 247, 0.84);
+    --nav-bg-scrolled: rgba(255, 255, 255, 0.94);
+    --nav-border: rgba(15, 94, 77, 0.14);
+    --nav-accent: #0F5E4D;
+    --nav-accent-bright: #19876E;
+    --nav-accent-rgb: 15, 94, 77;
+    --nav-accent-bright-rgb: 25, 135, 110;
+    --grid-accent: #0F5E4D;
+    --grid-accent-bright: #19876E;
+    --grid-accent-rgb: 15, 94, 77;
+    --grid-accent-bright-rgb: 25, 135, 110;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background-color: var(--nav-bg);
+    border-bottom: 1px solid var(--nav-border);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    transition: background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+    overflow: hidden;
+  }
+
+  .qpm-navbar.is-scrolled {
+    background-color: var(--nav-bg-scrolled);
+    border-bottom-color: rgba(var(--nav-accent-bright-rgb), 0.28);
+    box-shadow: 0 10px 30px -22px rgba(var(--nav-accent-rgb), 0.42);
+  }
+
+  html[data-theme="dark"] .qpm-navbar {
+    --nav-bg: rgba(19, 12, 14, 0.82);
+    --nav-bg-scrolled: rgba(24, 16, 18, 0.94);
+    --nav-border: rgba(179, 75, 91, 0.22);
+    --nav-accent: #9E3F4E;
+    --nav-accent-bright: #D66D7E;
+    --nav-accent-rgb: 158, 63, 78;
+    --nav-accent-bright-rgb: 214, 109, 126;
+    --grid-accent: #9E3F4E;
+    --grid-accent-bright: #D66D7E;
+    --grid-accent-rgb: 158, 63, 78;
+    --grid-accent-bright-rgb: 214, 109, 126;
+  }
+
+  .qpm-navbar-sweep {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 1.5px;
+    width: 220px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(var(--nav-accent-bright-rgb), 0.85) 50%,
+      transparent 100%
+    );
+    animation: qpmNavSweep 9.5s ease-in-out infinite;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+
+  .qpm-brand-mark {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 1.5px solid var(--nav-accent);
+    clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 0 100%);
+    background: rgba(var(--nav-accent-rgb), 0.1);
+    transition: border-color 180ms ease, background-color 180ms ease, box-shadow 200ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .qpm-brand-btn:hover .qpm-brand-mark {
+    border-color: var(--nav-accent-bright);
+    background: rgba(var(--nav-accent-bright-rgb), 0.18);
+    box-shadow: 0 0 16px rgba(var(--nav-accent-bright-rgb), 0.42);
+    transform: translateY(-0.5px);
+  }
+  .qpm-brand-core {
+    width: 6px;
+    height: 6px;
+    background-color: var(--nav-accent);
+    transition: background-color 180ms ease;
+  }
+  .qpm-brand-btn:hover .qpm-brand-core {
+    background-color: var(--nav-accent-bright);
+  }
+
+  .qpm-nav-link {
+    position: relative;
+    padding: 6px 2px;
+    transition: color 160ms ease;
+  }
+  .qpm-nav-link::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 1.5px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      var(--nav-accent-bright) 50%,
+      transparent 100%
+    );
+    transform: scaleX(0);
+    opacity: 0;
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms ease;
+  }
+  .qpm-nav-link:hover::after,
+  .qpm-nav-link[data-active="true"]::after {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+
+  .qpm-nav-icon-btn {
+    border: 1px solid var(--nav-border);
+    background-color: rgba(var(--nav-accent-rgb), 0.04);
+    transition: border-color 180ms ease, background-color 180ms ease, box-shadow 200ms ease, color 160ms ease;
+  }
+  .qpm-nav-icon-btn:hover {
+    border-color: rgba(var(--nav-accent-bright-rgb), 0.65);
+    background-color: rgba(var(--nav-accent-bright-rgb), 0.12);
+    box-shadow: 0 0 16px -4px rgba(var(--nav-accent-bright-rgb), 0.38);
+  }
+}
+
+@keyframes qpmNavSweep {
+  0% { transform: translateX(-240px); opacity: 0; }
+  12% { opacity: 0.9; }
+  62% { transform: translateX(100vw); opacity: 0.6; }
+  68%, 100% { transform: translateX(100vw); opacity: 0; }
+}
+
 

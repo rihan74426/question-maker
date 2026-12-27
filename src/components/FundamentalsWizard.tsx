@@ -25,6 +25,7 @@ interface FundamentalsWizardProps {
   initialTypes?: ContractQuestionType[];
   initialCounts?: Record<ContractQuestionType, number>;
   initialMarksPerQ?: Record<ContractQuestionType, number>;
+  understoodSummary?: string | null;
   onSkipAll: () => void;
   onComplete: (result: FundamentalsResult) => void;
 }
@@ -186,6 +187,7 @@ export default function FundamentalsWizard({
   initialTypes,
   initialCounts,
   initialMarksPerQ,
+  understoodSummary,
   onSkipAll,
   onComplete,
 }: FundamentalsWizardProps) {
@@ -336,6 +338,18 @@ export default function FundamentalsWizard({
 
         {/* Step Body */}
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
+          {understoodSummary && step === 0 && (
+            <div className="rounded-lg border border-[#0F5E4D]/25 bg-[#F0FDF9] px-3.5 py-2.5 text-xs leading-relaxed text-[#0F5E4D]">
+              <span className="font-semibold">
+                {uiLang === 'bn'
+                  ? 'যা বুঝে প্রি-ফিল করেছি: '
+                  : uiLang === 'ar'
+                  ? 'تم تعبئته تلقائيًا: '
+                  : 'Here’s what I understood: '}
+              </span>
+              <span className="text-[#17202A]">{understoodSummary}</span>
+            </div>
+          )}
           {step === 0 && (
             <>
               <div>

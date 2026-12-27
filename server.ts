@@ -1,4 +1,6 @@
-import express from 'express';
+import express, { NextFunction, Request, Response } from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
@@ -11,6 +13,13 @@ import {
   validateGenerateRequest,
   validateGeneratedPaper,
 } from './src/ai/contract.ts';
+import {
+  DEFAULT_TEXT_FALLBACK_MODELS,
+  DEFAULT_VISION_FALLBACK_MODELS,
+  isValidModelSlug,
+  normalizeModelList,
+  parseCsvModelList,
+} from './src/ai/models.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,6 +29,186 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
+
+// Confined server-side JSON store (.data/admin-store.json)
+const DATA_DIR = path.resolve(__dirname, '.data');
+const STORE_PATH = path.resolve(DATA_DIR, 'admin-store.json');
+const MAX_TICKETS = 500;
+
+type TicketStatus = 'open' | 'in_progress' | 'solved';
+
+interface ReportTicket {
+  id: string;
+  ticketCode: string;
+  type: string;
+  message: string;
+  contact: string;
+  status: TicketStatus;
+  adminNote: string;
+  createdAt: string;
+  updatedAt: string;
+  solvedAt: string | null;
+  smtpSent: boolean;
+  diagnosticsSummary?: {
+    uiLang?: string;
+    screen?: string;
+    patternId?: string | null;
+    paperLang?: string;
+  };
+  hasPaperSnapshot: boolean;
+  hasScreenshot: boolean;
+}
+
+interface AdminStoreData {
+  textModels?: string[];
+  visionModels?: string[];
+  adminPasswordHash?: string;
+  nextTicketSeq: number;
+  tickets: ReportTicket[];
+}
+
+function assertStorePathConfined() {
+  if (!STORE_PATH.startsWith(DATA_DIR + path.sep)) {
+    throw new Error('Store path escapes confined data directory');
+  }
+}
+
+function createEmptyStore(): AdminStoreData {
+  return {
+    nextTicketSeq: 1001,
+    tickets: [],
+  };
+}
+
+function readAdminStore(): AdminStoreData {
+  assertStorePathConfined();
+  try {
+    if (!fs.existsSync(STORE_PATH)) return createEmptyStore();
+    const raw = fs.readFileSync(STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<AdminStoreData>;
+    return {
+      textModels: Array.isArray(parsed.textModels)
+        ? normalizeModelList(parsed.textModels, DEFAULT_TEXT_FALLBACK_MODELS)
+        : undefined,
+      visionModels: Array.isArray(parsed.visionModels)
+        ? normalizeModelList(parsed.visionModels, DEFAULT_VISION_FALLBACK_MODELS)
+        : undefined,
+      adminPasswordHash:
+        typeof parsed.adminPasswordHash === 'string' && parsed.adminPasswordHash.includes(':')
+          ? parsed.adminPasswordHash
+          : undefined,
+      nextTicketSeq:
+        typeof parsed.nextTicketSeq === 'number' && Number.isInteger(parsed.nextTicketSeq) && parsed.nextTicketSeq > 0
+          ? parsed.nextTicketSeq
+          : 1001,
+      tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
+    };
+  } catch {
+    return createEmptyStore();
+  }
+}
+
+function writeAdminStore(data: AdminStoreData): void {
+  assertStorePathConfined();
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmpPath = path.resolve(
+    DATA_DIR,
+    `.admin-store.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+  );
+  if (!tmpPath.startsWith(DATA_DIR + path.sep)) {
+    throw new Error('Temp store path escapes confined data directory');
+  }
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tmpPath, STORE_PATH);
+}
+
+// Password & Session Security
+const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const adminSessions = new Map<string, number>();
+
+const adminLoginRateMap = new Map<string, number[]>();
+const ADMIN_RATE_WINDOW_MS = 15 * 60 * 1000;
+const ADMIN_RATE_MAX = 8;
+
+function checkAdminLoginRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const hits = (adminLoginRateMap.get(ip) ?? []).filter((t) => now - t < ADMIN_RATE_WINDOW_MS);
+  if (hits.length >= ADMIN_RATE_MAX) {
+    adminLoginRateMap.set(ip, hits);
+    return false;
+  }
+  hits.push(now);
+  adminLoginRateMap.set(ip, hits);
+  return true;
+}
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPasswordHash(password: string, stored: string): boolean {
+  const parts = stored.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  if (!salt || !keyHex) return false;
+  try {
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    const derived = crypto.scryptSync(password, salt, 64);
+    if (keyBuf.length !== derived.length) return false;
+    return crypto.timingSafeEqual(keyBuf, derived);
+  } catch {
+    return false;
+  }
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const aDigest = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const bDigest = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(aDigest, bDigest);
+}
+
+function getAdminAuthMode(store: AdminStoreData): { envLocked: boolean; hasClaimedPassword: boolean } {
+  const envPass = (process.env.ADMIN_PASSCODE || '').trim();
+  return {
+    envLocked: envPass.length > 0,
+    hasClaimedPassword: Boolean(store.adminPasswordHash),
+  };
+}
+
+function issueAdminSession(): { token: string; expiresAt: number } {
+  const now = Date.now();
+  for (const [tok, exp] of adminSessions.entries()) {
+    if (exp <= now) adminSessions.delete(tok);
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = now + ADMIN_SESSION_TTL_MS;
+  adminSessions.set(token, expiresAt);
+  return { token, expiresAt };
+}
+
+function extractBearerToken(req: Request): string {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string') return '';
+  const match = header.match(/^Bearer\s+([a-f0-9]{64})$/i);
+  return match ? match[1] : '';
+}
+
+function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ ok: false, error: 'Admin sign-in required.' });
+    return;
+  }
+  const expiresAt = adminSessions.get(token);
+  if (!expiresAt || expiresAt <= Date.now()) {
+    adminSessions.delete(token);
+    res.status(401).json({ ok: false, error: 'Session expired. Please sign in again.' });
+    return;
+  }
+  next();
+}
 
 // Simple in-memory IP rate limit for feedback (5 per 15 minutes)
 const feedbackRateMap = new Map<string, number[]>();
@@ -39,6 +228,7 @@ function checkRateLimit(ip: string): boolean {
 }
 
 const ALLOWED_TYPES = new Set(['bug', 'idea', 'wrong-content', 'pattern', 'other']);
+const ALLOWED_TICKET_STATUSES = new Set<TicketStatus>(['open', 'in_progress', 'solved']);
 
 // Simple in-memory IP rate limit for AI proxy routes (12 per minute)
 const aiRateMap = new Map<string, number[]>();
@@ -57,12 +247,28 @@ function checkAiRateLimit(ip: string): boolean {
   return true;
 }
 
-const DEFAULT_OPENROUTER_MODEL = 'openrouter/free';
+function getEnvTextFallbackChain(): string[] {
+  const combined: string[] = [];
+  const primary = (process.env.OPENROUTER_MODEL || '').trim();
+  if (isValidModelSlug(primary)) combined.push(primary);
+  combined.push(...parseCsvModelList(process.env.OPENROUTER_FALLBACK_MODELS));
+  combined.push(...DEFAULT_TEXT_FALLBACK_MODELS);
+  return normalizeModelList(combined, DEFAULT_TEXT_FALLBACK_MODELS);
+}
 
-function getOpenRouterConfig() {
-  const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
-  const model = (process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL).trim() || DEFAULT_OPENROUTER_MODEL;
-  return { apiKey, model };
+function getActiveModelChains(): { textModels: string[]; visionModels: string[] } {
+  const store = readAdminStore();
+  const textModels = store.textModels
+    ? normalizeModelList(store.textModels, DEFAULT_TEXT_FALLBACK_MODELS)
+    : getEnvTextFallbackChain();
+  const visionModels = store.visionModels
+    ? normalizeModelList(store.visionModels, DEFAULT_VISION_FALLBACK_MODELS)
+    : [...DEFAULT_VISION_FALLBACK_MODELS];
+  return { textModels, visionModels };
+}
+
+function getOpenRouterApiKey(): string {
+  return (process.env.OPENROUTER_API_KEY || '').trim();
 }
 
 async function callOpenRouter(
@@ -72,7 +278,7 @@ async function callOpenRouter(
   options: { temperature?: number; timeoutMs?: number } = {}
 ): Promise<{ content: string; modelUsed: string }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 45_000);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 40_000);
   try {
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
@@ -96,7 +302,7 @@ async function callOpenRouter(
     }
     if (!response.ok) {
       const err = new Error(`provider_http_${response.status}`) as Error & { status?: number };
-      err.status = response.status >= 500 ? 503 : 502;
+      err.status = response.status >= 500 ? 503 : response.status;
       throw err;
     }
 
@@ -110,9 +316,19 @@ async function callOpenRouter(
         ? rawContent
         : Array.isArray(rawContent)
         ? rawContent
-            .map((part) => (typeof part === 'object' && part && 'text' in part ? String((part as { text?: unknown }).text ?? '') : ''))
+            .map((part) =>
+              typeof part === 'object' && part && 'text' in part
+                ? String((part as { text?: unknown }).text ?? '')
+                : ''
+            )
             .join('\n')
         : '';
+
+    if (!content.trim()) {
+      const err = new Error('provider_empty_response') as Error & { status?: number };
+      err.status = 502;
+      throw err;
+    }
 
     return { content, modelUsed: typeof data?.model === 'string' && data.model ? data.model : model };
   } finally {
@@ -120,15 +336,52 @@ async function callOpenRouter(
   }
 }
 
+async function callOpenRouterWithFallback(
+  apiKey: string,
+  models: string[],
+  messages: Array<{ role: 'system' | 'user'; content: unknown }>,
+  options: { temperature?: number; timeoutMs?: number } = {}
+): Promise<{ content: string; modelUsed: string; attempts: number; fallbacksUsed: number }> {
+  let lastErr: unknown = null;
+  let attempts = 0;
+
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    attempts += 1;
+    try {
+      const result = await callOpenRouter(apiKey, model, messages, options);
+      return {
+        ...result,
+        attempts,
+        fallbacksUsed: i,
+      };
+    } catch (err) {
+      lastErr = err;
+      const reason =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'timeout'
+          : err instanceof Error
+          ? err.message
+          : 'unknown';
+      console.warn(`[ai/fallback] model=${model} failed (${reason})`);
+    }
+  }
+
+  throw lastErr ?? new Error('all_models_failed');
+}
+
 app.get('/api/health', (_req, res) => {
-  const { apiKey, model } = getOpenRouterConfig();
+  const apiKey = getOpenRouterApiKey();
+  const { textModels, visionModels } = getActiveModelChains();
   res.json({
     ok: true,
     smtpConfigured: Boolean(
       process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.FEEDBACK_TO_EMAIL
     ),
     builtInAiConfigured: Boolean(apiKey),
-    builtInAiModel: apiKey ? model : DEFAULT_OPENROUTER_MODEL,
+    builtInAiModel: textModels[0] ?? DEFAULT_TEXT_FALLBACK_MODELS[0],
+    builtInFallbackCount: Math.max(0, textModels.length - 1),
+    builtInVisionModel: visionModels[0] ?? DEFAULT_VISION_FALLBACK_MODELS[0],
   });
 });
 
@@ -143,7 +396,7 @@ app.post('/api/ai/generate', async (req, res) => {
     return;
   }
 
-  const { apiKey, model } = getOpenRouterConfig();
+  const apiKey = getOpenRouterApiKey();
   if (!apiKey) {
     res.status(503).json({
       error: 'ai_not_configured',
@@ -162,89 +415,110 @@ app.post('/api/ai/generate', async (req, res) => {
     return;
   }
 
+  const { textModels } = getActiveModelChains();
   const { system, user } = buildGeneratePrompts(validatedReq.value);
 
-  try {
-    const first = await callOpenRouter(
-      apiKey,
-      model,
-      [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-      { temperature: 0.4, timeoutMs: 45_000 }
-    );
+  let anyValidationFailure = false;
+  let lastUpstreamStatus = 503;
+  let attempts = 0;
 
-    let errors: string[] = [];
-    try {
-      const parsed = extractJsonObjectFromText(first.content);
-      const checked = validateGeneratedPaper(parsed, validatedReq.value);
-      if (checked.ok) {
-        res.json({
-          paper: checked.paper,
-          meta: {
-            model: first.modelUsed,
-            repaired: false,
-            latencyMs: Date.now() - startedAt,
-          },
-        });
-        return;
-      }
-      errors = checked.errors;
-    } catch (parseErr) {
-      errors = [parseErr instanceof Error ? `Invalid JSON: ${parseErr.message}` : 'Output was not valid JSON.'];
-    }
-
-    // One silent repair re-call with model's own output + short diff of failed rules
-    const repairPrompt = buildRepairPrompt(first.content, errors);
-    const second = await callOpenRouter(
-      apiKey,
-      model,
-      [
-        { role: 'system', content: system },
-        { role: 'user', content: repairPrompt },
-      ],
-      { temperature: 0.2, timeoutMs: 45_000 }
-    );
+  for (let i = 0; i < textModels.length; i++) {
+    const model = textModels[i];
+    attempts += 1;
 
     try {
-      const repairedParsed = extractJsonObjectFromText(second.content);
-      const repairedCheck = validateGeneratedPaper(repairedParsed, validatedReq.value);
-      if (repairedCheck.ok) {
-        res.json({
-          paper: repairedCheck.paper,
-          meta: {
-            model: second.modelUsed,
-            repaired: true,
-            latencyMs: Date.now() - startedAt,
-          },
-        });
-        return;
-      }
-    } catch {
-      // Fall through to 422
-    }
+      const first = await callOpenRouter(
+        apiKey,
+        model,
+        [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        { temperature: 0.4, timeoutMs: 38_000 }
+      );
 
+      let errors: string[] = [];
+      try {
+        const parsed = extractJsonObjectFromText(first.content);
+        const checked = validateGeneratedPaper(parsed, validatedReq.value);
+        if (checked.ok) {
+          res.json({
+            paper: checked.paper,
+            meta: {
+              model: first.modelUsed,
+              repaired: false,
+              latencyMs: Date.now() - startedAt,
+              attempts,
+              fallbacksUsed: i,
+            },
+          });
+          return;
+        }
+        errors = checked.errors;
+      } catch (parseErr) {
+        errors = [parseErr instanceof Error ? `Invalid JSON: ${parseErr.message}` : 'Output was not valid JSON.'];
+      }
+
+      // One silent repair re-call on the same model before falling through to the next model
+      anyValidationFailure = true;
+      const repairPrompt = buildRepairPrompt(first.content, errors);
+      try {
+        const second = await callOpenRouter(
+          apiKey,
+          model,
+          [
+            { role: 'system', content: system },
+            { role: 'user', content: repairPrompt },
+          ],
+          { temperature: 0.2, timeoutMs: 38_000 }
+        );
+        const repairedParsed = extractJsonObjectFromText(second.content);
+        const repairedCheck = validateGeneratedPaper(repairedParsed, validatedReq.value);
+        if (repairedCheck.ok) {
+          res.json({
+            paper: repairedCheck.paper,
+            meta: {
+              model: second.modelUsed,
+              repaired: true,
+              latencyMs: Date.now() - startedAt,
+              attempts,
+              fallbacksUsed: i,
+            },
+          });
+          return;
+        }
+        console.warn(`[ai/generate] model=${model} failed validation after repair; trying next model`);
+      } catch (repairErr) {
+        const reason =
+          repairErr instanceof Error && repairErr.name === 'AbortError'
+            ? 'timeout'
+            : repairErr instanceof Error
+            ? repairErr.message
+            : 'unknown';
+        console.warn(`[ai/generate] model=${model} repair failed (${reason}); trying next model`);
+      }
+    } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 429) lastUpstreamStatus = 429;
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      console.warn(
+        `[ai/generate] model=${model} failed (${isAbort ? 'timeout' : err instanceof Error ? err.message : 'unknown'}); trying next model`
+      );
+    }
+  }
+
+  if (anyValidationFailure) {
     res.status(422).json({
       error: 'generation_failed',
       retryable: true,
     });
-  } catch (err) {
-    const status = (err as { status?: number } | null)?.status;
-    if (status === 429) {
-      res.status(429).json({
-        error: 'provider_busy',
-        retryable: true,
-      });
-      return;
-    }
-    const isAbort = err instanceof Error && err.name === 'AbortError';
-    console.warn('[ai/generate] Upstream error:', isAbort ? 'timeout' : err instanceof Error ? err.message : 'unknown');
-    res.status(503).json({
-      error: 'provider_busy',
-      retryable: true,
-    });
+    return;
   }
+
+  res.status(lastUpstreamStatus).json({
+    error: 'provider_busy',
+    retryable: true,
+  });
 });
 
 app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
@@ -258,7 +532,7 @@ app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
     return;
   }
 
-  const { apiKey, model } = getOpenRouterConfig();
+  const apiKey = getOpenRouterApiKey();
   if (!apiKey) {
     res.status(503).json({
       error: 'ai_not_configured',
@@ -291,13 +565,14 @@ app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
     return;
   }
 
+  const { visionModels } = getActiveModelChains();
   const langLabel = lang === 'bn' ? 'Bangla' : lang === 'ar' ? 'Arabic' : 'English';
   const prompt = `Carefully transcribe all readable text from this single textbook column photo in ${langLabel}. Keep headings, numbers, and any math equations (using $LaTeX$). Output plain text only — no commentary or markdown fences.`;
 
   try {
-    const result = await callOpenRouter(
+    const result = await callOpenRouterWithFallback(
       apiKey,
-      model,
+      visionModels,
       [
         {
           role: 'user',
@@ -307,7 +582,7 @@ app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
           ],
         },
       ],
-      { temperature: 0.1, timeoutMs: 50_000 }
+      { temperature: 0.1, timeoutMs: 45_000 }
     );
 
     const text = result.content.trim();
@@ -319,11 +594,13 @@ app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
       meta: {
         model: result.modelUsed,
         latencyMs: Date.now() - startedAt,
+        attempts: result.attempts,
+        fallbacksUsed: result.fallbacksUsed,
       },
     });
   } catch (err) {
     const status = (err as { status?: number } | null)?.status;
-    console.warn('[ai/vision] Upstream error:', err instanceof Error ? err.message : 'unknown');
+    console.warn('[ai/vision] All vision models failed:', err instanceof Error ? err.message : 'unknown');
     res.status(status === 429 ? 429 : 503).json({
       error: 'provider_busy',
       retryable: true,
@@ -346,7 +623,7 @@ app.post('/api/feedback', async (req, res) => {
 
     // Honeypot spam trap
     if (typeof body.website === 'string' && body.website.trim().length > 0) {
-      res.status(200).json({ ok: true, sent: true });
+      res.status(200).json({ ok: true, sent: true, ticketSaved: false });
       return;
     }
 
@@ -364,7 +641,7 @@ app.post('/api/feedback', async (req, res) => {
     const message = typeof body.message === 'string' ? body.message.trim() : '';
     const contact = typeof body.contact === 'string' ? body.contact.trim().slice(0, 160) : '';
     const consent = Boolean(body.consent);
-    const diagnostics = body.diagnostics && typeof body.diagnostics === 'object' ? body.diagnostics : null;
+    const diagnostics = body.diagnostics && typeof body.diagnostics === 'object' ? (body.diagnostics as Record<string, unknown>) : null;
     const includePaper = Boolean(body.includePaper);
     const paperSnapshot = includePaper && body.paperSnapshot ? body.paperSnapshot : null;
     const screenshot = typeof body.screenshot === 'string' ? body.screenshot : '';
@@ -401,82 +678,366 @@ app.post('/api/feedback', async (req, res) => {
       };
     }
 
+    // Persist ticket first so reports are never lost even if SMTP is unconfigured
+    const nowIso = new Date().toISOString();
+    const store = readAdminStore();
+    const ticketId = `t_${crypto.randomBytes(8).toString('hex')}`;
+    const ticketCode = `TKT-${store.nextTicketSeq}`;
+    store.nextTicketSeq += 1;
+
+    const paperSettings =
+      diagnostics && diagnostics.paperSettings && typeof diagnostics.paperSettings === 'object'
+        ? (diagnostics.paperSettings as Record<string, unknown>)
+        : null;
+
+    const newTicket: ReportTicket = {
+      id: ticketId,
+      ticketCode,
+      type,
+      message,
+      contact,
+      status: 'open',
+      adminNote: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      solvedAt: null,
+      smtpSent: false,
+      diagnosticsSummary: diagnostics
+        ? {
+            uiLang: typeof diagnostics.uiLang === 'string' ? diagnostics.uiLang.slice(0, 12) : undefined,
+            screen: typeof diagnostics.screen === 'string' ? diagnostics.screen.slice(0, 32) : undefined,
+            patternId: typeof diagnostics.patternId === 'string' ? diagnostics.patternId.slice(0, 80) : null,
+            paperLang:
+              paperSettings && typeof paperSettings.paperLang === 'string'
+                ? paperSettings.paperLang.slice(0, 12)
+                : undefined,
+          }
+        : undefined,
+      hasPaperSnapshot: Boolean(paperSnapshot),
+      hasScreenshot: Boolean(attachment),
+    };
+
+    store.tickets.unshift(newTicket);
+    if (store.tickets.length > MAX_TICKETS) {
+      // Drop oldest solved tickets first before trimming oldest remaining tickets
+      const solvedIdx: number[] = [];
+      for (let i = store.tickets.length - 1; i >= 0 && store.tickets.length - solvedIdx.length > MAX_TICKETS; i--) {
+        if (store.tickets[i].status === 'solved') solvedIdx.push(i);
+      }
+      if (solvedIdx.length > 0) {
+        const dropSet = new Set(solvedIdx);
+        store.tickets = store.tickets.filter((_, idx) => !dropSet.has(idx));
+      }
+      if (store.tickets.length > MAX_TICKETS) {
+        store.tickets = store.tickets.slice(0, MAX_TICKETS);
+      }
+    }
+    writeAdminStore(store);
+
+    // Best-effort SMTP email notification if configured
     const smtpHost = (process.env.SMTP_HOST || '').trim();
     const smtpPort = Number(process.env.SMTP_PORT) || 587;
     const smtpUser = (process.env.SMTP_USER || '').trim();
-    // Strip spaces so pasted Google App Passwords like "abcd efgh ijkl mnop" work cleanly
     const smtpPass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
     const toEmail = (process.env.FEEDBACK_TO_EMAIL || '').trim();
     const fromEmail = (process.env.FEEDBACK_FROM_EMAIL || smtpUser).trim();
 
-    if (!smtpHost || !smtpUser || !smtpPass || !toEmail) {
-      res.status(503).json({
-        ok: false,
-        smtpMissing: true,
-        error:
-          'SMTP email is not configured on this server yet. Add SMTP_HOST, SMTP_USER, SMTP_PASS, and FEEDBACK_TO_EMAIL to your environment variables, or copy your report below.',
-      });
-      return;
+    let smtpSent = false;
+    if (smtpHost && smtpUser && smtpPass && toEmail) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpPort === 465,
+          auth: {
+            user: smtpUser,
+            pass: smtpPass,
+          },
+        });
+
+        const lines = [
+          `Ticket: ${ticketCode}`,
+          `Type: ${type}`,
+          `Contact: ${contact || '(not provided)'}`,
+          '',
+          'Message:',
+          message,
+        ];
+
+        if (diagnostics) {
+          lines.push('', '--- Diagnostics ---', JSON.stringify(diagnostics, null, 2));
+        }
+
+        if (paperSnapshot) {
+          const serialized = JSON.stringify(paperSnapshot, null, 2).slice(0, 30000);
+          lines.push('', '--- Included Paper JSON ---', serialized);
+        }
+
+        await transporter.sendMail({
+          from: fromEmail,
+          to: toEmail,
+          subject: `[Question Paper Maker] ${ticketCode} ${type}: ${message.slice(0, 60)}`,
+          text: lines.join('\n'),
+          attachments: attachment ? [attachment] : undefined,
+        });
+        smtpSent = true;
+
+        const latestStore = readAdminStore();
+        const saved = latestStore.tickets.find((t) => t.id === ticketId);
+        if (saved) {
+          saved.smtpSent = true;
+          writeAdminStore(latestStore);
+        }
+      } catch (mailErr) {
+        const code = (mailErr as { code?: string; responseCode?: number } | null)?.code;
+        const responseCode = (mailErr as { responseCode?: number } | null)?.responseCode;
+        if (code === 'EAUTH' || responseCode === 535) {
+          console.warn('[feedback] SMTP authentication rejected; ticket saved to Admin Console.');
+        } else {
+          console.warn(
+            '[feedback] Could not deliver email; ticket saved to Admin Console:',
+            mailErr instanceof Error ? mailErr.message : 'unknown error'
+          );
+        }
+      }
     }
 
-    const transporter = nodemailer.createTransport({
-      host: smtpHost,
-      port: smtpPort,
-      secure: smtpPort === 465,
-      auth: {
-        user: smtpUser,
-        pass: smtpPass,
-      },
-    });
-
-    const lines = [
-      `Type: ${type}`,
-      `Contact: ${contact || '(not provided)'}`,
-      '',
-      'Message:',
-      message,
-    ];
-
-    if (diagnostics) {
-      lines.push('', '--- Diagnostics ---', JSON.stringify(diagnostics, null, 2));
-    }
-
-    if (paperSnapshot) {
-      const serialized = JSON.stringify(paperSnapshot, null, 2).slice(0, 30000);
-      lines.push('', '--- Included Paper JSON ---', serialized);
-    }
-
-    await transporter.sendMail({
-      from: fromEmail,
-      to: toEmail,
-      subject: `[Question Paper Maker] ${type}: ${message.slice(0, 60)}`,
-      text: lines.join('\n'),
-      attachments: attachment ? [attachment] : undefined,
-    });
-
-    res.json({ ok: true, sent: true });
+    res.json({ ok: true, sent: smtpSent, ticketSaved: true, ticketCode });
   } catch (err) {
-    const code = (err as { code?: string; responseCode?: number } | null)?.code;
-    const responseCode = (err as { responseCode?: number } | null)?.responseCode;
-    const isAuthError = code === 'EAUTH' || responseCode === 535;
-
-    if (isAuthError) {
-      console.warn('[feedback] SMTP authentication rejected (check SMTP_USER and use a 16-character App Password for Gmail).');
-      res.status(502).json({
-        ok: false,
-        smtpAuthError: true,
-        error:
-          'Email login failed. Double-check SMTP_USER and make sure SMTP_PASS is a 16-character App Password (for Gmail, turn on 2-Step Verification and generate an App Password instead of using your normal password). You can also copy your report below.',
-      });
-      return;
-    }
-
-    console.warn('[feedback] Could not deliver feedback email:', err instanceof Error ? err.message : 'unknown error');
+    console.warn('[feedback] Could not persist ticket:', err instanceof Error ? err.message : 'unknown error');
     res.status(500).json({
       ok: false,
-      error: 'Could not send feedback right now. Please try again later or copy your message.',
+      error: 'Could not save feedback right now. Please try again later or copy your message.',
     });
   }
+});
+
+// Admin Auth & Console APIs
+app.get('/api/admin/status', (req, res) => {
+  const store = readAdminStore();
+  const { envLocked, hasClaimedPassword } = getAdminAuthMode(store);
+  const token = extractBearerToken(req);
+  const exp = token ? adminSessions.get(token) : undefined;
+  const authenticated = Boolean(exp && exp > Date.now());
+  res.json({
+    ok: true,
+    envLocked,
+    hasClaimedPassword,
+    needsSetup: !envLocked && !hasClaimedPassword,
+    authenticated,
+  });
+});
+
+app.post('/api/admin/claim', (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!checkAdminLoginRateLimit(ip)) {
+    res.status(429).json({ ok: false, error: 'Too many attempts. Please wait a few minutes.' });
+    return;
+  }
+
+  const store = readAdminStore();
+  const { envLocked, hasClaimedPassword } = getAdminAuthMode(store);
+  if (envLocked || hasClaimedPassword) {
+    res.status(409).json({ ok: false, error: 'Admin password is already configured.' });
+    return;
+  }
+
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (password.length < 8 || password.length > 128) {
+    res.status(400).json({ ok: false, error: 'Choose a password between 8 and 128 characters.' });
+    return;
+  }
+
+  store.adminPasswordHash = hashPassword(password);
+  writeAdminStore(store);
+
+  const session = issueAdminSession();
+  res.json({ ok: true, token: session.token, expiresAt: session.expiresAt });
+});
+
+app.post('/api/admin/login', (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!checkAdminLoginRateLimit(ip)) {
+    res.status(429).json({ ok: false, error: 'Too many login attempts. Please wait 15 minutes.' });
+    return;
+  }
+
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!password) {
+    res.status(400).json({ ok: false, error: 'Enter the admin password.' });
+    return;
+  }
+
+  const store = readAdminStore();
+  const envPass = (process.env.ADMIN_PASSCODE || '').trim();
+  let valid = false;
+
+  if (envPass) {
+    valid = timingSafeEqualStr(password, envPass);
+  } else if (store.adminPasswordHash) {
+    valid = verifyPasswordHash(password, store.adminPasswordHash);
+  } else {
+    res.status(409).json({ ok: false, error: 'Set up an admin password first.' });
+    return;
+  }
+
+  if (!valid) {
+    res.status(401).json({ ok: false, error: 'Incorrect admin password.' });
+    return;
+  }
+
+  const session = issueAdminSession();
+  res.json({ ok: true, token: session.token, expiresAt: session.expiresAt });
+});
+
+app.post('/api/admin/logout', (req, res) => {
+  const token = extractBearerToken(req);
+  if (token) adminSessions.delete(token);
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/config', requireAdmin, (_req, res) => {
+  const store = readAdminStore();
+  const { textModels, visionModels } = getActiveModelChains();
+  const { envLocked } = getAdminAuthMode(store);
+  res.json({
+    ok: true,
+    textModels,
+    visionModels,
+    defaultTextModels: DEFAULT_TEXT_FALLBACK_MODELS,
+    defaultVisionModels: DEFAULT_VISION_FALLBACK_MODELS,
+    usingCustomTextModels: Boolean(store.textModels),
+    usingCustomVisionModels: Boolean(store.visionModels),
+    openRouterConfigured: Boolean(getOpenRouterApiKey()),
+    envLocked,
+  });
+});
+
+app.put('/api/admin/config', requireAdmin, (req, res) => {
+  const rawText = req.body?.textModels;
+  const rawVision = req.body?.visionModels;
+
+  if (!Array.isArray(rawText) || rawText.length === 0) {
+    res.status(400).json({ ok: false, error: 'Add at least one text generation model.' });
+    return;
+  }
+  if (!Array.isArray(rawVision) || rawVision.length === 0) {
+    res.status(400).json({ ok: false, error: 'Add at least one vision/OCR model.' });
+    return;
+  }
+
+  const cleanList = (input: unknown[], label: string): string[] | null => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of input) {
+      if (typeof item !== 'string') {
+        res.status(400).json({ ok: false, error: `Invalid model entry in ${label}.` });
+        return null;
+      }
+      const slug = item.trim();
+      if (!isValidModelSlug(slug)) {
+        res.status(400).json({
+          ok: false,
+          error: `Invalid model slug "${slug.slice(0, 40)}" in ${label}.`,
+        });
+        return null;
+      }
+      if (!seen.has(slug)) {
+        seen.add(slug);
+        out.push(slug);
+      }
+    }
+    if (out.length === 0 || out.length > 12) {
+      res.status(400).json({ ok: false, error: `${label} must contain 1 to 12 models.` });
+      return null;
+    }
+    return out;
+  };
+
+  const textModels = cleanList(rawText, 'text models');
+  if (!textModels) return;
+  const visionModels = cleanList(rawVision, 'vision models');
+  if (!visionModels) return;
+
+  const store = readAdminStore();
+  store.textModels = textModels;
+  store.visionModels = visionModels;
+  writeAdminStore(store);
+
+  res.json({ ok: true, textModels, visionModels });
+});
+
+app.get('/api/admin/tickets', requireAdmin, (req, res) => {
+  const store = readAdminStore();
+  const statusFilter = typeof req.query.status === 'string' ? req.query.status : 'all';
+  const counts = {
+    all: store.tickets.length,
+    open: 0,
+    in_progress: 0,
+    solved: 0,
+  };
+  for (const t of store.tickets) {
+    if (t.status === 'open') counts.open += 1;
+    else if (t.status === 'in_progress') counts.in_progress += 1;
+    else if (t.status === 'solved') counts.solved += 1;
+  }
+
+  const filtered =
+    statusFilter === 'open' || statusFilter === 'in_progress' || statusFilter === 'solved'
+      ? store.tickets.filter((t) => t.status === statusFilter)
+      : store.tickets;
+
+  res.json({
+    ok: true,
+    tickets: filtered,
+    counts,
+  });
+});
+
+app.patch('/api/admin/tickets/:id', requireAdmin, (req, res) => {
+  const id = String(req.params.id || '');
+  const store = readAdminStore();
+  const ticket = store.tickets.find((t) => t.id === id);
+  if (!ticket) {
+    res.status(404).json({ ok: false, error: 'Ticket not found.' });
+    return;
+  }
+
+  const nextStatus = req.body?.status;
+  if (nextStatus !== undefined) {
+    if (typeof nextStatus !== 'string' || !ALLOWED_TICKET_STATUSES.has(nextStatus as TicketStatus)) {
+      res.status(400).json({ ok: false, error: 'Invalid ticket status.' });
+      return;
+    }
+    ticket.status = nextStatus as TicketStatus;
+    ticket.solvedAt = nextStatus === 'solved' ? new Date().toISOString() : null;
+  }
+
+  if (req.body?.adminNote !== undefined) {
+    if (typeof req.body.adminNote !== 'string') {
+      res.status(400).json({ ok: false, error: 'Invalid note format.' });
+      return;
+    }
+    ticket.adminNote = req.body.adminNote.trim().slice(0, 2000);
+  }
+
+  ticket.updatedAt = new Date().toISOString();
+  writeAdminStore(store);
+
+  res.json({ ok: true, ticket });
+});
+
+app.delete('/api/admin/tickets/:id', requireAdmin, (req, res) => {
+  const id = String(req.params.id || '');
+  const store = readAdminStore();
+  const before = store.tickets.length;
+  store.tickets = store.tickets.filter((t) => t.id !== id);
+  if (store.tickets.length === before) {
+    res.status(404).json({ ok: false, error: 'Ticket not found.' });
+    return;
+  }
+  writeAdminStore(store);
+  res.json({ ok: true });
 });
 
 async function start() {

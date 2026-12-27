@@ -14,6 +14,15 @@ import {
   createSamplePaper,
   isKindergartenClass,
 } from '../src/data/patterns.ts';
+import { parseTeacherIntent } from '../src/ai/intent.ts';
+import { evaluatePaperQuality } from '../src/utils/quality.ts';
+import {
+  DEFAULT_TEXT_FALLBACK_MODELS,
+  DEFAULT_VISION_FALLBACK_MODELS,
+  isValidModelSlug,
+  normalizeModelList,
+  parseCsvModelList,
+} from '../src/ai/models.ts';
 
 // 1. Golden fixture: Class-1 MCQ (English)
 {
@@ -277,6 +286,82 @@ assert.equal(
     mathCqPaper.parts?.map((p) => p.marks),
     [2, 4, 4],
     'Math CQ fallback parts should use 2+4+4 Bangladesh standard'
+  );
+}
+
+// 7. Intent parser & automated paper quality check assertions
+{
+  const enIntent = parseTeacherIntent(
+    'Make 50 marks English paper for class 5 MCQ and short questions 2 hours',
+    'en'
+  );
+  assert.equal(enIntent.className, 'Class 5');
+  assert.equal(enIntent.subject, 'English');
+  assert.equal(enIntent.fullMarks, 50);
+  assert.equal(enIntent.duration, '2 hours');
+  assert.equal(enIntent.paperPurpose, 'question-paper');
+  assert.deepEqual(enIntent.suggestedTypes, ['mcq', 'short']);
+
+  const kgIntent = parseTeacherIntent('প্লে বাংলা বর্ণমালা ২০ নম্বর', 'bn');
+  assert.equal(kgIntent.paperLang, 'bn');
+  assert.equal(kgIntent.className, 'প্লে');
+  assert.equal(kgIntent.paperPurpose, 'write-on-sheet');
+  assert.equal(kgIntent.fullMarks, 20);
+
+  const sample = createSamplePaper();
+  const report = evaluatePaperQuality(sample);
+  assert.equal(report.questionCount > 0, true);
+  assert.equal(report.duplicateCount, 0);
+
+  const withDup = {
+    ...sample,
+    questions: [
+      { id: 'd1', kind: 'short' as const, text: 'Define kinetic energy clearly', marks: 2 },
+      { id: 'd2', kind: 'short' as const, text: 'define kinetic energy clearly!', marks: 2 },
+    ],
+  };
+  const dupReport = evaluatePaperQuality(withDup);
+  assert.equal(dupReport.duplicateCount, 1, 'Duplicate detector should catch repeated stems');
+}
+
+// 8. Model fallback chain & slug validation checks
+{
+  const requiredTextModels = [
+    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    'z-ai/glm-5.3:free',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    'prime-intellect/intellect-4:free',
+    'liquid/lfm-3-1.7b:free',
+    'openrouter/free',
+  ];
+  for (const slug of requiredTextModels) {
+    assert.equal(
+      DEFAULT_TEXT_FALLBACK_MODELS.includes(slug),
+      true,
+      `Text fallback chain must include ${slug}`
+    );
+  }
+  assert.equal(
+    DEFAULT_VISION_FALLBACK_MODELS[0],
+    'nvidia/nemotron-3.5-super-vl:free',
+    'Vision fallback chain should start with Nemotron 3.5 Super VL'
+  );
+  assert.equal(isValidModelSlug('nvidia/nemotron-3-ultra-550b-a55b:free'), true);
+  assert.equal(isValidModelSlug('bad model with spaces'), false);
+  assert.equal(isValidModelSlug('../etc/passwd'), false);
+
+  const normalized = normalizeModelList(
+    ['z-ai/glm-5.3:free', 'z-ai/glm-5.3:free', 'bad slug!', 'openrouter/free'],
+    DEFAULT_TEXT_FALLBACK_MODELS
+  );
+  assert.deepEqual(normalized, ['z-ai/glm-5.3:free', 'openrouter/free']);
+
+  const many = Array.from({ length: 18 }, (_, i) => `org/model-${i}:free`);
+  assert.equal(normalizeModelList(many, DEFAULT_TEXT_FALLBACK_MODELS).length, 12);
+
+  assert.deepEqual(
+    parseCsvModelList('z-ai/glm-5.3:free | openrouter/free, invalid slug'),
+    ['z-ai/glm-5.3:free', 'openrouter/free']
   );
 }
 

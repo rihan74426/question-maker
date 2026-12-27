@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Clock,
   FileCode2,
   FileSpreadsheet,
   FileText,
@@ -12,17 +13,21 @@ import {
   Printer,
   Sigma,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
-import { PaperPattern, UILang } from '../types';
+import { PaperPattern, QuestionPaper, UILang } from '../types';
 import { STRINGS } from '../i18n/strings';
+import { parseTeacherIntent } from '../ai/intent';
 import InteractiveGridBackground from './InteractiveGridBackground';
 
 interface LandingPageProps {
   uiLang: UILang;
   patterns: PaperPattern[];
+  recentPapers?: QuestionPaper[];
   onOpenEditor: () => void;
   onStartFromPattern: (pattern: PaperPattern) => void;
   onQuickStart?: (mode: 'wizard' | 'blank', query: string) => void;
+  onResumePaper?: (paperId: string) => void;
   onOpenLegal: (page: 'privacy' | 'terms') => void;
   onOpenFeedback: () => void;
 }
@@ -83,9 +88,11 @@ function useRevealObserver() {
 export default function LandingPage({
   uiLang,
   patterns,
+  recentPapers = [],
   onOpenEditor,
   onStartFromPattern,
   onQuickStart,
+  onResumePaper,
   onOpenLegal,
   onOpenFeedback,
 }: LandingPageProps) {
@@ -95,6 +102,7 @@ export default function LandingPage({
   const [query, setQuery] = useState('');
   const [previewScript, setPreviewScript] = useState<PreviewScript>(uiLang);
   const featuredPatterns = patterns.slice(0, 6);
+  const liveIntent = parseTeacherIntent(query, uiLang);
 
   useEffect(() => {
     setPreviewScript(uiLang);
@@ -321,9 +329,35 @@ export default function LandingPage({
               </div>
             </form>
 
-            {/* Quick sample prompts & dynamic hint */}
+            {/* Live parsed intent confirmation + sample prompts */}
             <div className="mt-3 flex flex-col items-center gap-2 text-center">
-              <p className="text-xs text-[#64748B]">{modeHint}</p>
+              {liveIntent.matchedAnything ? (
+                <p className="inline-flex flex-wrap items-center justify-center gap-x-2 text-xs font-medium text-[#0F5E4D]">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {uiLang === 'bn'
+                      ? 'যা বুঝলাম:'
+                      : uiLang === 'ar'
+                      ? 'ما تم فهمه:'
+                      : 'Understood:'}
+                  </span>
+                  <span className="text-[#17202A]">
+                    {[
+                      liveIntent.className,
+                      liveIntent.subject,
+                      liveIntent.fullMarks ? `${liveIntent.fullMarks} marks` : undefined,
+                      liveIntent.duration,
+                      liveIntent.suggestedTypes.length > 0
+                        ? liveIntent.suggestedTypes.map((tp) => tp.toUpperCase()).join(' + ')
+                        : undefined,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </p>
+              ) : (
+                <p className="text-xs text-[#64748B]">{modeHint}</p>
+              )}
               <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11.5px] text-[#64748B]">
                 {SAMPLE_PROMPTS[uiLang].map((sample, i) => (
                   <button
@@ -369,6 +403,131 @@ export default function LandingPage({
               {copy.ctaSecondary}
             </button>
           </div>
+
+          {/* Outcome-First 3 Starting Paths */}
+          <div className="mt-14 grid w-full max-w-[960px] grid-cols-1 gap-4 text-start md:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (onQuickStart) onQuickStart('wizard', query.trim());
+                else onOpenEditor();
+              }}
+              className="qpm-glow-card group flex flex-col rounded-sm p-5 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5E4D]"
+            >
+              <div className="flex items-center justify-between">
+                <ListChecks className="h-4.5 w-4.5 text-[#0F5E4D]" />
+                <span className="text-[11px] font-medium text-[#0F5E4D]">
+                  {uiLang === 'bn' ? 'প্রস্তাবিত' : uiLang === 'ar' ? 'مُوصى به' : 'Recommended'}
+                </span>
+              </div>
+              <span className="mt-3 text-base font-semibold text-[#17202A]">
+                {uiLang === 'bn'
+                  ? 'ধাপে ধাপে তৈরি করুন'
+                  : uiLang === 'ar'
+                  ? 'إنشاء موجه بالخطوات'
+                  : 'Create with Setup'}
+              </span>
+              <span className="mt-1 text-xs leading-relaxed text-[#5B6575]">
+                {uiLang === 'bn'
+                  ? 'নতুনদের জন্য — ভাষা, শ্রেণি ও নম্বর বণ্টন ঠিক করে সহজেই শুরু করুন।'
+                  : uiLang === 'ar'
+                  ? 'للمبتدئين — يضبط اللغة والصف وتوزيع الدرجات تلقائيًا.'
+                  : 'Best for beginners — picks defaults, structure, and marks distribution.'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                document
+                  .getElementById('ready-patterns')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="qpm-glow-card group flex flex-col rounded-sm p-5 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5E4D]"
+            >
+              <div className="flex items-center justify-between">
+                <LayoutGrid className="h-4.5 w-4.5 text-[#0F5E4D]" />
+                <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
+                  {patterns.length}
+                </span>
+              </div>
+              <span className="mt-3 text-base font-semibold text-[#17202A]">
+                {uiLang === 'bn'
+                  ? 'রেডি প্যাটার্ন ব্যবহার'
+                  : uiLang === 'ar'
+                  ? 'استخدام نموذج جاهز'
+                  : 'Use a Template'}
+              </span>
+              <span className="mt-1 text-xs leading-relaxed text-[#5B6575]">
+                {uiLang === 'bn'
+                  ? 'স্কুল, মাদ্রাসা ও কোচিং সেন্টারের তৈরি কাঠামো দিয়ে শুরু করুন।'
+                  : uiLang === 'ar'
+                  ? 'ابدأ بإطار جاهز للمدارس أو المعاهد أو مراكز التدريب.'
+                  : 'Start with ready NCTB, madrasa, or coaching exam layouts.'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (onQuickStart) onQuickStart('blank', query.trim());
+                else onOpenEditor();
+              }}
+              className="qpm-glow-card group flex flex-col rounded-sm p-5 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5E4D]"
+            >
+              <div className="flex items-center justify-between">
+                <FileText className="h-4.5 w-4.5 text-[#0F5E4D]" />
+                <ArrowRight className="h-3.5 w-3.5 text-[#64748B] transition-transform group-hover:translate-x-0.5 group-hover:text-[#0F5E4D]" />
+              </div>
+              <span className="mt-3 text-base font-semibold text-[#17202A]">
+                {uiLang === 'bn'
+                  ? 'খালি কাগজে শুরু'
+                  : uiLang === 'ar'
+                  ? 'البدء من الصفر'
+                  : 'Start from Scratch'}
+              </span>
+              <span className="mt-1 text-xs leading-relaxed text-[#5B6575]">
+                {uiLang === 'bn'
+                  ? 'সরাসরি Add+ এবং ড্র্যাগ করে নিজের মতো প্রশ্নপত্র সাজান।'
+                  : uiLang === 'ar'
+                  ? 'افتح ورقة فارغة مع زر Add+ والسحب لإعادة الترتيب.'
+                  : 'Jump onto a blank sheet with Add+ and drag-to-reorder.'}
+              </span>
+            </button>
+          </div>
+
+          {/* Continue Previous Work strip */}
+          {recentPapers.length > 0 && onResumePaper && (
+            <div className="mt-8 w-full max-w-[960px] text-start">
+              <div className="mb-2.5 flex items-center gap-1.5 text-xs font-medium text-[#64748B]">
+                <Clock className="h-3.5 w-3.5 text-[#0F5E4D]" />
+                <span>
+                  {uiLang === 'bn'
+                    ? 'আগের কাজ চালিয়ে যান'
+                    : uiLang === 'ar'
+                    ? 'متابعة أعمالك السابقة'
+                    : 'Continue your previous work'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {recentPapers.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onResumePaper(p.id)}
+                    className="qpm-glow-card flex flex-col items-start rounded-sm px-3.5 py-2.5 text-start"
+                  >
+                    <span className="w-full truncate text-xs font-semibold text-[#17202A]">
+                      {p.title || p.subject || 'Untitled paper'}
+                    </span>
+                    <span className="mt-0.5 text-[11px] text-[#64748B]">
+                      {p.className} · {p.fullMarks} marks
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Quiet Capability Rail matching screenshot bottom rail */}
           <div className="mt-14 w-full max-w-[960px]">

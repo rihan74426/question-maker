@@ -1,0 +1,1065 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  Clock,
+  Lock,
+  LogOut,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Shield,
+  Ticket,
+  Trash2,
+} from 'lucide-react';
+import { UILang } from '../types';
+import {
+  DEFAULT_TEXT_FALLBACK_MODELS,
+  DEFAULT_VISION_FALLBACK_MODELS,
+  SUGGESTED_FREE_MODELS,
+  isValidModelSlug,
+} from '../ai/models';
+
+type TicketStatus = 'open' | 'in_progress' | 'solved';
+
+interface ReportTicket {
+  id: string;
+  ticketCode: string;
+  type: string;
+  message: string;
+  contact: string;
+  status: TicketStatus;
+  adminNote: string;
+  createdAt: string;
+  updatedAt: string;
+  solvedAt: string | null;
+  smtpSent: boolean;
+  diagnosticsSummary?: {
+    uiLang?: string;
+    screen?: string;
+    patternId?: string | null;
+    paperLang?: string;
+  };
+  hasPaperSnapshot: boolean;
+  hasScreenshot: boolean;
+}
+
+interface TicketCounts {
+  all: number;
+  open: number;
+  in_progress: number;
+  solved: number;
+}
+
+interface AdminConsoleTabProps {
+  uiLang: UILang;
+  onModelsUpdated?: () => void;
+}
+
+const TYPE_LABELS: Record<string, string> = {
+  bug: 'Bug',
+  idea: 'Idea',
+  'wrong-content': 'Wrong Content',
+  pattern: 'Pattern',
+  other: 'Other',
+};
+
+function formatShortDate(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsoleTabProps) {
+  // Admin session token lives strictly in memory (never localStorage/sessionStorage)
+  const [token, setToken] = useState<string>('');
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [envLocked, setEnvLocked] = useState(false);
+
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [subTab, setSubTab] = useState<'models' | 'tickets'>('models');
+
+  // Models state
+  const [textModels, setTextModels] = useState<string[]>(DEFAULT_TEXT_FALLBACK_MODELS);
+  const [visionModels, setVisionModels] = useState<string[]>(DEFAULT_VISION_FALLBACK_MODELS);
+  const [newTextSlug, setNewTextSlug] = useState('');
+  const [newVisionSlug, setNewVisionSlug] = useState('');
+  const [openRouterConfigured, setOpenRouterConfigured] = useState(false);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsSaving, setModelsSaving] = useState(false);
+  const [modelsNotice, setModelsNotice] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  // Tickets state
+  const [ticketFilter, setTicketFilter] = useState<'all' | TicketStatus>('all');
+  const [tickets, setTickets] = useState<ReportTicket[]>([]);
+  const [counts, setCounts] = useState<TicketCounts>({ all: 0, open: 0, in_progress: 0, solved: 0 });
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [ticketsLoading, setTicketsLoading] = useState(false);
+  const [ticketBusyId, setTicketBusyId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [ticketsNotice, setTicketsNotice] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const authHeaders = useCallback(
+    () => ({
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    }),
+    [token]
+  );
+
+  const loadStatus = useCallback(async () => {
+    setStatusLoading(true);
+    try {
+      const res = await fetch('/api/admin/status');
+      const data = (await res.json()) as {
+        needsSetup?: boolean;
+        envLocked?: boolean;
+      };
+      setNeedsSetup(Boolean(data.needsSetup));
+      setEnvLocked(Boolean(data.envLocked));
+    } catch {
+      setAuthError('Could not check admin status.');
+    } finally {
+      setStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadStatus();
+  }, [loadStatus]);
+
+  const loadConfig = useCallback(async () => {
+    if (!token) return;
+    setModelsLoading(true);
+    setModelsNotice(null);
+    try {
+      const res = await fetch('/api/admin/config', { headers: { Authorization: `Bearer ${token}` } });
+      if (res.status === 401) {
+        setToken('');
+        setAuthError('Session expired. Please sign in again.');
+        return;
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        textModels?: string[];
+        visionModels?: string[];
+        openRouterConfigured?: boolean;
+      };
+      if (data.ok) {
+        if (Array.isArray(data.textModels)) setTextModels(data.textModels);
+        if (Array.isArray(data.visionModels)) setVisionModels(data.visionModels);
+        setOpenRouterConfigured(Boolean(data.openRouterConfigured));
+      }
+    } catch {
+      setModelsNotice({ ok: false, msg: 'Could not load model chains.' });
+    } finally {
+      setModelsLoading(false);
+    }
+  }, [token]);
+
+  const loadTickets = useCallback(
+    async (filter: 'all' | TicketStatus) => {
+      if (!token) return;
+      setTicketsLoading(true);
+      setTicketsNotice(null);
+      try {
+        const qs = filter === 'all' ? '' : `?status=${encodeURIComponent(filter)}`;
+        const res = await fetch(`/api/admin/tickets${qs}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.status === 401) {
+          setToken('');
+          setAuthError('Session expired. Please sign in again.');
+          return;
+        }
+        const data = (await res.json()) as {
+          ok?: boolean;
+          tickets?: ReportTicket[];
+          counts?: TicketCounts;
+        };
+        if (data.ok && Array.isArray(data.tickets)) {
+          setTickets(data.tickets);
+          if (data.counts) setCounts(data.counts);
+          setNoteDrafts((prev) => {
+            const next = { ...prev };
+            for (const t of data.tickets!) {
+              if (next[t.id] === undefined) next[t.id] = t.adminNote || '';
+            }
+            return next;
+          });
+        }
+      } catch {
+        setTicketsNotice({ ok: false, msg: 'Could not load report tickets.' });
+      } finally {
+        setTicketsLoading(false);
+      }
+    },
+    [token]
+  );
+
+  useEffect(() => {
+    if (!token) return;
+    loadConfig();
+    loadTickets(ticketFilter);
+  }, [token, ticketFilter, loadConfig, loadTickets]);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    if (needsSetup) {
+      if (password.length < 8) {
+        setAuthError('Use at least 8 characters for the admin password.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setAuthError('Passwords do not match.');
+        return;
+      }
+    }
+
+    setAuthBusy(true);
+    try {
+      const endpoint = needsSetup ? '/api/admin/claim' : '/api/admin/login';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      const data = (await res.json()) as { ok?: boolean; token?: string; error?: string };
+      if (!res.ok || !data.ok || !data.token) {
+        setAuthError(data.error || 'Could not sign in.');
+        return;
+      }
+      setToken(data.token);
+      setNeedsSetup(false);
+      setPassword('');
+      setConfirmPassword('');
+    } catch {
+      setAuthError('Network error while contacting the server.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (token) {
+      try {
+        await fetch('/api/admin/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        // Ignore network errors during sign-out
+      }
+    }
+    setToken('');
+    setConfirmDeleteId(null);
+  };
+
+  const moveItem = (
+    list: string[],
+    setList: (next: string[]) => void,
+    index: number,
+    delta: -1 | 1
+  ) => {
+    const target = index + delta;
+    if (target < 0 || target >= list.length) return;
+    const copy = [...list];
+    [copy[index], copy[target]] = [copy[target], copy[index]];
+    setList(copy);
+    setModelsNotice(null);
+  };
+
+  const removeItem = (list: string[], setList: (next: string[]) => void, index: number) => {
+    if (list.length <= 1) {
+      setModelsNotice({ ok: false, msg: 'Keep at least 1 model in the fallback chain.' });
+      return;
+    }
+    setList(list.filter((_, idx) => idx !== index));
+    setModelsNotice(null);
+  };
+
+  const addModelSlug = (
+    raw: string,
+    list: string[],
+    setList: (next: string[]) => void,
+    clear: () => void
+  ) => {
+    const slug = raw.trim();
+    if (!slug) return;
+    if (!isValidModelSlug(slug)) {
+      setModelsNotice({
+        ok: false,
+        msg: 'Enter a valid OpenRouter model slug (e.g. nvidia/nemotron-3-ultra-550b-a55b:free).',
+      });
+      return;
+    }
+    if (list.includes(slug)) {
+      setModelsNotice({ ok: false, msg: 'That model is already in this chain.' });
+      return;
+    }
+    if (list.length >= 12) {
+      setModelsNotice({ ok: false, msg: 'Maximum 12 models per chain.' });
+      return;
+    }
+    setList([...list, slug]);
+    clear();
+    setModelsNotice(null);
+  };
+
+  const handleSaveModels = async () => {
+    setModelsSaving(true);
+    setModelsNotice(null);
+    try {
+      const res = await fetch('/api/admin/config', {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({ textModels, visionModels }),
+      });
+      if (res.status === 401) {
+        setToken('');
+        setAuthError('Session expired. Please sign in again.');
+        return;
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        textModels?: string[];
+        visionModels?: string[];
+      };
+      if (!res.ok || !data.ok) {
+        setModelsNotice({ ok: false, msg: data.error || 'Could not save model chains.' });
+        return;
+      }
+      if (data.textModels) setTextModels(data.textModels);
+      if (data.visionModels) setVisionModels(data.visionModels);
+      setModelsNotice({ ok: true, msg: 'Fallback chains saved and active immediately.' });
+      onModelsUpdated?.();
+    } catch {
+      setModelsNotice({ ok: false, msg: 'Network error while saving model chains.' });
+    } finally {
+      setModelsSaving(false);
+    }
+  };
+
+  const handleUpdateTicket = async (
+    id: string,
+    patch: { status?: TicketStatus; adminNote?: string }
+  ) => {
+    setTicketBusyId(id);
+    setTicketsNotice(null);
+    try {
+      const res = await fetch(`/api/admin/tickets/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: authHeaders(),
+        body: JSON.stringify(patch),
+      });
+      if (res.status === 401) {
+        setToken('');
+        setAuthError('Session expired. Please sign in again.');
+        return;
+      }
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setTicketsNotice({ ok: false, msg: data.error || 'Could not update ticket.' });
+        return;
+      }
+      await loadTickets(ticketFilter);
+    } catch {
+      setTicketsNotice({ ok: false, msg: 'Network error while updating ticket.' });
+    } finally {
+      setTicketBusyId(null);
+    }
+  };
+
+  const handleDeleteTicket = async (id: string) => {
+    setTicketBusyId(id);
+    setTicketsNotice(null);
+    try {
+      const res = await fetch(`/api/admin/tickets/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        setToken('');
+        setAuthError('Session expired. Please sign in again.');
+        return;
+      }
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setTicketsNotice({ ok: false, msg: data.error || 'Could not delete ticket.' });
+        return;
+      }
+      setConfirmDeleteId(null);
+      await loadTickets(ticketFilter);
+    } catch {
+      setTicketsNotice({ ok: false, msg: 'Network error while deleting ticket.' });
+    } finally {
+      setTicketBusyId(null);
+    }
+  };
+
+  if (statusLoading) {
+    return (
+      <div className="py-10 text-center text-xs text-[#64748B]">
+        Checking admin console access...
+      </div>
+    );
+  }
+
+  if (!token) {
+    return (
+      <div className="mx-auto max-w-md space-y-4 py-2">
+        <div className="flex items-start gap-3 rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] p-4">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#0F5E4D]" />
+          <div className="space-y-1 text-xs leading-relaxed text-[#475569]">
+            <div className="font-semibold text-[#17202A]">
+              {needsSetup
+                ? uiLang === 'bn'
+                  ? 'অ্যাডমিন পাসওয়ার্ড সেট করুন'
+                  : uiLang === 'ar'
+                  ? 'إعداد كلمة مرور المشرف'
+                  : 'Claim Admin Console Password'
+                : uiLang === 'bn'
+                ? 'অ্যাডমিন কনসোলে সাইন ইন'
+                : uiLang === 'ar'
+                ? 'تسجيل دخول المشرف'
+                : 'Admin Console Sign-In'}
+            </div>
+            <p>
+              {needsSetup
+                ? 'Create an admin password (8+ characters) to protect model fallback settings and incoming report tickets. You can also override this anytime via the ADMIN_PASSCODE server secret.'
+                : envLocked
+                ? 'Protected by the server ADMIN_PASSCODE secret. Enter it below to manage fallback models and report tickets.'
+                : 'Enter your admin password to manage AI fallback models and solve teacher report tickets.'}
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleAuthSubmit} className="space-y-3">
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-[#475569]">
+              {needsSetup ? 'New admin password' : 'Admin password'}
+            </label>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete={needsSetup ? 'new-password' : 'current-password'}
+              placeholder={needsSetup ? 'Minimum 8 characters' : 'Enter password'}
+              className="w-full rounded-lg border border-[#DCE1E8] bg-white px-3 py-2 text-sm text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
+            />
+          </div>
+
+          {needsSetup && (
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-[#475569]">Confirm password</label>
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                autoComplete="new-password"
+                placeholder="Re-enter password"
+                className="w-full rounded-lg border border-[#DCE1E8] bg-white px-3 py-2 text-sm text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
+              />
+            </div>
+          )}
+
+          {authError && (
+            <p className="rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+              {authError}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={authBusy}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#0B473A] disabled:opacity-50"
+          >
+            <Shield className="h-3.5 w-3.5" />
+            {authBusy
+              ? 'Verifying...'
+              : needsSetup
+              ? 'Set Admin Password & Enter'
+              : 'Unlock Admin Console'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Header bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF1F5] pb-3">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSubTab('models')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              subTab === 'models'
+                ? 'bg-[#F0FDF9] text-[#0F5E4D] border border-[#0F5E4D]/30'
+                : 'border border-transparent text-[#5B6575] hover:text-[#17202A]'
+            }`}
+          >
+            <Shield className="h-3.5 w-3.5" />
+            AI Models
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('tickets')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              subTab === 'tickets'
+                ? 'bg-[#F0FDF9] text-[#0F5E4D] border border-[#0F5E4D]/30'
+                : 'border border-transparent text-[#5B6575] hover:text-[#17202A]'
+            }`}
+          >
+            <Ticket className="h-3.5 w-3.5" />
+            Report Tickets
+            {counts.open > 0 && (
+              <span className="rounded bg-[#0F5E4D] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                {counts.open}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="inline-flex items-center gap-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#5B6575] hover:text-[#17202A]"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          Lock
+        </button>
+      </div>
+
+      {subTab === 'models' && (
+        <div className="space-y-5">
+          <div
+            className={`rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed ${
+              openRouterConfigured
+                ? 'border-[#0F5E4D]/30 bg-[#F0FDF9] text-[#0F5E4D]'
+                : 'border-[#D97706]/35 bg-[#FFFBEB] text-[#92400E]'
+            }`}
+          >
+            {openRouterConfigured
+              ? 'Server OpenRouter key is active. Requests try model #1 first and automatically fall back down the list on rate limits, timeouts, errors, or invalid JSON.'
+              : 'Server OPENROUTER_API_KEY is not set yet. You can still configure and save your fallback order here now.'}
+          </div>
+
+          {modelsLoading ? (
+            <div className="py-6 text-center text-xs text-[#64748B]">Loading model chains...</div>
+          ) : (
+            <>
+              {/* Text Generation Chain */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-semibold text-[#17202A]">
+                      Text Generation Fallback Chain
+                    </h3>
+                    <p className="text-[11px] text-[#64748B]">
+                      Used for generating question papers. Priority order: top runs first.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTextModels([...DEFAULT_TEXT_FALLBACK_MODELS]);
+                      setModelsNotice(null);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F5E4D] hover:underline"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset defaults
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {textModels.map((slug, idx) => (
+                    <div
+                      key={`${slug}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-[#DCE1E8] bg-white px-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="shrink-0 font-mono text-[10px] font-semibold text-[#0F5E4D]">
+                            #{idx + 1}
+                          </span>
+                          <span className="truncate font-mono text-xs text-[#17202A]">{slug}</span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => moveItem(textModels, setTextModels, idx, -1)}
+                          disabled={idx === 0}
+                          aria-label="Move up"
+                          className="rounded p-1 text-[#5B6575] hover:bg-[#F1F4F9] disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveItem(textModels, setTextModels, idx, 1)}
+                          disabled={idx === textModels.length - 1}
+                          aria-label="Move down"
+                          className="rounded p-1 text-[#5B6575] hover:bg-[#F1F4F9] disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeItem(textModels, setTextModels, idx)}
+                          aria-label="Remove model"
+                          className="rounded p-1 text-[#B91C1C] hover:bg-[#FEF2F2]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newTextSlug}
+                    onChange={(e) => setNewTextSlug(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addModelSlug(newTextSlug, textModels, setTextModels, () => setNewTextSlug(''));
+                      }
+                    }}
+                    placeholder="Add OpenRouter slug (e.g. z-ai/glm-5.3:free)"
+                    className="flex-1 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 font-mono text-xs text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      addModelSlug(newTextSlug, textModels, setTextModels, () => setNewTextSlug(''))
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 text-xs font-medium text-[#17202A] hover:bg-[#F7F8FA]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {SUGGESTED_FREE_MODELS.filter(
+                    (m) => (m.role === 'text' || m.role === 'both') && !textModels.includes(m.id)
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() =>
+                        addModelSlug(m.id, textModels, setTextModels, () => setNewTextSlug(''))
+                      }
+                      title={m.note}
+                      className="rounded border border-[#DCE1E8] bg-[#F8FAFC] px-2 py-1 text-[11px] text-[#475569] hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+                    >
+                      + {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Vision / OCR Chain */}
+              <div className="space-y-2.5 border-t border-[#EEF1F5] pt-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-semibold text-[#17202A]">
+                      Vision / OCR Fallback Chain
+                    </h3>
+                    <p className="text-[11px] text-[#64748B]">
+                      Used when teachers scan a textbook photo. Priority order: top runs first.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVisionModels([...DEFAULT_VISION_FALLBACK_MODELS]);
+                      setModelsNotice(null);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F5E4D] hover:underline"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset defaults
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {visionModels.map((slug, idx) => (
+                    <div
+                      key={`${slug}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-[#DCE1E8] bg-white px-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="shrink-0 font-mono text-[10px] font-semibold text-[#0F5E4D]">
+                            #{idx + 1}
+                          </span>
+                          <span className="truncate font-mono text-xs text-[#17202A]">{slug}</span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => moveItem(visionModels, setVisionModels, idx, -1)}
+                          disabled={idx === 0}
+                          aria-label="Move up"
+                          className="rounded p-1 text-[#5B6575] hover:bg-[#F1F4F9] disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveItem(visionModels, setVisionModels, idx, 1)}
+                          disabled={idx === visionModels.length - 1}
+                          aria-label="Move down"
+                          className="rounded p-1 text-[#5B6575] hover:bg-[#F1F4F9] disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeItem(visionModels, setVisionModels, idx)}
+                          aria-label="Remove model"
+                          className="rounded p-1 text-[#B91C1C] hover:bg-[#FEF2F2]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newVisionSlug}
+                    onChange={(e) => setNewVisionSlug(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addModelSlug(newVisionSlug, visionModels, setVisionModels, () =>
+                          setNewVisionSlug('')
+                        );
+                      }
+                    }}
+                    placeholder="Add vision slug (e.g. nvidia/nemotron-3.5-super-vl:free)"
+                    className="flex-1 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 font-mono text-xs text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      addModelSlug(newVisionSlug, visionModels, setVisionModels, () =>
+                        setNewVisionSlug('')
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 text-xs font-medium text-[#17202A] hover:bg-[#F7F8FA]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {SUGGESTED_FREE_MODELS.filter(
+                    (m) => (m.role === 'vision' || m.role === 'both') && !visionModels.includes(m.id)
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() =>
+                        addModelSlug(m.id, visionModels, setVisionModels, () =>
+                          setNewVisionSlug('')
+                        )
+                      }
+                      title={m.note}
+                      className="rounded border border-[#DCE1E8] bg-[#F8FAFC] px-2 py-1 text-[11px] text-[#475569] hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+                    >
+                      + {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {modelsNotice && (
+                <p
+                  className={`rounded-lg border px-3 py-2 text-xs ${
+                    modelsNotice.ok
+                      ? 'border-[#0F766E]/30 bg-[#F0FDFA] text-[#115E59]'
+                      : 'border-[#DC2626]/30 bg-[#FEF2F2] text-[#991B1B]'
+                  }`}
+                >
+                  {modelsNotice.msg}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleSaveModels}
+                  disabled={modelsSaving}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {modelsSaving ? 'Saving...' : 'Save Fallback Chains'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {subTab === 'tickets' && (
+        <div className="space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All (${counts.all})` },
+                  { id: 'open', label: `Open (${counts.open})` },
+                  { id: 'in_progress', label: `In Progress (${counts.in_progress})` },
+                  { id: 'solved', label: `Solved (${counts.solved})` },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setTicketFilter(f.id)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    ticketFilter === f.id
+                      ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                      : 'border-[#DCE1E8] bg-white text-[#5B6575] hover:text-[#17202A]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => loadTickets(ticketFilter)}
+              disabled={ticketsLoading}
+              className="inline-flex items-center gap-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 py-1 text-xs font-medium text-[#5B6575] hover:text-[#17202A] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${ticketsLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+
+          {ticketsNotice && (
+            <p
+              className={`rounded-lg border px-3 py-2 text-xs ${
+                ticketsNotice.ok
+                  ? 'border-[#0F766E]/30 bg-[#F0FDFA] text-[#115E59]'
+                  : 'border-[#DC2626]/30 bg-[#FEF2F2] text-[#991B1B]'
+              }`}
+            >
+              {ticketsNotice.msg}
+            </p>
+          )}
+
+          {ticketsLoading && tickets.length === 0 ? (
+            <div className="py-8 text-center text-xs text-[#64748B]">Loading tickets...</div>
+          ) : tickets.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[#DCE1E8] bg-[#F8FAFC] px-4 py-8 text-center text-xs text-[#64748B]">
+              No report tickets in this view yet. Reports submitted via the Feedback modal appear here automatically.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {tickets.map((ticket) => {
+                const busy = ticketBusyId === ticket.id;
+                const draftNote = noteDrafts[ticket.id] ?? ticket.adminNote ?? '';
+                const statusBadgeClass =
+                  ticket.status === 'solved'
+                    ? 'border-[#0F766E]/30 bg-[#F0FDFA] text-[#115E59]'
+                    : ticket.status === 'in_progress'
+                    ? 'border-[#D97706]/35 bg-[#FFFBEB] text-[#92400E]'
+                    : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#334155]';
+
+                return (
+                  <div
+                    key={ticket.id}
+                    className="space-y-2.5 rounded-lg border border-[#DCE1E8] bg-white p-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono font-semibold text-[#0F5E4D]">
+                          {ticket.ticketCode}
+                        </span>
+                        <span className="rounded border border-[#DCE1E8] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
+                          {TYPE_LABELS[ticket.type] || ticket.type}
+                        </span>
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${statusBadgeClass}`}
+                        >
+                          {ticket.status === 'in_progress'
+                            ? 'In Progress'
+                            : ticket.status === 'solved'
+                            ? 'Solved'
+                            : 'Open'}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-[#64748B]">
+                        {formatShortDate(ticket.createdAt)}
+                      </span>
+                    </div>
+
+                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[#17202A]">
+                      {ticket.message}
+                    </p>
+
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#64748B]">
+                      <span>Contact: {ticket.contact || '—'}</span>
+                      {ticket.diagnosticsSummary?.uiLang && (
+                        <span>UI: {ticket.diagnosticsSummary.uiLang}</span>
+                      )}
+                      {ticket.diagnosticsSummary?.paperLang && (
+                        <span>Paper: {ticket.diagnosticsSummary.paperLang}</span>
+                      )}
+                      {ticket.diagnosticsSummary?.screen && (
+                        <span>Screen: {ticket.diagnosticsSummary.screen}</span>
+                      )}
+                      <span>Email: {ticket.smtpSent ? 'sent' : 'stored locally'}</span>
+                      {ticket.hasScreenshot && <span>Has screenshot</span>}
+                      {ticket.hasPaperSnapshot && <span>Has paper snapshot</span>}
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-[#EEF1F5] pt-2.5">
+                      <label className="block text-[11px] font-medium text-[#475569]">
+                        Admin note
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={draftNote}
+                          onChange={(e) =>
+                            setNoteDrafts((prev) => ({ ...prev, [ticket.id]: e.target.value }))
+                          }
+                          placeholder="Add resolution note or internal context..."
+                          className="flex-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleUpdateTicket(ticket.id, { adminNote: draftNote })}
+                          className="rounded-md border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#17202A] hover:bg-[#F7F8FA] disabled:opacity-50"
+                        >
+                          Save note
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {ticket.status !== 'solved' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleUpdateTicket(ticket.id, {
+                                status: 'solved',
+                                adminNote: draftNote,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md bg-[#0F5E4D] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#0B473A] disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Mark Solved
+                          </button>
+                        )}
+                        {ticket.status === 'open' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleUpdateTicket(ticket.id, {
+                                status: 'in_progress',
+                                adminNote: draftNote,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 py-1 text-xs font-medium text-[#475569] hover:bg-[#F7F8FA] disabled:opacity-50"
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            In Progress
+                          </button>
+                        )}
+                        {ticket.status === 'solved' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleUpdateTicket(ticket.id, {
+                                status: 'open',
+                                adminNote: draftNote,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 py-1 text-xs font-medium text-[#475569] hover:bg-[#F7F8FA] disabled:opacity-50"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Reopen
+                          </button>
+                        )}
+                      </div>
+
+                      {confirmDeleteId === ticket.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-[#991B1B]">Delete ticket?</span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDeleteTicket(ticket.id)}
+                            className="rounded-md bg-[#B91C1C] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#991B1B] disabled:opacity-50"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="rounded-md border border-[#DCE1E8] bg-white px-2 py-1 text-[11px] text-[#475569]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(ticket.id)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[#B91C1C] hover:underline"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

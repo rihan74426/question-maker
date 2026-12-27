@@ -15,10 +15,12 @@ import {
 import { STRINGS } from './i18n/strings';
 import {
   BUILTIN_PATTERNS,
+  applyLanguageDefaults,
   buildQuestionsFromPattern,
   createSamplePaper,
   isKindergartenClass,
 } from './data/patterns';
+import { parseTeacherIntent } from './ai/intent';
 import { createId } from './utils/numbering';
 import {
   WorkspaceMode,
@@ -82,6 +84,8 @@ export default function App() {
   const [bankOpen, setBankOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [understoodSummary, setUnderstoodSummary] = useState<string | null>(null);
+  const [navScrolled, setNavScrolled] = useState(false);
   const [fundamentalsSeed, setFundamentalsSeed] = useState<{
     nonce: number;
     selectedTypes: ContractQuestionType[];
@@ -90,7 +94,7 @@ export default function App() {
     goToAI?: boolean;
   } | null>(null);
   const [aiWarnings, setAIWarnings] = useState<string[]>([]);
-  const [settingsTab, setSettingsTab] = useState<'ai' | 'school' | 'fonts' | 'lang'>('ai');
+  const [settingsTab, setSettingsTab] = useState<'ai' | 'school' | 'fonts' | 'lang' | 'admin'>('ai');
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => loadWorkspaceMode());
   const [builtInAi, setBuiltInAi] = useState<BuiltInAIStatus>({
     builtInAiConfigured: false,
@@ -148,6 +152,12 @@ export default function App() {
       active = false;
     };
   }, []);
+  useEffect(() => {
+    const onScroll = () => setNavScrolled(window.scrollY > 14);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const handleChangeUILang = (lang: UILang) => {
     setUILang(lang);
@@ -158,7 +168,7 @@ export default function App() {
     setRoute('app');
   };
 
-  const openSettingsWithTab = (tab: 'ai' | 'school' | 'fonts' | 'lang' = 'ai') => {
+  const openSettingsWithTab = (tab: 'ai' | 'school' | 'fonts' | 'lang' | 'admin' = 'ai') => {
     setSettingsTab(tab);
     setSettingsOpen(true);
   };
@@ -266,27 +276,84 @@ export default function App() {
   };
 
   const handleQuickStartFromHero = (mode: 'wizard' | 'blank', query: string) => {
-    const fresh = createSamplePaper();
+    const parsed = parseTeacherIntent(query, uiLang);
+    let fresh = createSamplePaper();
     fresh.id = createId('paper');
     const clean = query.trim();
-    fresh.title = clean || (uiLang === 'bn' ? 'নতুন প্রশ্নপত্র' : uiLang === 'ar' ? 'ورقة اختبار جديدة' : 'New Question Paper');
-    if (clean) {
-      fresh.subject = clean.slice(0, 64);
+
+    if (parsed.paperLang) {
+      fresh = applyLanguageDefaults(fresh, parsed.paperLang);
     }
-    fresh.schoolName = schoolProfile.schoolName;
-    fresh.schoolNameAlt = schoolProfile.schoolNameAlt;
-    fresh.schoolAddress = schoolProfile.schoolAddress;
-    fresh.examTitle = schoolProfile.examTitle;
-    fresh.instructions = schoolProfile.defaultInstructions;
+
+    fresh.title = clean || (uiLang === 'bn' ? 'নতুন প্রশ্নপত্র' : uiLang === 'ar' ? 'ورقة اختبار جديدة' : 'New Question Paper');
+    fresh.schoolName = schoolProfile.schoolName || fresh.schoolName;
+    fresh.schoolNameAlt = schoolProfile.schoolNameAlt || fresh.schoolNameAlt;
+    fresh.schoolAddress = schoolProfile.schoolAddress || fresh.schoolAddress;
+    fresh.examTitle = schoolProfile.examTitle || fresh.examTitle;
+    fresh.instructions = schoolProfile.defaultInstructions || fresh.instructions;
+
+    if (parsed.className) fresh.className = parsed.className;
+    if (parsed.subject) fresh.subject = parsed.subject;
+    else if (clean && !parsed.matchedAnything) fresh.subject = clean.slice(0, 64);
+    if (parsed.fullMarks) fresh.fullMarks = parsed.fullMarks;
+    else fresh.fullMarks = 50;
+    if (parsed.duration) fresh.duration = parsed.duration;
+
+    if (parsed.paperPurpose) {
+      const isSheet = parsed.paperPurpose === 'write-on-sheet';
+      fresh.settings = {
+        ...fresh.settings,
+        paperPurpose: parsed.paperPurpose,
+        examStyle: parsed.examStyle ?? (isSheet ? 'kindergarten' : 'institution'),
+        showStudentBox: isSheet,
+        showRollBox: isSheet,
+        showMarksBox: isSheet,
+        showDateBox: isSheet,
+      };
+    } else if (parsed.examStyle) {
+      fresh.settings = { ...fresh.settings, examStyle: parsed.examStyle };
+    }
+
     fresh.questions = [];
-    fresh.fullMarks = 50;
     setPapers((prev) => [fresh, ...prev]);
     setActivePaperId(fresh.id);
     setPast([]);
     setFuture([]);
     setAIWarnings([]);
+
+    if (parsed.suggestedTypes.length > 0) {
+      setFundamentalsSeed({
+        nonce: Date.now(),
+        selectedTypes: parsed.suggestedTypes,
+        counts: { mcq: 10, short: 5, fill: 5, cq: 2 },
+        marksPerQ: { mcq: 1, short: 2, fill: 1, cq: 10 },
+        goToAI: false,
+      });
+    }
+
+    if (parsed.matchedAnything) {
+      const summaryParts = [
+        parsed.className,
+        parsed.subject,
+        parsed.fullMarks ? `${parsed.fullMarks} marks` : undefined,
+        parsed.duration,
+        parsed.suggestedTypes.length > 0 ? parsed.suggestedTypes.map((tp) => tp.toUpperCase()).join(' + ') : undefined,
+      ].filter(Boolean);
+      setUnderstoodSummary(summaryParts.join(' · '));
+    } else {
+      setUnderstoodSummary(null);
+    }
+
     setRoute('app');
     setWizardOpen(mode === 'wizard');
+  };
+
+  const handleResumePaper = (paperId: string) => {
+    setActivePaperId(paperId);
+    setPast([]);
+    setFuture([]);
+    setAIWarnings([]);
+    setRoute('app');
   };
 
   const handleCompleteFundamentals = (res: FundamentalsResult) => {
@@ -392,22 +459,27 @@ export default function App() {
 
   return (
     <div dir={uiLang === 'ar' ? 'rtl' : 'ltr'} className="min-h-screen bg-[#F4F5F7] text-[#17202A]">
-      {/* Strict 3-Zone Top Bar */}
-      <header className="no-print sticky top-0 z-30 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-xs">
+      {/* Strict 3-Zone Living Top Bar */}
+      <header className={`no-print qpm-navbar ${navScrolled ? 'is-scrolled' : ''}`}>
+        <div className="qpm-navbar-sweep" aria-hidden="true" />
         <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
           <button
             type="button"
             onClick={() => setRoute('landing')}
-            className="whitespace-nowrap shrink-0 font-display text-lg font-semibold tracking-tight text-[#17202A]"
+            className="qpm-brand-btn inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 font-display text-lg font-semibold tracking-tight text-[#17202A]"
           >
+            <span className="qpm-brand-mark" aria-hidden="true">
+              <span className="qpm-brand-core" />
+            </span>
             {s.brand}
           </button>
 
-          <nav aria-label="Primary navigation" className="hidden items-center gap-6 md:flex">
+          <nav aria-label="Primary navigation" className="hidden items-center gap-7 md:flex">
             <button
               type="button"
               onClick={() => setRoute('landing')}
-              className={`whitespace-nowrap shrink-0 text-sm font-medium transition-colors ${
+              data-active={route === 'landing'}
+              className={`qpm-nav-link whitespace-nowrap shrink-0 text-sm font-medium ${
                 route === 'landing' ? 'text-[#0F5E4D]' : 'text-[#5B6575] hover:text-[#17202A]'
               }`}
             >
@@ -416,7 +488,8 @@ export default function App() {
             <button
               type="button"
               onClick={openEditor}
-              className={`whitespace-nowrap shrink-0 text-sm font-medium transition-colors ${
+              data-active={route === 'app'}
+              className={`qpm-nav-link whitespace-nowrap shrink-0 text-sm font-medium ${
                 route === 'app' ? 'text-[#0F5E4D]' : 'text-[#5B6575] hover:text-[#17202A]'
               }`}
             >
@@ -425,7 +498,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => setFeedbackOpen(true)}
-              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 text-sm font-medium text-[#5B6575] transition-colors hover:text-[#17202A]"
+              data-active={feedbackOpen}
+              className="qpm-nav-link inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-sm font-medium text-[#5B6575] hover:text-[#17202A]"
             >
               <MessageSquare className="h-3.5 w-3.5" />
               {s.feedbackBtn}
@@ -433,20 +507,21 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 text-sm font-medium text-[#5B6575] transition-colors hover:text-[#17202A]"
+              data-active={settingsOpen}
+              className="qpm-nav-link inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-sm font-medium text-[#5B6575] hover:text-[#17202A]"
             >
               <Settings className="h-3.5 w-3.5" />
               {s.settingsBtn}
             </button>
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to soothing dark mode'}
               title={theme === 'dark' ? 'Light mode' : 'Soothing dark mode'}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DCE1E8] bg-white text-[#475569] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+              className="qpm-nav-icon-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xs text-[#475569] hover:text-[#0F5E4D]"
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -454,7 +529,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={openEditor}
-                className="whitespace-nowrap shrink-0 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#0B473A]"
+                className="qpm-chamfer-btn whitespace-nowrap shrink-0 px-4 py-2 text-xs font-semibold"
               >
                 {s.openEditor}
               </button>
@@ -462,7 +537,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
-                className="whitespace-nowrap shrink-0 rounded-lg border border-[#DCE1E8] bg-white px-3.5 py-2 text-xs font-medium text-[#17202A] hover:bg-[#F8FAFC] md:hidden"
+                className="qpm-nav-icon-btn whitespace-nowrap shrink-0 rounded-xs px-3.5 py-2 text-xs font-medium text-[#17202A] md:hidden"
               >
                 {s.settingsBtn}
               </button>
@@ -476,9 +551,11 @@ export default function App() {
           <LandingPage
             uiLang={uiLang}
             patterns={allPatterns}
+            recentPapers={papers.slice(0, 4)}
             onOpenEditor={openEditor}
             onStartFromPattern={handleApplyPattern}
             onQuickStart={handleQuickStartFromHero}
+            onResumePaper={handleResumePaper}
             onOpenLegal={(page) => setRoute(page)}
             onOpenFeedback={() => setFeedbackOpen(true)}
           />
@@ -576,6 +653,10 @@ export default function App() {
         wordFonts={wordFonts}
         builtInAiConfigured={builtInAi.builtInAiConfigured}
         builtInAiModel={builtInAi.builtInAiModel}
+        builtInFallbackCount={builtInAi.builtInFallbackCount}
+        onModelsUpdated={() => {
+          fetchBuiltInAIStatus().then(setBuiltInAi);
+        }}
         onClose={() => setSettingsOpen(false)}
         onChangeUILang={handleChangeUILang}
         onChangeTheme={setTheme}
@@ -680,8 +761,15 @@ export default function App() {
           initialTypes={fundamentalsSeed?.selectedTypes}
           initialCounts={fundamentalsSeed?.counts}
           initialMarksPerQ={fundamentalsSeed?.marksPerQ}
-          onSkipAll={() => setWizardOpen(false)}
-          onComplete={handleCompleteFundamentals}
+          understoodSummary={understoodSummary}
+          onSkipAll={() => {
+            setWizardOpen(false);
+            setUnderstoodSummary(null);
+          }}
+          onComplete={(res) => {
+            setUnderstoodSummary(null);
+            handleCompleteFundamentals(res);
+          }}
         />
       )}
     </div>

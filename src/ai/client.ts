@@ -15,6 +15,8 @@ import { getProviderInfo } from './providers';
 export interface BuiltInAIStatus {
   builtInAiConfigured: boolean;
   builtInAiModel: string;
+  builtInFallbackCount?: number;
+  builtInVisionModel?: string;
 }
 
 export class FriendlyAIError extends Error {
@@ -40,7 +42,16 @@ export async function fetchBuiltInAIStatus(): Promise<BuiltInAIStatus> {
     const data = (await res.json()) as Partial<BuiltInAIStatus>;
     return {
       builtInAiConfigured: Boolean(data.builtInAiConfigured),
-      builtInAiModel: typeof data.builtInAiModel === 'string' && data.builtInAiModel ? data.builtInAiModel : 'openrouter/free',
+      builtInAiModel:
+        typeof data.builtInAiModel === 'string' && data.builtInAiModel
+          ? data.builtInAiModel
+          : 'openrouter/free',
+      builtInFallbackCount:
+        typeof data.builtInFallbackCount === 'number' ? data.builtInFallbackCount : 0,
+      builtInVisionModel:
+        typeof data.builtInVisionModel === 'string' && data.builtInVisionModel
+          ? data.builtInVisionModel
+          : undefined,
     };
   } catch {
     return { builtInAiConfigured: false, builtInAiModel: 'openrouter/free' };

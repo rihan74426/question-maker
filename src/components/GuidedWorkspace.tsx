@@ -67,6 +67,7 @@ import {
   toLocalDigits,
 } from '../utils/numbering';
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
+import { evaluatePaperQuality } from '../utils/quality';
 import { exportPaperToDocx } from '../export/docx';
 import { exportPaperToJson, parsePaperJson } from '../export/html';
 import PaperPreview from './PaperPreview';
@@ -1819,6 +1820,62 @@ export default function GuidedWorkspace({
                     {blockGuides.review}
                   </p>
                 )}
+
+                {activePaper.questions.length > 0 && (() => {
+                  const qr = evaluatePaperQuality(activePaper);
+                  const checkLabel = (id: (typeof qr.items)[number]['id']) => {
+                    if (uiLang === 'bn') {
+                      if (id === 'count') return 'প্রশ্ন';
+                      if (id === 'marks') return 'নম্বর';
+                      if (id === 'duplicates') return 'ডুপ্লিকেট';
+                      if (id === 'answers') return 'উত্তরহীন MCQ';
+                      return 'ফাঁকা প্রশ্ন';
+                    }
+                    if (uiLang === 'ar') {
+                      if (id === 'count') return 'الأسئلة';
+                      if (id === 'marks') return 'الدرجات';
+                      if (id === 'duplicates') return 'مكرر';
+                      if (id === 'answers') return 'بدون إجابة';
+                      return 'نص فارغ';
+                    }
+                    if (id === 'count') return 'Questions';
+                    if (id === 'marks') return 'Marks';
+                    if (id === 'duplicates') return 'Duplicates';
+                    if (id === 'answers') return 'Missing key';
+                    return 'Blank';
+                  };
+                  return (
+                    <div className="rounded-lg border border-[#DCE1E8] bg-[#FAFBFD] px-3 py-2.5 text-[11.5px]">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                        {qr.items.map((item) => (
+                          <span
+                            key={item.id}
+                            className={`inline-flex items-center gap-1 font-medium ${
+                              item.status === 'pass'
+                                ? 'text-[#0F5E4D]'
+                                : item.status === 'warn'
+                                ? 'text-[#92400E]'
+                                : 'text-[#64748B]'
+                            }`}
+                          >
+                            <span aria-hidden="true">
+                              {item.status === 'pass' ? '✓' : item.status === 'warn' ? '!' : '·'}
+                            </span>
+                            <span>{checkLabel(item.id)}:</span>
+                            <span className="font-mono tabular-nums">{item.detail}</span>
+                          </span>
+                        ))}
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#64748B]">
+                        {uiLang === 'bn'
+                          ? 'স্বয়ংক্রিয় গঠনগত যাচাই — প্রিন্টের আগে নিজে প্রশ্ন ও উত্তর মিলিয়ে নিন।'
+                          : uiLang === 'ar'
+                          ? 'فحوصات تلقائية للشكل فقط — يُرجى مراجعة الأسئلة والإجابات قبل الطباعة.'
+                          : 'Automated structure checks only — review questions and answers before printing.'}
+                      </p>
+                    </div>
+                  );
+                })()}
 
                 {activePaper.questions.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-[#CBD5E1] bg-[#FAFBFD] px-4 py-6 text-center text-xs leading-relaxed text-[#64748B]">

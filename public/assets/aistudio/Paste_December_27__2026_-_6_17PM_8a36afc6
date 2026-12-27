@@ -1,0 +1,991 @@
+# **Question Maker — Complete Product, UX & Architecture Review**
+
+I reviewed your GitHub repository:
+
+[Course Content || Narsimha Reddy Engineering College(NRCM) || Best UGC Autonomous Engineering College, Hyderabad](https://images.openai.com/static-rsc-4/pA4VKd13_th_kLpuHsUzNZYkPVcFejBtlnN3z8ccXhzPRi5GdsUvyk64Br6YHQhVnQERNqpKJqXp7LvUXO3x6KVA7YWQaafvYE3rHUeNW8S8C1qvWvRcuMnOGi1iGvBvAotyjnFCVai2n8dccGXFM66ByJe4Uaw2l3kzhSCJAyg?purpose=inline)
+
+**Question Maker**
+
+rihan74426/question-maker · Main branch
+
+Public repository
+
+React 19 + TypeScript
+
+Vite + Express
+
+Repository: [Open question-maker on GitHub](https://github.com/rihan74426/question-maker?utm_source=chatgpt.com)
+
+I looked at the application structure, landing page, guided workspace, full editor, AI generation pipeline, question patterns, data storage, exports, server implementation, and existing tests.
+
+My central conclusion:
+
+**You have a surprisingly capable product already. But the next step should not be adding more features. It should be making the existing capabilities feel like one intelligent, effortless experience.**
+
+Your product should not feel like software that requires teachers to learn how to create question papers.
+
+It should feel like an assistant that understands what a teacher wants and takes them there.
+
+# **1. Overall assessment**
+
+# **7.2/10**
+
+**My qualitative assessment of the current product**
+
+Based on source-code and product-structure review, not measured user testing.
+
+Core functionality
+
+9/10
+
+Feature richness
+
+9/10
+
+AI generation foundation
+
+8/10
+
+Localization
+
+9/10
+
+Beginner experience
+
+6/10
+
+Architecture and maintainability
+
+6/10
+
+Product onboarding
+
+6/10
+
+Long-term scalability
+
+5/10
+
+These are the things I like about the existing implementation:
+
+- Guided workspace and full editor are separate experiences.
+- Bangla, English, and Arabic support.
+- Arabic RTL support.
+- Different question formats.
+- Ready-made school and madrasa patterns.
+- AI question generation with validation and repair.
+- Text extraction from textbook photos.
+- Live paper preview.
+- Word and print/PDF export.
+- Question bank.
+- Undo and redo.
+- Local-first data storage.
+
+This is a good foundation.
+
+However, I see several structural and product-design problems that could prevent the application from becoming genuinely easy for beginners.
+
+# **2. The biggest problem: the user has to understand the application before getting value**
+
+Think about your actual user.
+
+A teacher opens Question Maker.
+
+They probably have one simple objective:
+
+"I need to create an examination paper for Class 6 Mathematics."
+
+They don't necessarily understand:
+
+- Paper patterns.
+- Question contracts.
+- Exam styles.
+- AI providers.
+- API keys.
+- MCQ configuration.
+- Marks distribution.
+- Paper settings.
+- Question-bank management.
+
+They shouldn't have to understand these things.
+
+**The application should understand the teacher's objective and translate it into the necessary configuration.**
+
+This is the most important product principle I would introduce.
+
+## **The new product philosophy**
+
+# **Outcome-first design**
+
+# **Tell us what you need.**
+
+We'll help you create it.
+
+1. **Understand the user's intention**
+
+   What kind of paper do they want?
+2. **Make intelligent decisions**
+
+   Select an appropriate format, language, and question structure.
+3. **Create the first useful result**
+
+   Generate or assemble a complete draft.
+4. **Help the user improve it**
+
+   Review, edit, rearrange, and verify.
+5. **Deliver the final result**
+
+   Print or download Word/PDF.
+
+This changes the application from a collection of tools into a guided outcome-producing system.
+
+# **3. The improved user journey**
+
+This is the architecture I would build around the user's journey.
+
+## **Step 1: A much more useful homepage**
+
+Your current landing page has a hero section, a CTA, and six featured patterns.
+
+That's reasonable, but it presents the application rather than helping the user start a task.
+
+I would replace the primary interaction with three clear starting paths.
+
+**QUESTION MAKER**
+
+# **What would you like to create today?**
+
+Create a professional examination paper without complicated formatting.
+
+**Create with AI**
+
+Recommended
+
+Tell us the class, subject, and topic. We'll help prepare your paper.
+
+Create a Class 6 Mathematics paper about fractions, worth 100 marks.
+
+**Use a template**
+
+Start with an existing examination format.
+
+**Start from scratch**
+
+Build your own question paper.
+
+Continue your previous work
+
+Recent papers
+
+This is a proposed product-interface concept, not a screenshot of the current application.
+
+The important thing is that users immediately understand what to do.
+
+### **Why three paths?**
+
+Different users have different intentions:
+
+| User                | Best starting point |
+| ------------------- | ------------------- |
+| Beginner            | Create with AI      |
+| Experienced teacher | Use a template      |
+| Advanced teacher    | Start from scratch  |
+
+Do not force everyone through the same workflow.
+
+## **Step 2: Build an intelligent creation wizard**
+
+This is where I would invest most of the development effort.
+
+Instead of showing a large configuration screen, use progressive disclosure.
+
+Ask only the information necessary for the next decision.
+
+**Create your question paper**
+
+Step 1 of 4
+
+**Which class is this paper for?**
+
+Play
+
+Class 1
+
+Class 2
+
+Class 3
+
+Class 4
+
+Class 5
+
+Class 6
+
+Class 7
+
+Class 8
+
+**Which subject?**
+
+Mathematics
+
+English
+
+Bangla
+
+Science
+
+More subjects available
+
+Continue →
+
+The actual wizard should work as follows:
+
+| Step | Information                         |
+| ---- | ----------------------------------- |
+| 1    | Class, subject, language            |
+| 2    | Exam type, total marks, duration    |
+| 3    | Topics, chapters, question types    |
+| 4    | Review the proposed paper structure |
+
+Importantly, not every user needs all four steps.
+
+For example:
+
+- If they select an existing pattern, prefill the examination structure.
+- If they select a textbook photo, extract the content automatically.
+- If they describe everything in natural language, infer the relevant fields and show them for confirmation.
+
+The wizard should be adaptive.
+
+### **A particularly important improvement**
+
+Add an intention parser.
+
+A teacher might write:
+
+"Make 50 marks English paper for class 5. Include grammar, translation, and paragraph writing."
+
+Your application should extract:
+
+```json
+{
+  "class": "Class 5",
+  "subject": "English",
+  "totalMarks": 50,
+  "sections": [
+    "Grammar",
+    "Translation",
+    "Paragraph Writing"
+  ]
+}
+```
+
+Then show a simple confirmation:
+
+"Here's what I understood. Is this correct?"
+
+This is much easier than making users fill in every field.
+
+# **4. Improve the automatic generation flow**
+
+Your current AI foundation is one of the strongest parts of the project.
+
+I particularly like:
+
+- `src/ai/contract.ts`
+- `src/ai/client.ts`
+- `validateGenerateRequest()`
+- `validateGeneratedPaper()`
+- `buildGeneratePrompts()`
+- The automatic repair attempt.
+
+This is a good direction.
+
+However, I would expand the generation process.
+
+## **Proposed generation pipeline**
+
+**User input**
+
+Text, pattern, textbook photo, or manual settings
+
+**Intent understanding**
+
+Extract class, subject, topics, marks and language
+
+**Exam blueprint**
+
+Define sections, question distribution and marks
+
+**AI question generation**
+
+Generate questions according to the blueprint
+
+**Quality assurance**
+
+Validate structure, answers, marks, duplication and relevance
+
+**Interactive paper editor**
+
+Review and edit the generated paper
+
+**Final examination paper**
+
+Print · PDF · Word
+
+### **Why introduce an exam blueprint?**
+
+Currently, the generation request contains subject, class, question types, counts, difficulty, and marks.
+
+That's a good technical contract.
+
+But an actual examination has more educational dimensions.
+
+The system should understand:
+
+1. Which chapters are covered?
+2. What percentage of marks should each chapter receive?
+3. How much knowledge versus understanding is tested?
+4. Are questions repetitive?
+5. Are the questions appropriate for the student's age?
+6. Are the marks consistent with the question's complexity?
+7. Does the paper follow the selected examination pattern?
+
+Introduce a blueprint object before generating questions.
+
+For example:
+
+| Section            | Questions | Marks   |
+| ------------------ | --------- | ------- |
+| MCQ                | 20        | 20      |
+| Short answer       | 10        | 20      |
+| Creative questions | 6         | 60      |
+| **Total**          | **36**    | **100** |
+
+The actual distribution should be configurable or inherited from a selected examination pattern.
+
+### **Add a question quality score**
+
+Do not simply tell users that AI generated a paper.
+
+Give them useful quality feedback:
+
+- Marks distribution: Passed
+- Question count: Passed
+- Duplicate questions: None detected
+- Answer key: Needs review
+- Topic coverage: 85%
+- Language consistency: Passed
+
+Avoid presenting an AI confidence score as proof of academic correctness. The system should clearly distinguish automated checks from teacher verification.
+
+# **5. The most important UX improvement: make the preview the center of the application**
+
+Your GuidedWorkspace already has a live preview.
+
+I would take this further.
+
+The user should never feel like they're configuring one application and viewing the result somewhere else.
+
+They should feel like they are directly building the examination paper.
+
+## **Proposed workspace**
+
+**Class 6 Mathematics**
+
+Auto-saved
+
+100 marks
+
+·
+
+2 hours
+
+·
+
+Bangla
+
+**Your question paper**
+
+36 questions
+
+**আদর্শ মাধ্যমিক বিদ্যালয়**
+
+বার্ষিক পরীক্ষা
+
+ষষ্ঠ শ্রেণি · গণিত
+
+**Section A — MCQ**
+
+১। নিচের কোনটি মৌলিক সংখ্যা?
+
+ক) ৪　 খ) ৫　 গ) ৬　 ঘ) ৮
+
+**Section B — Short Questions**
+
+২। ভগ্নাংশ কাকে বলে?
+
+মান: ২
+
+Live paper preview
+
+Ready to review
+
+Improve questions
+
+Export paper
+
+Illustrative layout concept for the improved editor.
+
+### **Interaction improvements**
+
+Every question should support:
+
+- Click to edit.
+- Drag to reorder.
+- Duplicate.
+- Delete.
+- Change marks.
+- Regenerate only this question.
+- Change difficulty.
+- Add explanation.
+- Add to question bank.
+
+Also introduce a contextual AI assistant.
+
+Instead of opening a large AI modal, a teacher could click a question and ask:
+
+- Make this easier.
+- Make this more challenging.
+- Improve the wording.
+- Create three alternatives.
+- Change this into an MCQ.
+- Explain the correct answer.
+
+This is much more useful than repeatedly generating entire papers.
+
+# **6. The psychology behind a beginner-friendly application**
+
+This deserves special attention.
+
+There are several principles I would apply.
+
+## **A. Reduce cognitive load**
+
+Don't expose 20 configuration fields at once.
+
+Show the most important three or four.
+
+Put advanced functionality behind an optional expandable area.
+
+## **B. Give immediate feedback**
+
+Every meaningful action should produce a visible result.
+
+Examples:
+
+- Select a class → appropriate defaults appear.
+- Select a pattern → the preview changes.
+- Generate questions → the questions appear in the editor.
+- Change marks → the total updates.
+- Upload a photo → show extracted text.
+
+## **C. Prevent fear of making mistakes**
+
+Teachers should never worry that one click will destroy their work.
+
+Introduce:
+
+- Persistent autosave.
+- Undo/redo.
+- Version history.
+- Duplicate before major changes.
+- Clear confirmation before destructive operations.
+
+Your current undo/redo foundation is good. Extend it with reliable autosave and recovery.
+
+## **D. Use progressive disclosure**
+
+The beginner sees:
+
+"Create a paper."
+
+The experienced teacher sees:
+
+"Customize the paper."
+
+The advanced teacher sees:
+
+"Advanced formatting and examination settings."
+
+The application should adapt to the user's needs rather than making everyone learn everything.
+
+## **E. Build confidence, not dependence**
+
+Never make AI generation feel like an unquestionable authority.
+
+Teachers should remain in control.
+
+The product should communicate:
+
+"Your draft is ready. Review the questions and answers before printing."
+
+This is especially important for examination content.
+
+# **7. Architecture review: what I would change**
+
+Now let's look at the engineering side.
+
+Your current structure:
+
+```plaintext
+question-maker/
+├── server.ts
+├── index.html
+├── package.json
+├── src/
+│   ├── App.tsx
+│   ├── types.ts
+│   ├── ai/
+│   ├── components/
+│   ├── data/
+│   ├── export/
+│   ├── i18n/
+│   └── utils/
+└── tests/
+    └── golden-check.ts
+```
+
+This is a reasonable starting structure.
+
+However, two components deserve particular attention:
+
+- `GuidedWorkspace.tsx` — approximately 107 KB.
+- `PaperEditorWorkspace.tsx` — approximately 117 KB.
+
+These are very large components with too many responsibilities.
+
+This creates maintenance difficulties as the product grows.
+
+## **My proposed architecture**
+
+```plaintext
+src/
+│
+├── app/
+│   ├── App.tsx
+│   ├── routes/
+│   └── providers/
+│
+├── features/
+│   ├── onboarding/
+│   │   ├── WelcomePage.tsx
+│   │   ├── CreationWizard.tsx
+│   │   └── IntentParser.ts
+│   │
+│   ├── papers/
+│   │   ├── components/
+│   │   ├── hooks/
+│   │   ├── paperStore.ts
+│   │   └── paperService.ts
+│   │
+│   ├── questions/
+│   │   ├── QuestionCard.tsx
+│   │   ├── QuestionEditor.tsx
+│   │   ├── QuestionActions.tsx
+│   │   └── questionService.ts
+│   │
+│   ├── ai/
+│   │   ├── providers/
+│   │   ├── generation/
+│   │   ├── validation/
+│   │   ├── repair/
+│   │   └── vision/
+│   │
+│   ├── patterns/
+│   ├── question-bank/
+│   ├── preview/
+│   ├── export/
+│   └── settings/
+│
+├── shared/
+│   ├── components/
+│   ├── hooks/
+│   ├── types/
+│   └── utils/
+│
+├── data/
+│   ├── patterns/
+│   └── curriculum/
+│
+└── i18n/
+```
+
+The point is not to create more folders.
+
+The point is to establish clear ownership.
+
+For example:
+
+- Paper management owns paper creation and persistence.
+- Question management owns question operations.
+- AI owns generation and validation.
+- Preview owns rendering.
+- Export owns file generation.
+
+The UI should not need to know how AI generates questions internally.
+
+## **Separate application state from interface state**
+
+This is another improvement I strongly recommend.
+
+Currently, `App.tsx` manages papers, settings, questions, undo/redo, modals, and routes.
+
+Move business logic into domain-specific stores or hooks.
+
+For example:
+
+```typescript
+usePaperStore()
+useQuestionStore()
+useAIStore()
+useSettingsStore()
+useWorkspaceStore()
+```
+
+You don't need Redux just to accomplish this. React Context, a lightweight state library, or carefully separated reducers could work.
+
+The important thing is to prevent application state from becoming increasingly centralized.
+
+# **8. Critical technical issues to address**
+
+These are more important than visual improvements.
+
+| Priority | Issue                                   | Recommendation                             |
+| -------- | --------------------------------------- | ------------------------------------------ |
+| Critical | API keys stored in browser localStorage | Prefer server-side credential handling     |
+| High     | Large workspace components              | Split into smaller components              |
+| High     | Local-only persistence                  | Introduce durable backup/sync              |
+| High     | Limited test execution setup            | Add automated CI testing                   |
+| High     | AI quality assurance                    | Introduce educational validation           |
+| Medium   | In-memory rate limits                   | Use shared rate limiting in production     |
+| Medium   | Minimal documentation                   | Write architecture and setup documentation |
+
+### **8.1 API key security**
+
+In `src/utils/storage.ts`, AI settings are stored in localStorage.
+
+In `src/ai/client.ts`, custom provider requests are made directly from the browser.
+
+This is a BYOK (Bring Your Own Key) implementation.
+
+It is convenient, but users should understand that their keys remain accessible to scripts running in the same browser origin.
+
+My recommendation:
+
+- Prefer server-side AI requests.
+- Store credentials securely server-side.
+- Do not log credentials or request payloads containing secrets.
+- Keep BYOK as an optional advanced mode with explicit security warnings.
+- Never treat browser storage as a secure vault.
+
+### **8.2 Local-first storage limitations**
+
+Your current application saves papers, question banks, patterns, and settings in localStorage.
+
+This is excellent for starting without accounts.
+
+However, users can lose their work when:
+
+- Clearing browser data.
+- Changing devices.
+- Using another browser.
+- Encountering storage limits.
+
+I would introduce IndexedDB for larger local documents and automatic backup/export.
+
+Later, add optional accounts and cloud synchronization.
+
+**Do not force registration just to create a question paper.**
+
+That would undermine one of your product's biggest advantages.
+
+### **8.3 Testing**
+
+You already have a useful golden-check test file.
+
+It covers things like:
+
+- MCQ validation.
+- Bangla CQ.
+- Arabic fill-in questions.
+- OCR quality checks.
+- Language defaults.
+- Examination conventions.
+
+However, your package currently exposes no dedicated test script.
+
+Add:
+
+```json
+{
+  "scripts": {
+    "test": "tsx tests/golden-check.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build"
+  }
+}
+```
+
+Then introduce tests for:
+
+- Total marks calculation.
+- Invalid question structures.
+- Arabic RTL rendering.
+- Word export.
+- PDF/print rendering.
+- Recovery after reload.
+- Autosave behavior.
+- AI repair failures.
+- Duplicate questions.
+
+I have reviewed the source but have not run the build or tests in an execution environment.
+
+# **9. The most valuable features to add**
+
+I would not prioritize adding random AI features.
+
+I would prioritize features that remove teacher effort.
+
+[Employee Referrals with Employee Texting | Yourco | Use Cases](https://images.openai.com/static-rsc-4/ZLZMobvfLj9xhYcr_z_M48IhVSe0RsxK8VfnVsaajVQkALfvcqhKSOt5ZpfzGDx5iKDjqto7AfBvA7nbRXvCrCyxzjJle-l2uraAHDVKXfwuyCy6X5fdpu18rjAJEXtOtvDfM4KV2z4WiUQ7j1el8ukn0YtzZCSrHUOJLi8I2MA?purpose=inline)
+
+**1. Textbook-to-exam workflow**
+
+Very high priority
+
+Upload a textbook PDF or photograph, extract chapters, identify topics, and generate questions based on the provided material.
+
+[Achievement test - Teacher Made Test and Standardized Test - Characteristics, Steps in Construction (blueprint) and Standardization, Types of Test Items | PPTX](https://images.openai.com/static-rsc-4/a98uY93UNJ0Vf7xIQOeL40FvmAgF_t2JUi8yf7aAsltj85ZHaz1Asxqh_KSI-0ffb6dsutgXIwaLQJto_mR4SBMT9CZObBK_QHODKgMhydu_4nYLdkO6FftlHjrjwPmSFuN-Iy4r6tsD-NCip3B_vtpD2AMSAsjuWLyUfss8igE?purpose=inline)
+
+**2. Smart exam blueprint**
+
+Very high priority
+
+Automatically distribute marks, question types, chapters, and difficulty.
+
+[The Stacks | CollabEd](https://images.openai.com/static-rsc-4/vUS5LCqNkYUQF1Gf57jOb1pfrr4ycRhxMwXOslwqeBhUjjwuXxmIv979mHa_-vyNtX1J6eqqR9P16pCUr0N-LyYonWZQagHOnVEWbZPSRGDVFNIZVbTctkJgv2YVL4OxhgVhB_oJB3itH1pNu_beSQR0dBCjEWx2f3UE48sx9V8?purpose=inline)
+
+**3. Question bank intelligence**\
+Search, filter, reuse, tag, and identify similar questions across previous papers.
+
+[Kent Test vs Bexley Test: Key Differences Expla... | EdifyPod Nexus](https://images.openai.com/static-rsc-4/4iUTUdosgpoDiYMEKTYSEWZXDbrFayLGO7tfZjVLjouekFUwln2PWJj1BT3DqMirRWKPVVtY3HBKv0EZ4q0xQaYngr0e2Sy3AxtlvNXwDn4s-_gSn8ZnyzF0POwCVvV0WMh3DVXeSZXG-MR47D-_6T6YCkFifxQuDoOiS-Pbiz0?purpose=inline)
+
+**4. Multiple paper versions**\
+Create Set A, Set B, and Set C with controlled question and MCQ-option shuffling.
+
+[Expert Tips and Techniques for Exams | Student.com](https://images.openai.com/static-rsc-4/8FgoG4eGAosRlFJIC4kvjGU0gUAR_BzsrUts8vFhPnbghcRvWFtaFtfrFs9HZ7NJZmF6qklPRjdgklSXcHVJZWzIs3uGPbDnkhW98T6uANy6QFklP8BJ6ap7PAB9peLE6tTQXQ9ftrF4Idl5s7oBEvZU_0yvJXAPu0-G2p088nU?purpose=inline)
+
+**5. Answer key and marking scheme**\
+Generate teacher-only answers, explanations, and marking rubrics.
+
+[【3年次編入】香川大学経済学部｜過去問解答例・全文和訳（2022年度・英語）｜ばび｜大学編入試験対策](https://images.openai.com/static-rsc-4/bL-jVSl_iygZnGrBdQ6FMiikioTA9a43JIdislHnkyU1wk40B8-Q53Gr4ru8lD8mahut-0D28S_J71KlpGmcOH7yfqYhPnyvo6Yw8r720sXL3lWzx7GvcUqD4WMKezkKouA4-fJ8MCpxEJxlWL6Djmork-YdibcL4p6vAeJtycg?purpose=inline)
+
+**6. School profiles and reusable settings**\
+Save institution information, logos, fonts, examination formats, and frequently used defaults.
+
+One particularly valuable opportunity is the textbook-to-exam workflow.
+
+Imagine this:
+
+A teacher uploads a chapter PDF.
+
+The application:
+
+1. Identifies the chapter.
+2. Extracts the content.
+3. Identifies important topics.
+4. Suggests a question distribution.
+5. Generates questions.
+6. Creates a complete paper.
+7. Generates a separate answer key.
+
+That is a much more compelling product experience than simply offering a generic AI prompt box.
+
+# **10. A new product architecture: Beginner, Teacher, and Expert**
+
+I would retain the existing Guided and Full Editor concept but change how users encounter it.
+
+| Mode             | User                 | Experience                                       |
+| ---------------- | -------------------- | ------------------------------------------------ |
+| Quick Create     | Beginners            | Natural-language creation and automatic defaults |
+| Guided Workspace | Regular teachers     | Step-by-step paper creation                      |
+| Advanced Editor  | Experienced teachers | Full control over formatting and questions       |
+
+The default should be Quick Create.
+
+After the initial creation, users enter the Guided Workspace.
+
+Advanced Editor remains available without forcing users to learn it.
+
+This gives you a much clearer progression.
+
+# **11. The actual development roadmap**
+
+Do not implement everything simultaneously.
+
+I would organize the development into five phases.
+
+Phase 1 · Highest priority
+
+**Make the first experience effortless**
+
+- Redesign homepage around user intentions.
+- Add Quick Create.
+- Add adaptive creation wizard.
+- Improve onboarding.
+- Make templates easier to discover.
+- Introduce a clear creation progress flow.
+
+Phase 2
+
+**Improve AI intelligence**
+
+- Intent parser.
+- Exam blueprint.
+- Chapter-based generation.
+- Question-level regeneration.
+- Quality checks.
+- Better answer validation.
+
+Phase 3
+
+**Improve the editor**
+
+- Modular question editor.
+- Better live preview.
+- Drag-and-drop ordering.
+- Contextual AI assistance.
+- Better autosave and recovery.
+
+Phase 4
+
+**Strengthen the foundation**
+
+- Modular architecture.
+- IndexedDB.
+- Secure AI proxy.
+- Automated tests.
+- Better error handling.
+- CI/CD.
+
+Phase 5
+
+**Build a complete education workflow**
+
+- Textbook PDF processing.
+- Intelligent question bank.
+- Multiple exam versions.
+- Answer keys.
+- Optional teacher accounts.
+- Cloud synchronization.
+
+# **12. What I would measure**
+
+A product can look excellent but still be difficult to use.
+
+I would measure the actual user journey.
+
+| Metric                     | What it tells you               |
+| -------------------------- | ------------------------------- |
+| Time to first paper        | How quickly users get value     |
+| Creation completion rate   | Whether users finish            |
+| AI generation success rate | Reliability                     |
+| Average editing time       | Quality of first drafts         |
+| Export completion rate     | Whether the product delivers    |
+| Return usage               | Whether teachers find it useful |
+| Question rejection rate    | Quality of generated content    |
+
+My most important target would be:
+
+**A first-time teacher should be able to create and export a usable examination paper without reading documentation or configuring an AI provider.**
+
+That should become the product's guiding acceptance test.
+
+# **13. My final recommended direction**
+
+There is something important I want to emphasize.
+
+You already have a lot of functionality. I would resist the temptation to add 20 more buttons.
+
+Instead, build one excellent automatic flow.
+
+# **The future of Question Maker**
+
+## **From an idea to a finished examination paper.**
+
+The user should only need to explain what they want. The application handles the complexity.
+
+[Features - AI-Powered Learning Tools & Benefits | SmartLearners.ai](https://images.openai.com/static-rsc-4/-iEGkTqSMVYMH_ysxa4WpAaSfYcQxaoOLEX79kgmNxOyEUkKvN2up9oE5VkUd1evWUViZy9vmSW74ET9xYxvFJ-hVLv-WC2ePIosLPavrdhAelb0tlH6uRmERxQkra0T1hHc8bw7ZcEk2HY7JI5h5EcWOmk1MMGAtheeCD7s84c?purpose=inline)
+
+[Doenba Editor — Rora Rongxuan Pan](https://images.openai.com/static-rsc-4/j-O8Bnn96P2B6trvbkiui-Ic_TjWfn9H8_jKDpwp3VLhXCyemnrlfM8VzB0-MSF8AbgRhVsRNu8bF8ituB3G0q3HZpWA6Z0scSNvjORgIB7z-p-wIZqIcqNKlFSH0uQJr32wbjIBoVS-uR_N991kWIwmGH7zjFt3us_rf16h4bw?purpose=inline)
+
+[Shining Star International School 1st Monthly Exam - Class Four - Studocu](https://images.openai.com/static-rsc-4/zM5azEecoINxfOodi0FVemGWrsf4iiQv8_GG9QVJbkIPtQYkpHebkcOhgziPPQCxFCGmJWWhnrG2bbjqvzcn85THslcyJPRoKCJn9Q-QiOiF6sYIytKEacIm4McGdp1GS_6yZFYYQobA_PtP8jiKnjTtXNUIFMFMC_teGrC6c30?purpose=inline)
+
+[ExamBro – JEE NEET Paper Maker](https://images.openai.com/static-rsc-4/bY7F_Z6P31-13d2KxtzAq5tIMNKmomR3hv4adGlIoFBPgNXU2tKIujKmovCo351Mv1npUfUynZ6fxyPD0lut1UY19Oa-Lhum-Oqjj3hO4phpMZ9fEGxeoTR8vsFHrdoq_5OiI2o0VZFGB0H1XS02zo0lJdp11qA5kL0nL9JztAc?purpose=inline)
+
+14
+
+1. **Describe**
+
+   "I need a Class 7 Science exam."
+2. **Understand**
+
+   Automatically determine the subject, chapters, language, and format.
+3. **Prepare**
+
+   Suggest a balanced examination blueprint.
+4. **Generate**
+
+   Produce questions and answer keys.
+5. **Review**
+
+   Make editing simple and visual.
+6. **Deliver**
+
+   Download Word or print the final paper.
+
+## **My recommendation: don't rewrite the application**
+
+Keep the existing functionality and gradually reorganize it.
+
+Your AI contract, paper model, pattern system, rendering, and export functionality are valuable assets.
+
+The most important changes are:
+
+1. Redesign the entry experience.
+2. Build the adaptive Quick Create flow.
+3. Introduce exam blueprints.
+4. Make the preview-centered workspace the main experience.
+5. Refactor the oversized components.
+6. Improve security and data recovery.
+
+# **14. What I recommend doing next: turn this review into an actual implementation plan**
+
+I would like to take this beyond a conceptual review.
+
+The next deliverable should be a complete implementation blueprint inside your repository, including:
+
+- `PRODUCT_VISION.md` — what Question Maker should become.
+- `USER_JOURNEY.md` — every user flow from opening the app to exporting.
+- `UX_SPECIFICATION.md` — screen-by-screen interactions and behavior.
+- `ARCHITECTURE.md` — the improved code architecture.
+- `AI_GENERATION_SPEC.md` — intent parsing, blueprint, generation, and validation.
+- `IMPLEMENTATION_ROADMAP.md` — prioritized development tasks.
+- `ACCEPTANCE_CRITERIA.md` — how to determine whether each feature works.
+
+Then we can implement Phase 1 on a separate Git branch, preserving your existing working application.
+
+**One important question before implementation:** Do you want Question Maker to remain primarily a free, no-login tool for individual teachers, or do you ultimately want it to become a complete platform for schools and madrasas, with teacher accounts, shared question banks, and institutional management?
+
+That decision affects the long-term architecture significantly.

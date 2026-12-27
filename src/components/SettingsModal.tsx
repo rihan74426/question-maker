@@ -1,5 +1,5 @@
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
-import { Check, ExternalLink, Moon, Sun, Upload, X } from 'lucide-react';
+import { Check, ExternalLink, Moon, Shield, Sun, Upload, X } from 'lucide-react';
 import {
   AIProviderId,
   AISettings,
@@ -14,10 +14,11 @@ import {
 import { AI_PROVIDERS, getProviderInfo } from '../ai/providers';
 import { testAIConnection } from '../ai/client';
 import { STRINGS } from '../i18n/strings';
+import AdminConsoleTab from './AdminConsoleTab';
 
 interface SettingsModalProps {
   open: boolean;
-  initialTab?: 'ai' | 'school' | 'fonts' | 'lang';
+  initialTab?: 'ai' | 'school' | 'fonts' | 'lang' | 'admin';
   uiLang: UILang;
   theme: ThemeMode;
   aiSettings: AISettings;
@@ -32,6 +33,8 @@ interface SettingsModalProps {
   onApplySchoolToPaper: (profile: SchoolProfile) => void;
   builtInAiConfigured?: boolean;
   builtInAiModel?: string;
+  builtInFallbackCount?: number;
+  onModelsUpdated?: () => void;
 }
 
 export default function SettingsModal({
@@ -51,9 +54,11 @@ export default function SettingsModal({
   onApplySchoolToPaper,
   builtInAiConfigured = false,
   builtInAiModel = 'openrouter/free',
+  builtInFallbackCount = 0,
+  onModelsUpdated,
 }: SettingsModalProps) {
   const s = STRINGS[uiLang];
-  const [tab, setTab] = useState<'ai' | 'school' | 'fonts' | 'lang'>(initialTab);
+  const [tab, setTab] = useState<'ai' | 'school' | 'fonts' | 'lang' | 'admin'>(initialTab);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -145,18 +150,20 @@ export default function SettingsModal({
               { id: 'school', label: s.schoolProfile },
               { id: 'fonts', label: uiLang === 'bn' ? 'Word ফন্ট' : uiLang === 'ar' ? 'خطوط Word' : 'Word Fonts' },
               { id: 'lang', label: uiLang === 'bn' ? 'ভাষা ও থিম' : uiLang === 'ar' ? 'اللغة والمظهر' : 'Language & Theme' },
+              { id: 'admin', label: uiLang === 'bn' ? 'অ্যাডমিন' : uiLang === 'ar' ? 'المشرف' : 'Admin' },
             ] as const
           ).map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 tab === item.id
                   ? 'bg-white text-[#17202A] shadow-xs'
                   : 'text-[#5B6575] hover:text-[#17202A]'
               }`}
             >
+              {item.id === 'admin' && <Shield className="h-3 w-3" />}
               {item.label}
             </button>
           ))}
@@ -178,7 +185,9 @@ export default function SettingsModal({
                   </span>
                 ) : builtInAiConfigured ? (
                   <span>
-                    <strong>Built-in Free Helper is ready</strong> (<code className="font-mono text-[11px]">{builtInAiModel}</code>). Regular teachers need no API key. Only fill in the fields below if you want to use your own personal quota.
+                    <strong>Built-in Free Helper is ready</strong> (<code className="font-mono text-[11px]">{builtInAiModel}</code>
+                    {builtInFallbackCount > 0 ? ` + ${builtInFallbackCount} fallback${builtInFallbackCount === 1 ? '' : 's'}` : ''}
+                    ). Regular teachers need no API key. Only fill in the fields below if you want to use your own personal quota.
                   </span>
                 ) : (
                   <span>
@@ -589,6 +598,10 @@ export default function SettingsModal({
                 </div>
               </div>
             </div>
+          )}
+
+          {tab === 'admin' && (
+            <AdminConsoleTab uiLang={uiLang} onModelsUpdated={onModelsUpdated} />
           )}
         </div>
       </div>

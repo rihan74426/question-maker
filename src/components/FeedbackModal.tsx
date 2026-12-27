@@ -89,7 +89,12 @@ export default function FeedbackModal({
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        setStatus({ ok: true, msg: 'Thank you! Your feedback has been sent.' });
+        const codeText =
+          typeof data.ticketCode === 'string' && data.ticketCode ? ` (${data.ticketCode})` : '';
+        const msg = data.sent
+          ? `Thank you! Your report${codeText} was sent by email and saved for the admin.`
+          : `Thank you! Your report${codeText} was saved as a ticket for admin review.`;
+        setStatus({ ok: true, msg });
         setMessage('');
         setScreenshot('');
         setIncludePaper(false);
