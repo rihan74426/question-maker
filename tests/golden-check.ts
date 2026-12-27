@@ -365,4 +365,99 @@ assert.equal(
   );
 }
 
+// 9. All authentic PDF question templates & expanded AI kind normalization
+{
+  const { QUESTION_TEMPLATES, buildQuestionFromTemplate } = await import(
+    '../src/data/questionTemplates.ts'
+  );
+  const { normalizeAIQuestions } = await import('../src/ai/client.ts');
+
+  assert.equal(QUESTION_TEMPLATES.length >= 25, true, 'Template library should include 25+ PDF types');
+  for (const tpl of QUESTION_TEMPLATES) {
+    const q = buildQuestionFromTemplate(tpl.id, 'bn', 'question-paper');
+    assert.equal(Boolean(q.id), true, `Template ${tpl.id} must produce an id`);
+    if (q.kind === 'mcq') {
+      assert.equal(q.options?.length, 4, `MCQ template ${tpl.id} must have 4 options`);
+    }
+    if (q.kind === 'cq') {
+      assert.equal((q.parts?.length ?? 0) >= 3, true, `CQ template ${tpl.id} must have parts`);
+      const sum = (q.parts ?? []).reduce((s, p) => s + p.marks, 0);
+      assert.equal(q.marks, sum, `CQ template ${tpl.id} marks must match parts sum`);
+    }
+    if (tpl.id === 'multi_mcq') {
+      assert.equal((q.statements?.length ?? 0) >= 3, true, 'multi_mcq must seed i/ii/iii statements');
+    }
+    if (tpl.id === 'word_box') {
+      assert.equal(q.wordListBoxed, true, 'word_box must render boxed word bank');
+    }
+    if (tpl.id === 'cq_math') {
+      assert.deepEqual(q.parts?.map((p) => p.marks), [2, 4, 4], 'Math CQ template must be 2+4+4');
+    }
+    if (tpl.id === 'cq_quran') {
+      assert.deepEqual(q.parts?.map((p) => p.marks), [1, 4, 5], 'Quran CQ template must be 1+4+5');
+    }
+  }
+
+  const normalized = normalizeAIQuestions(
+    {
+      questions: [
+        {
+          kind: 'mcq',
+          text: 'Read statements:',
+          statements: ['One', 'Two', 'Three'],
+          statementPrompt: 'Which is true?',
+          options: ['i & ii', 'i & iii', 'ii & iii', 'i, ii & iii'],
+          answerIndex: 3,
+          marks: 1,
+        },
+        {
+          kind: 'passage',
+          passageTitle: 'A Story',
+          passageBody: 'Once upon a time...',
+          text: 'Read and answer:',
+        },
+        {
+          kind: 'table',
+          text: 'Match columns',
+          tableHeaders: ['A', 'B'],
+          tableRows: [['1', 'x']],
+          marks: 5,
+        },
+        {
+          kind: 'group',
+          text: 'Fill from box',
+          wordList: 'cat, dog',
+          wordListBoxed: true,
+          subItems: [{ text: 'A ___ barks.' }],
+          marks: 2,
+        },
+        {
+          kind: 'grid',
+          text: 'Arrange',
+          gridMode: 'arrange',
+          gridCols: 4,
+          gridRows: 1,
+          gridArrangeText: 'd - a - c - b',
+          marks: 4,
+        },
+        {
+          kind: 'drawing',
+          text: 'Color',
+          drawings: [{ shape: 'flower', caption: 'Rose' }],
+          marks: 5,
+        },
+      ],
+    },
+    'en',
+    'question-paper'
+  );
+  assert.equal(normalized.questions.length, 6, 'All rich kinds must survive normalizeAIQuestions');
+  assert.equal(normalized.questions[0].statements?.length, 3);
+  assert.equal(normalized.questions[1].kind, 'passage');
+  assert.equal(normalized.questions[2].kind, 'table');
+  assert.equal(normalized.questions[3].wordListBoxed, true);
+  assert.equal(normalized.questions[4].gridMode, 'arrange');
+  assert.equal(normalized.questions[5].drawings?.[0].shape, 'flower');
+}
+
 console.log('ALL_GOLDEN_CHECKS_PASSED');

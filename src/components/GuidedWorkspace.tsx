@@ -11,11 +11,11 @@ import {
   FileJson,
   FileText,
   HelpCircle,
+  ImagePlus,
   ListChecks,
   Loader2,
   Mic,
   MicOff,
-  Plus,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -58,7 +58,10 @@ import {
   generatePaperViaContract,
 } from '../ai/client';
 import { applyLanguageDefaults, createFreshPaper, isKindergartenClass } from '../data/patterns';
+import { buildQuestionFromTemplate, QuestionTemplateId } from '../data/questionTemplates';
 import { validateAndDownscaleOCRImage } from '../utils/image';
+import GuidedQuestionFields from './GuidedQuestionFields';
+import QuestionTemplatePicker from './QuestionTemplatePicker';
 import {
   createId,
   formatOptionLabel,
@@ -520,6 +523,7 @@ export default function GuidedWorkspace({
   const [photoBlurry, setPhotoBlurry] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
 
   // Voice mic
   const [listening, setListening] = useState(false);
@@ -986,6 +990,23 @@ export default function GuidedWorkspace({
     });
   };
 
+  const addFromTemplate = (tplId: QuestionTemplateId) => {
+    const q = buildQuestionFromTemplate(tplId, paperLang, paperPurpose);
+    onUpdatePaper({
+      ...activePaper,
+      updatedAt: new Date().toISOString(),
+      questions: [...activePaper.questions, q],
+    });
+    setOpenBlock('review');
+    flash(
+      uiLang === 'bn'
+        ? 'প্রশ্ন যোগ হয়েছে — নিচে এডিট করুন'
+        : uiLang === 'ar'
+        ? 'تمت إضافة السؤال'
+        : 'Question added — edit details below'
+    );
+  };
+
   const handleTrackFocus = (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     lastInputRef.current = e.currentTarget;
   };
@@ -1070,10 +1091,10 @@ export default function GuidedWorkspace({
 
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-[#F4F5F7]">
-      {/* Calm Workspace Sub-bar */}
-      <div className="no-print border-b border-[#E2E6EC] bg-white">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2">
+      {/* Calm Workspace Sub-bar (sticky on mobile so Build/Preview stays one tap away) */}
+      <div className="no-print sticky top-16 z-20 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-sm lg:static lg:bg-white">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-6 sm:py-2.5 lg:px-8">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <div className="inline-flex rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] p-0.5">
               <button
                 type="button"
@@ -1144,11 +1165,11 @@ export default function GuidedWorkspace({
           </div>
 
           {/* Mobile Build / Preview Switch */}
-          <div className="inline-flex rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] p-0.5 lg:hidden">
+          <div className="inline-flex w-full rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] p-0.5 sm:w-auto lg:hidden">
             <button
               type="button"
               onClick={() => setMobilePane('build')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+              className={`min-h-[38px] flex-1 rounded-md px-3 py-1.5 text-xs font-medium sm:flex-none ${
                 mobilePane === 'build' ? 'bg-white text-[#17202A] shadow-xs' : 'text-[#5B6575]'
               }`}
             >
@@ -1157,7 +1178,7 @@ export default function GuidedWorkspace({
             <button
               type="button"
               onClick={() => setMobilePane('preview')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+              className={`min-h-[38px] flex-1 rounded-md px-3 py-1.5 text-xs font-medium sm:flex-none ${
                 mobilePane === 'preview' ? 'bg-white text-[#17202A] shadow-xs' : 'text-[#5B6575]'
               }`}
             >
@@ -1705,6 +1726,13 @@ export default function GuidedWorkspace({
                       <p className="text-[11px] text-[#64748B]">{t.photoCopyright}</p>
 
                       <input
+                        ref={galleryInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/*"
+                        onChange={handlePhotoChange}
+                        className="hidden"
+                      />
+                      <input
                         ref={photoInputRef}
                         type="file"
                         accept="image/jpeg,image/png,image/webp"
@@ -1716,18 +1744,34 @@ export default function GuidedWorkspace({
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          onClick={() => photoInputRef.current?.click()}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3.5 text-xs font-medium text-[#17202A] hover:border-[#0F5E4D]"
+                          onClick={() => galleryInputRef.current?.click()}
+                          className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3.5 text-xs font-medium text-[#17202A] hover:border-[#0F5E4D] sm:flex-none"
                         >
-                          <Camera className="h-3.5 w-3.5" />
-                          {t.choosePhoto}
+                          <ImagePlus className="h-3.5 w-3.5 text-[#0F5E4D]" />
+                          {uiLang === 'bn'
+                            ? 'গ্যালারি / ফাইল'
+                            : uiLang === 'ar'
+                            ? 'اختيار صورة'
+                            : 'Choose Image'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => photoInputRef.current?.click()}
+                          className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3.5 text-xs font-medium text-[#17202A] hover:border-[#0F5E4D] sm:flex-none"
+                        >
+                          <Camera className="h-3.5 w-3.5 text-[#0F5E4D]" />
+                          {uiLang === 'bn'
+                            ? 'ক্যামেরায় তুলুন'
+                            : uiLang === 'ar'
+                            ? 'التقاط صورة'
+                            : 'Take Photo'}
                         </button>
                         {photoDataUrl && (
                           <button
                             type="button"
                             disabled={photoBusy || !aiReady}
                             onClick={handleReadPhoto}
-                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-3.5 text-xs font-medium text-white hover:bg-[#0B473A] disabled:opacity-50"
+                            className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F5E4D] px-3.5 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:w-auto"
                           >
                             {photoBusy ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2016,6 +2060,14 @@ export default function GuidedWorkspace({
                             </div>
                           )}
 
+                          {/* Rich inline editors for every question type (CQ parts, multi-MCQ, group, passage, table, grid, drawing, writing, short lines) */}
+                          <GuidedQuestionFields
+                            q={q}
+                            qLang={qLang}
+                            uiLang={uiLang}
+                            onUpdate={(patch) => updateQuestion(q.id, patch)}
+                          />
+
                           {/* Optional tucked Math / Arabic helper */}
                           <div className="mt-2">
                             <button
@@ -2040,7 +2092,7 @@ export default function GuidedWorkspace({
                                             updateQuestion(q.id, { text: v })
                                           )
                                         }
-                                        className="rounded border border-[#DCE1E8] bg-white px-2 py-0.5 text-xs hover:border-[#0F5E4D]"
+                                        className="min-h-[34px] rounded border border-[#DCE1E8] bg-white px-2.5 py-0.5 text-xs hover:border-[#0F5E4D]"
                                       >
                                         {lbl}
                                       </button>
@@ -2056,22 +2108,13 @@ export default function GuidedWorkspace({
                   </div>
                 )}
 
-                {/* Quick single question add */}
+                {/* Expanded question add — all 28 authentic PDF question types */}
                 <div className="border-t border-[#EEF1F5] pt-3">
                   <div className="mb-1.5 text-xs font-medium text-[#475569]">{t.addSingle}</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(['mcq', 'short', 'fill', 'cq'] as ContractQuestionType[]).map((tp) => (
-                      <button
-                        key={tp}
-                        type="button"
-                        onClick={() => addSingleQuestion(tp)}
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-2.5 text-xs font-medium text-[#17202A] hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        {typeLabel(tp)}
-                      </button>
-                    ))}
-                  </div>
+                  <QuestionTemplatePicker
+                    uiLang={uiLang}
+                    onSelectTemplate={addFromTemplate}
+                  />
                 </div>
               </div>
             )}

@@ -127,14 +127,14 @@ export default function FeedbackModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-2.5 backdrop-blur-[1px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={s.feedbackBtn}
     >
       <form
         onSubmit={handleSubmit}
-        className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[#DCE1E8] bg-white shadow-xl"
+        className="flex max-h-[94dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[#DCE1E8] bg-white shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-[#E2E6EC] px-5 py-3.5">
           <h2 className="font-display text-lg font-semibold text-[#17202A]">{s.feedbackBtn}</h2>

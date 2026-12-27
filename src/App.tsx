@@ -606,6 +606,7 @@ export default function App() {
             schoolProfile={schoolProfile}
             wordFonts={wordFonts}
             aiSettings={aiSettings}
+            builtInAi={builtInAi}
             canUndo={past.length > 0}
             canRedo={future.length > 0}
             aiWarnings={aiWarnings}
@@ -690,6 +691,7 @@ export default function App() {
           open={aiOpen}
           uiLang={uiLang}
           aiSettings={aiSettings}
+          builtInAi={builtInAi}
           activePaper={activePaper}
           activePattern={activePattern}
           onClose={() => setAIOpen(false)}

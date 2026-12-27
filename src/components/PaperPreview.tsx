@@ -1665,12 +1665,12 @@ export default function PaperPreview({
           onClick={interactive ? () => onSelectTarget?.(null) : undefined}
           className={`paper-sheet mx-auto ${fontClass} ${
             wholePageTwoCols ? `paper-cols-2 ${colRuleClass}` : ''
-          }`}
+          } ${compactScale ? 'p-3.5 sm:p-5' : ''}`}
           style={{
             width: compactScale ? '100%' : `${sizeMeta.width}mm`,
             maxWidth: '100%',
             minHeight: compactScale ? 'auto' : `${sizeMeta.height}mm`,
-            padding: compactScale ? '20px' : `${settings.marginMm}mm`,
+            padding: compactScale ? undefined : `${settings.marginMm}mm`,
             fontSize: `${settings.fontSizePt}pt`,
           }}
         >

@@ -124,26 +124,26 @@ export default function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-2.5 backdrop-blur-[1px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={s.settingsBtn}
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#DCE1E8] bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-[#E2E6EC] px-5 py-3.5">
-          <h2 className="font-display text-lg font-semibold text-[#17202A]">{s.settingsBtn}</h2>
+      <div className="flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#DCE1E8] bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-[#E2E6EC] px-4 py-3 sm:px-5 sm:py-3.5">
+          <h2 className="font-display text-base font-semibold text-[#17202A] sm:text-lg">{s.settingsBtn}</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-[#5B6575] hover:bg-[#F1F4F9] hover:text-[#17202A]"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-[#5B6575] hover:bg-[#F1F4F9] hover:text-[#17202A]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex flex-wrap gap-1 border-b border-[#EEF1F5] bg-[#F8FAFC] px-4 py-2">
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-[#EEF1F5] bg-[#F8FAFC] px-3 py-2 sm:flex-wrap sm:px-4">
           {(
             [
               { id: 'ai', label: uiLang === 'bn' ? 'AI প্রোভাইডার' : uiLang === 'ar' ? 'مزود الذكاء' : 'AI Providers' },
@@ -157,7 +157,7 @@ export default function SettingsModal({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 tab === item.id
                   ? 'bg-white text-[#17202A] shadow-xs'
                   : 'text-[#5B6575] hover:text-[#17202A]'
@@ -169,7 +169,7 @@ export default function SettingsModal({
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5">
           {tab === 'ai' && (
             <div className="space-y-4">
               <div

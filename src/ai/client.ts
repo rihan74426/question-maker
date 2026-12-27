@@ -395,9 +395,44 @@ export interface GeneratedCheckResult {
   warnings: string[];
 }
 
-const VALID_KINDS = new Set<QuestionKind>(['section', 'mcq', 'cq', 'short', 'fill', 'writing']);
+const VALID_KINDS = new Set<QuestionKind>([
+  'section',
+  'mcq',
+  'group',
+  'cq',
+  'passage',
+  'grid',
+  'table',
+  'drawing',
+  'short',
+  'fill',
+  'writing',
+]);
 
-function validateAndNormalize(
+const VALID_SUB_STYLES = new Set([
+  'bn-paren',
+  'en-paren',
+  'roman',
+  'bn-num',
+  'ar-num',
+  'ar-alpha',
+]);
+const VALID_GRID_MODES = new Set(['empty', 'fill', 'label-eq', 'arrange']);
+const VALID_DRAWING_SHAPES = new Set([
+  'rectangle',
+  'balloon',
+  'flower',
+  'kite',
+  'mango',
+  'triangle',
+  'circle',
+  'star',
+  'house',
+  'fish',
+  'tree',
+]);
+
+export function normalizeAIQuestions(
   parsed: unknown,
   paperLang: PaperLang,
   paperPurpose: PaperPurpose = 'question-paper'
@@ -426,17 +461,26 @@ function validateAndNormalize(
     const q: PaperQuestion = {
       id: createId(kind === 'section' ? 'sec' : 'q'),
       kind,
-      text: text || `Question ${idx + 1}`,
-      marks: kind === 'section' ? 0 : Math.max(0, Number(item.marks) || 1),
+      text: text || (kind === 'passage' ? '' : `Question ${idx + 1}`),
+      marks: kind === 'section' || kind === 'passage' ? 0 : Math.max(0, Number(item.marks) || 1),
       source: 'ai',
     };
 
     if (typeof item.subtitle === 'string') q.subtitle = item.subtitle;
+    if (typeof item.choiceNote === 'string') q.choiceNote = item.choiceNote;
     if (typeof item.topic === 'string') q.topic = item.topic;
     if (typeof item.answerText === 'string') q.answerText = item.answerText;
     if (typeof item.explanation === 'string' && !q.answerText) q.answerText = item.explanation;
 
     if (kind === 'mcq') {
+      if (typeof item.stem === 'string' && item.stem.trim()) q.stem = item.stem.trim();
+      if (Array.isArray(item.statements)) {
+        const stmts = item.statements.map((st) => String(st ?? '').trim()).filter(Boolean).slice(0, 6);
+        if (stmts.length > 0) q.statements = stmts;
+      }
+      if (typeof item.statementPrompt === 'string' && item.statementPrompt.trim()) {
+        q.statementPrompt = item.statementPrompt.trim();
+      }
       const opts = Array.isArray(item.options)
         ? item.options.map((o) => String(o)).slice(0, 6)
         : [];
@@ -477,8 +521,101 @@ function validateAndNormalize(
       q.marks = q.parts.reduce((s, p) => s + p.marks, 0);
     }
 
+    if (kind === 'group') {
+      const subStyleRaw = typeof item.subStyle === 'string' ? item.subStyle : '';
+      q.subStyle = (VALID_SUB_STYLES.has(subStyleRaw)
+        ? subStyleRaw
+        : paperLang === 'bn'
+        ? 'bn-paren'
+        : paperLang === 'ar'
+        ? 'ar-alpha'
+        : 'en-paren') as PaperQuestion['subStyle'];
+      const cols = Number(item.subCols);
+      q.subCols = cols === 2 || cols === 3 ? cols : 1;
+      if (typeof item.wordList === 'string' && item.wordList.trim()) {
+        q.wordList = item.wordList.trim();
+      }
+      if (typeof item.wordListBoxed === 'boolean') {
+        q.wordListBoxed = item.wordListBoxed;
+      }
+      if (Array.isArray(item.subItems)) {
+        q.subItems = item.subItems.map((si) => {
+          if (typeof si === 'string') return { id: createId('si'), text: si };
+          const obj = (si ?? {}) as Record<string, unknown>;
+          return {
+            id: createId('si'),
+            text: String(obj.text ?? ''),
+            marks: obj.marks !== undefined ? Math.max(0, Number(obj.marks) || 0) : undefined,
+          };
+        });
+      }
+    }
+
+    if (kind === 'passage') {
+      q.passageTitle = typeof item.passageTitle === 'string' ? item.passageTitle : '';
+      q.passageBody = typeof item.passageBody === 'string' ? item.passageBody : '';
+      q.marks = 0;
+    }
+
+    if (kind === 'table') {
+      q.tableHeaders = Array.isArray(item.tableHeaders)
+        ? item.tableHeaders.map((h) => String(h ?? ''))
+        : paperLang === 'bn'
+        ? ['কলাম ক', 'কলাম খ']
+        : paperLang === 'ar'
+        ? ['العمود أ', 'العمود ب']
+        : ['Column A', 'Column B'];
+      q.tableRows = Array.isArray(item.tableRows)
+        ? item.tableRows.map((row) =>
+            Array.isArray(row) ? row.map((cell) => String(cell ?? '')) : [String(row ?? '')]
+          )
+        : [
+            ['', ''],
+            ['', ''],
+          ];
+      if (typeof item.tableCompact === 'boolean') q.tableCompact = item.tableCompact;
+    }
+
+    if (kind === 'grid') {
+      const modeRaw = typeof item.gridMode === 'string' ? item.gridMode : 'empty';
+      q.gridMode = (VALID_GRID_MODES.has(modeRaw) ? modeRaw : 'empty') as PaperQuestion['gridMode'];
+      q.gridCols = Math.max(2, Math.min(12, Math.round(Number(item.gridCols) || 5)));
+      q.gridRows = Math.max(1, Math.min(8, Math.round(Number(item.gridRows) || 1)));
+      if (typeof item.gridArrangeText === 'string') q.gridArrangeText = item.gridArrangeText;
+      q.gridCells = Array.isArray(item.gridCells)
+        ? item.gridCells.map((c) => String(c ?? ''))
+        : Array.from({ length: (q.gridCols ?? 5) * (q.gridRows ?? 1) }, () => '');
+    }
+
+    if (kind === 'drawing') {
+      const rawDrawings = Array.isArray(item.drawings) ? item.drawings : [];
+      q.drawings =
+        rawDrawings.length > 0
+          ? rawDrawings.map((d) => {
+              const obj = (d ?? {}) as Record<string, unknown>;
+              const shape = String(obj.shape ?? 'mango');
+              return {
+                id: createId('dr'),
+                shape: (VALID_DRAWING_SHAPES.has(shape) ? shape : 'mango') as NonNullable<PaperQuestion['drawings']>[number]['shape'],
+                caption: String(obj.caption ?? ''),
+              };
+            })
+          : [{ id: createId('dr'), shape: 'mango', caption: '' }];
+    }
+
+    if (kind === 'writing') {
+      q.boxCount = Math.max(1, Math.min(20, Math.round(Number(item.boxCount) || 6)));
+      q.boxRows = Math.max(1, Math.min(8, Math.round(Number(item.boxRows) || 2)));
+      if (typeof item.traceText === 'string') q.traceText = item.traceText;
+    }
+
     if (kind === 'short') {
-      q.lines = paperPurpose === 'write-on-sheet' ? 2 : 0;
+      q.lines =
+        typeof item.lines === 'number'
+          ? Math.max(0, Math.min(8, Math.round(item.lines)))
+          : paperPurpose === 'write-on-sheet'
+          ? 2
+          : 0;
     }
 
     return q;
@@ -495,21 +632,70 @@ export async function generateQuestionsJSON(
   settings: AISettings,
   userInstruction: string,
   paperLang: PaperLang,
-  paperPurpose: PaperPurpose = 'question-paper'
+  paperPurpose: PaperPurpose = 'question-paper',
+  useCustomKey: boolean = Boolean(settings.apiKey.trim())
 ): Promise<GeneratedCheckResult> {
+  if (!useCustomKey) {
+    const res = await fetch('/api/ai/prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        instruction: userInstruction,
+        language: paperLang,
+        paperPurpose,
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      questionsRaw?: unknown;
+      error?: string;
+      message?: string;
+      retryable?: boolean;
+    };
+
+    if (!res.ok) {
+      const code =
+        data.error === 'generation_failed' ||
+        data.error === 'provider_busy' ||
+        data.error === 'rate_limited' ||
+        data.error === 'ai_not_configured' ||
+        data.error === 'invalid_request'
+          ? data.error
+          : 'other';
+      throw new FriendlyAIError(
+        code,
+        data.message ||
+          (code === 'rate_limited'
+            ? 'Too many requests. Please wait a minute and try again.'
+            : code === 'ai_not_configured'
+            ? 'Built-in free helper is not configured yet. You can add your own API key in Settings.'
+            : 'The free helper got confused this time. Please tap Try Again.'),
+        Boolean(data.retryable ?? true)
+      );
+    }
+
+    return normalizeAIQuestions(data.questionsRaw, paperLang, paperPurpose);
+  }
+
   const modeNote =
     paperPurpose === 'write-on-sheet'
       ? 'This is a Kindergarten / write-on worksheet where students write directly on the printed paper. Keep wording very simple and concise.'
-      : 'This is a Bangladeshi Question Paper (students write answers on a separate answer script/খাতা or OMR sheet — NOT on this sheet). For MCQs, mix direct recall, উদ্দীপক stems, and multi-statement (i, ii, iii) questions when appropriate. For CQ, use উদ্দীপক + (ক 1, খ 2, গ 3, ঘ 4) or for Math (ক 2, খ 4, গ 4).';
+      : 'This is a Bangladeshi Question Paper (students write answers on a separate answer script/খাতা or OMR sheet — NOT on this sheet). For MCQs, mix direct recall, উদ্দীপক stems, and multi-statement (i, ii, iii) questions when appropriate. For CQ, use উদ্দীপক + (ক 1, খ 2, গ 3, ঘ 4), for Math (ক 2, খ 4, গ 4), or for Quran/Arabic (ক 1, খ 4, গ 5).';
 
   const schemaInstruction = `Return ONLY valid JSON (no prose, no explanation) matching:
 {
   "questions": [
     { "kind": "section", "text": "Section title", "subtitle": "optional", "marks": 0 },
-    { "kind": "mcq", "text": "prompt (use $LaTeX$ for maths)", "marks": 1, "options": ["A","B","C","D"], "answerIndex": 0, "topic": "optional" },
+    { "kind": "mcq", "text": "prompt (use $LaTeX$ for maths)", "statements": ["optional i)", "optional ii)", "optional iii)"], "statementPrompt": "optional", "marks": 1, "options": ["A","B","C","D"], "answerIndex": 0, "topic": "optional" },
     { "kind": "fill", "text": "Sentence with ___ blank", "marks": 1, "answerText": "answer" },
     { "kind": "short", "text": "Short question", "marks": 2, "answerText": "sample answer" },
-    { "kind": "cq", "text": "Stem / Uddipok", "marks": 10, "parts": [{"label":"ক","text":"...","marks":1},{"label":"খ","text":"...","marks":2},{"label":"গ","text":"...","marks":3},{"label":"ঘ","text":"...","marks":4}] }
+    { "kind": "cq", "text": "Stem / Uddipok", "marks": 10, "parts": [{"label":"ক","text":"...","marks":1},{"label":"খ","text":"...","marks":2},{"label":"গ","text":"...","marks":3},{"label":"ঘ","text":"...","marks":4}] },
+    { "kind": "group", "text": "Group prompt", "choiceNote": "optional", "wordList": "optional", "wordListBoxed": false, "subCols": 1, "subItems": [{"text":"...","marks":1}], "marks": 5 },
+    { "kind": "passage", "text": "Read the passage and answer:", "passageTitle": "", "passageBody": "...", "marks": 0 },
+    { "kind": "table", "text": "Match Column A with Column B", "tableHeaders": ["Column A","Column B"], "tableRows": [["a","b"]], "marks": 5 },
+    { "kind": "grid", "text": "Fill boxes", "gridMode": "fill", "gridCols": 5, "gridRows": 1, "gridCells": ["A","","C","","E"], "marks": 5 },
+    { "kind": "drawing", "text": "Color the picture", "drawings": [{"shape":"mango","caption":"Mango"}], "marks": 5 },
+    { "kind": "writing", "text": "Write in boxes", "boxCount": 6, "boxRows": 2, "marks": 5 }
   ]
 }
 Target language: ${paperLang === 'bn' ? 'Bangla (বাংলা)' : paperLang === 'ar' ? 'Arabic (العربية with proper harakat where helpful)' : 'English'}.
@@ -529,7 +715,7 @@ Rules: Every MCQ must have exactly 4 options and a valid 0-based answerIndex. Us
     });
     try {
       const parsed = extractJsonObjectFromText(raw);
-      return validateAndNormalize(parsed, paperLang, paperPurpose);
+      return normalizeAIQuestions(parsed, paperLang, paperPurpose);
     } catch (err) {
       lastError = err instanceof Error ? err.message : 'Invalid JSON';
     }

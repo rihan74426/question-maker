@@ -52,6 +52,7 @@ import {
 } from '../types';
 import { STRINGS } from '../i18n/strings';
 import { applyLanguageDefaults, createFreshPaper } from '../data/patterns';
+import { buildQuestionFromTemplate, QuestionTemplateId } from '../data/questionTemplates';
 import {
   createId,
   formatSubItemLabel,
@@ -60,11 +61,12 @@ import {
   toLocalDigits,
 } from '../utils/numbering';
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
-import { generateQuestionsJSON } from '../ai/client';
+import { BuiltInAIStatus, generateQuestionsJSON } from '../ai/client';
 import { exportPaperToDocx } from '../export/docx';
 import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/html';
 import { DRAWING_SHAPE_OPTIONS } from './DrawingShape';
 import PaperPreview from './PaperPreview';
+import QuestionTemplatePicker from './QuestionTemplatePicker';
 
 interface SpeechRecognitionEventLike {
   results: ArrayLike<ArrayLike<{ transcript: string }>>;
@@ -169,6 +171,7 @@ interface PaperEditorWorkspaceProps {
   schoolProfile: SchoolProfile;
   wordFonts: WordFontSettings;
   aiSettings: AISettings;
+  builtInAi?: BuiltInAIStatus;
   canUndo: boolean;
   canRedo: boolean;
   aiWarnings: string[];
@@ -199,6 +202,7 @@ export default function PaperEditorWorkspace({
   schoolProfile,
   wordFonts,
   aiSettings,
+  builtInAi,
   canUndo,
   canRedo,
   aiWarnings,
@@ -240,6 +244,7 @@ export default function PaperEditorWorkspace({
   const [listening, setListening] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState<PreviewTarget | null>(null);
+  const [showTemplates, setShowTemplates] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const leftColumnRef = useRef<HTMLElement>(null);
   const lastEditableRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
@@ -690,11 +695,13 @@ export default function PaperEditorWorkspace({
     const query = (promptOverride ?? quickPrompt).trim();
     if (!query) return;
     setQuickError(null);
-    if (!aiSettings.apiKey.trim()) {
+    const useCustomKey = Boolean(aiSettings.apiKey.trim());
+    const builtInReady = Boolean(builtInAi?.builtInAiConfigured);
+    if (!useCustomKey && !builtInReady) {
       setQuickError(
         uiLang === 'bn'
-          ? 'প্রথমে সেটিংস থেকে আপনার AI API Key যোগ করুন।'
-          : 'Add your AI API key in Settings first.'
+          ? 'ফ্রি সার্ভার হেল্পার চালু নেই। সেটিংস থেকে API Key যোগ করুন।'
+          : 'Built-in free helper is unavailable right now. Add an API key in Settings.'
       );
       onOpenAISettings();
       return;
@@ -705,7 +712,8 @@ export default function PaperEditorWorkspace({
         aiSettings,
         query,
         activePaper.settings.paperLang,
-        activePaper.settings.paperPurpose ?? 'question-paper'
+        activePaper.settings.paperPurpose ?? 'question-paper',
+        useCustomKey
       );
       onInsertAIQuestions(res.questions, false, res.warnings);
       setQuickUndoReady(true);
@@ -720,6 +728,21 @@ export default function PaperEditorWorkspace({
     } finally {
       setQuickBusy(false);
     }
+  };
+
+  const addFromTemplate = (tplId: QuestionTemplateId) => {
+    const q = buildQuestionFromTemplate(
+      tplId,
+      activePaper.settings.paperLang,
+      activePaper.settings.paperPurpose ?? 'question-paper'
+    );
+    onUpdatePaper({
+      ...activePaper,
+      updatedAt: new Date().toISOString(),
+      questions: [...activePaper.questions, q],
+    });
+    setFocusedQId(q.id);
+    flash(uiLang === 'bn' ? 'প্রশ্ন যোগ হয়েছে।' : 'Template question added.');
   };
 
   const handleExportDocx = async () => {
@@ -781,7 +804,7 @@ export default function PaperEditorWorkspace({
             aria-label={s.papers}
             value={activePaper.id}
             onChange={(e) => onSelectPaper(e.target.value)}
-            className="max-w-[210px] rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-medium text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
+            className="min-w-0 max-w-full rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-medium text-[#17202A] focus:border-[#0F5E4D] focus:outline-none sm:max-w-[210px]"
           >
             {papers.map((p) => (
               <option key={p.id} value={p.id}>
@@ -1625,13 +1648,28 @@ export default function PaperEditorWorkspace({
                     key={k}
                     type="button"
                     onClick={() => addQuestion(k)}
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE1E8] bg-white px-2 py-1 text-[11.5px] font-medium text-[#17202A] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+                    className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#17202A] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
                   >
                     <Plus className="h-3 w-3" />
                     {getKindLabel(k, uiLang)}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => setShowTemplates((v) => !v)}
+                  className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg border border-[#0F5E4D]/35 bg-[#F0FDF9] px-2.5 py-1 text-[11.5px] font-semibold text-[#0F5E4D] hover:bg-[#E1F7F1]"
+                >
+                  {showTemplates ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                  {uiLang === 'bn' ? 'টেমপ্লেট (২৮)' : uiLang === 'ar' ? 'قوالب (28)' : 'Templates (28)'}
+                </button>
               </div>
+              {showTemplates && (
+                <QuestionTemplatePicker
+                  uiLang={uiLang}
+                  defaultExpanded
+                  onSelectTemplate={addFromTemplate}
+                />
+              )}
 
               {activePaper.questions.length > 1 && (
                 <div className="flex items-center justify-between text-[11px] text-[#64748B]">

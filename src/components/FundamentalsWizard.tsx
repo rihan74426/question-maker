@@ -298,12 +298,12 @@ export default function FundamentalsWizard({
 
   return (
     <div
-      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/55 p-4 backdrop-blur-[2px]"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/55 p-2.5 backdrop-blur-[2px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={t.headerTitle}
     >
-      <div className="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#DCE1E8] bg-white shadow-2xl">
+      <div className="flex max-h-[94dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#DCE1E8] bg-white shadow-2xl">
         {/* Top Header + Progress */}
         <div className="border-b border-[#EEF1F5] px-5 py-3.5">
           <div className="flex items-center justify-between gap-2">

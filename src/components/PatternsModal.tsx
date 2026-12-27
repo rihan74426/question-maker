@@ -86,12 +86,12 @@ export default function PatternsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-2.5 backdrop-blur-[1px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Patterns"
     >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[#DCE1E8] bg-white shadow-xl">
+      <div className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[#DCE1E8] bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-[#E2E6EC] px-5 py-3.5">
           <h2 className="font-display text-lg font-semibold text-[#17202A]">
             {uiLang === 'bn' ? 'প্রশ্নপত্র প্যাটার্ন' : uiLang === 'ar' ? 'نماذج الاختبار' : 'Question Patterns'}

@@ -1,7 +1,11 @@
 import { ChangeEvent, useRef, useState } from 'react';
-import { Camera, Sparkles, Wand2, X } from 'lucide-react';
+import { Camera, ImagePlus, Sparkles, Wand2, X } from 'lucide-react';
 import { AISettings, PaperPattern, PaperQuestion, QuestionPaper, UILang } from '../types';
-import { extractTextFromChapterPhoto, generateQuestionsJSON } from '../ai/client';
+import {
+  BuiltInAIStatus,
+  extractTextViaVision,
+  generateQuestionsJSON,
+} from '../ai/client';
 import { getProviderInfo } from '../ai/providers';
 import { STRINGS } from '../i18n/strings';
 
@@ -9,6 +13,7 @@ interface AIPanelProps {
   open: boolean;
   uiLang: UILang;
   aiSettings: AISettings;
+  builtInAi?: BuiltInAIStatus;
   activePaper: QuestionPaper;
   activePattern?: PaperPattern;
   onClose: () => void;
@@ -20,6 +25,7 @@ export default function AIPanel({
   open,
   uiLang,
   aiSettings,
+  builtInAi,
   activePaper,
   activePattern,
   onClose,
@@ -41,12 +47,16 @@ export default function AIPanel({
   const [photoQuestionCount, setPhotoQuestionCount] = useState(5);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
 
   const provider = getProviderInfo(aiSettings.provider);
-  const hasKey = Boolean(aiSettings.apiKey.trim());
+  const useCustomKey = Boolean(aiSettings.apiKey.trim());
+  const builtInReady = Boolean(builtInAi?.builtInAiConfigured);
+  const aiReady = useCustomKey || builtInReady;
+  const paperPurpose = activePaper.settings.paperPurpose ?? 'question-paper';
 
   const handleQuickGenerate = async () => {
     setError(null);
@@ -55,7 +65,9 @@ export default function AIPanel({
       const result = await generateQuestionsJSON(
         aiSettings,
         quickPrompt,
-        activePaper.settings.paperLang
+        activePaper.settings.paperLang,
+        paperPurpose,
+        useCustomKey
       );
       onInsertQuestions(result.questions, replaceExisting, result.warnings);
       onClose();
@@ -80,7 +92,9 @@ export default function AIPanel({
       const result = await generateQuestionsJSON(
         aiSettings,
         prompt,
-        activePaper.settings.paperLang
+        activePaper.settings.paperLang,
+        paperPurpose,
+        useCustomKey
       );
       onInsertQuestions(result.questions, true, result.warnings);
       onClose();
@@ -95,7 +109,7 @@ export default function AIPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setError('Please upload an image file.');
+      setError('Please select a JPEG, PNG, or WebP image file.');
       return;
     }
     const reader = new FileReader();
@@ -113,10 +127,11 @@ export default function AIPanel({
     setError(null);
     setBusy(true);
     try {
-      const text = await extractTextFromChapterPhoto(
-        aiSettings,
+      const { text } = await extractTextViaVision(
         photoDataUrl,
-        activePaper.settings.paperLang
+        activePaper.settings.paperLang,
+        aiSettings,
+        useCustomKey
       );
       setExtractedText(text);
     } catch (err) {
@@ -135,7 +150,9 @@ export default function AIPanel({
       const result = await generateQuestionsJSON(
         aiSettings,
         prompt,
-        activePaper.settings.paperLang
+        activePaper.settings.paperLang,
+        paperPurpose,
+        useCustomKey
       );
       onInsertQuestions(result.questions, replaceExisting, result.warnings);
       onClose();
@@ -148,61 +165,67 @@ export default function AIPanel({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-2.5 backdrop-blur-[1px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={s.aiAssistant}
     >
-      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#DCE1E8] bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-[#E2E6EC] px-5 py-3.5">
+      <div className="flex max-h-[94dvh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#DCE1E8] bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-[#E2E6EC] px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-[#0F5E4D]" />
-            <h2 className="font-display text-lg font-semibold text-[#17202A]">{s.aiAssistant}</h2>
+            <h2 className="font-display text-base font-semibold text-[#17202A] sm:text-lg">
+              {s.aiAssistant}
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-[#5B6575] hover:bg-[#F1F4F9]"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-[#5B6575] hover:bg-[#F1F4F9]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex items-center gap-1 border-b border-[#EEF1F5] bg-[#F8FAFC] px-4 py-2">
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-[#EEF1F5] bg-[#F8FAFC] px-3 py-2 sm:px-4">
           <button
             type="button"
             onClick={() => setTab('quick')}
-            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium ${
+            className={`min-h-[34px] whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium ${
               tab === 'quick' ? 'bg-white text-[#17202A] shadow-xs' : 'text-[#5B6575]'
             }`}
           >
-            Quick prompt
+            {uiLang === 'bn' ? 'দ্রুত নির্দেশনা' : uiLang === 'ar' ? 'طلب سريع' : 'Quick prompt'}
           </button>
           <button
             type="button"
             onClick={() => setTab('pattern')}
-            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium ${
+            className={`min-h-[34px] whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium ${
               tab === 'pattern' ? 'bg-white text-[#17202A] shadow-xs' : 'text-[#5B6575]'
             }`}
           >
-            Fill pattern
+            {uiLang === 'bn' ? 'প্যাটার্ন পূরণ' : uiLang === 'ar' ? 'ملء النموذج' : 'Fill pattern'}
           </button>
           <button
             type="button"
             onClick={() => setTab('photo')}
-            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium ${
+            className={`min-h-[34px] whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium ${
               tab === 'photo' ? 'bg-white text-[#17202A] shadow-xs' : 'text-[#5B6575]'
             }`}
           >
-            Chapter photo (OCR)
+            {uiLang === 'bn' ? 'বইয়ের ছবি (OCR)' : uiLang === 'ar' ? 'صورة الكتاب' : 'Book photo (OCR)'}
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
-          {!hasKey && (
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm sm:p-5">
+          {!aiReady ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#92400E]">
-              <span>Add your own API key ({provider.name}) to run AI directly from your browser.</span>
+              <span>
+                {uiLang === 'bn'
+                  ? 'ফ্রি সার্ভার হেল্পার এখনো চালু নেই। সেটিংস থেকে API Key যোগ করুন।'
+                  : `Built-in helper is unavailable. Add your own API key (${provider.name}) in Settings.`}
+              </span>
               <button
                 type="button"
                 onClick={() => {
@@ -214,12 +237,20 @@ export default function AIPanel({
                 Open Settings
               </button>
             </div>
+          ) : !useCustomKey ? (
+            <div className="rounded-lg border border-[#0F5E4D]/30 bg-[#F0FDF9] px-3.5 py-2 text-xs text-[#0F5E4D]">
+              <strong>
+                {uiLang === 'bn' ? 'ফ্রি বিল্ট-ইন হেল্পার প্রস্তুত' : 'Built-in free helper ready'}
+              </strong>{' '}
+              — {uiLang === 'bn' ? 'কোনো API Key লাগবে না।' : 'no API key needed.'}{' '}
+              <code className="font-mono text-[11px]">{builtInAi?.builtInAiModel}</code>
+            </div>
+          ) : (
+            <p className="text-xs text-[#64748B]">
+              Provider: <strong className="text-[#17202A]">{provider.name}</strong> · Model:{' '}
+              <code className="font-mono text-[11px]">{aiSettings.model || provider.defaultModel}</code>
+            </p>
           )}
-
-          <p className="text-xs text-[#64748B]">
-            Provider: <strong className="text-[#17202A]">{provider.name}</strong> · Model:{' '}
-            <code className="font-mono text-[11px]">{aiSettings.model || provider.defaultModel}</code>
-          </p>
 
           {tab === 'quick' && (
             <div className="space-y-3">
@@ -230,23 +261,31 @@ export default function AIPanel({
                 placeholder="৬ষ্ঠ শ্রেণি গণিত ভগ্নাংশ ৫টি MCQ..."
                 className="w-full rounded-lg border border-[#DCE1E8] px-3.5 py-2.5 text-sm focus:border-[#0F5E4D] focus:outline-none"
               />
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-[#475569]">
+              <label className="flex min-h-[34px] cursor-pointer items-center gap-2 text-xs text-[#475569]">
                 <input
                   type="checkbox"
                   checked={replaceExisting}
                   onChange={(e) => setReplaceExisting(e.target.checked)}
-                  className="accent-[#0F5E4D]"
+                  className="h-4 w-4 accent-[#0F5E4D]"
                 />
-                Replace existing questions (unchecked appends below)
+                {uiLang === 'bn'
+                  ? 'আগের প্রশ্ন বদলে দাও (আনচেক করলে নিচে যোগ হবে)'
+                  : 'Replace existing questions (unchecked appends below)'}
               </label>
               <button
                 type="button"
-                disabled={busy || !hasKey || !quickPrompt.trim()}
+                disabled={busy || !aiReady || !quickPrompt.trim()}
                 onClick={handleQuickGenerate}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-medium text-white hover:bg-[#0B473A] disabled:opacity-50"
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:w-auto"
               >
                 <Wand2 className="h-3.5 w-3.5" />
-                {busy ? 'Generating & checking JSON...' : 'Generate questions'}
+                {busy
+                  ? uiLang === 'bn'
+                    ? 'তৈরি হচ্ছে...'
+                    : 'Generating & checking JSON...'
+                  : uiLang === 'bn'
+                  ? 'প্রশ্ন তৈরি করো'
+                  : 'Generate questions'}
               </button>
             </div>
           )}
@@ -276,9 +315,9 @@ export default function AIPanel({
               </p>
               <button
                 type="button"
-                disabled={busy || !hasKey}
+                disabled={busy || !aiReady}
                 onClick={handleFillPattern}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-medium text-white hover:bg-[#0B473A] disabled:opacity-50"
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:w-auto"
               >
                 <Wand2 className="h-3.5 w-3.5" />
                 {busy ? 'Filling pattern...' : 'Fill full pattern'}
@@ -289,12 +328,21 @@ export default function AIPanel({
           {tab === 'photo' && (
             <div className="space-y-3">
               <p className="rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs text-[#475569]">
-                Step 1: Upload a textbook photo to extract text (never stored on our server). Step 2: Review/edit the extracted text, then generate questions.
+                {uiLang === 'bn'
+                  ? 'ধাপ ১: গ্যালারি থেকে ছবি বাছুন অথবা ক্যামেরায় ছবি তুলুন। ধাপ ২: পড়া লেখা যাচাই করে প্রশ্ন তৈরি করুন।'
+                  : 'Step 1: Choose an image from your gallery/files or take a photo. Step 2: Review/edit the extracted text, then create questions.'}
               </p>
               <input
-                ref={fileRef}
+                ref={galleryRef}
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp,image/*"
+                onChange={handlePhotoUpload}
+                className="hidden"
+              />
+              <input
+                ref={cameraRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
                 capture="environment"
                 onChange={handlePhotoUpload}
                 className="hidden"
@@ -302,20 +350,28 @@ export default function AIPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3.5 py-2 text-xs font-medium text-[#17202A] hover:bg-[#F7F8FA]"
+                  onClick={() => galleryRef.current?.click()}
+                  className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3.5 text-xs font-medium text-[#17202A] hover:border-[#0F5E4D] sm:flex-none"
                 >
-                  <Camera className="h-3.5 w-3.5" />
-                  {photoDataUrl ? 'Change photo' : 'Choose / take photo'}
+                  <ImagePlus className="h-3.5 w-3.5 text-[#0F5E4D]" />
+                  {uiLang === 'bn' ? 'গ্যালারি / ফাইল' : uiLang === 'ar' ? 'اختيار صورة' : 'Choose Image'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => cameraRef.current?.click()}
+                  className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3.5 text-xs font-medium text-[#17202A] hover:border-[#0F5E4D] sm:flex-none"
+                >
+                  <Camera className="h-3.5 w-3.5 text-[#0F5E4D]" />
+                  {uiLang === 'bn' ? 'ক্যামেরায় তুলুন' : uiLang === 'ar' ? 'التقاط صورة' : 'Take Photo'}
                 </button>
                 {photoDataUrl && (
                   <button
                     type="button"
-                    disabled={busy || !hasKey}
+                    disabled={busy || !aiReady}
                     onClick={handleReadPhoto}
-                    className="rounded-lg bg-[#0F5E4D] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#0B473A] disabled:opacity-50"
+                    className="min-h-[42px] w-full rounded-lg bg-[#0F5E4D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:w-auto"
                   >
-                    {busy ? 'Reading text...' : 'Read text from photo'}
+                    {busy ? 'Reading text...' : uiLang === 'bn' ? 'ছবির লেখা পড়ো' : 'Read text from photo'}
                   </button>
                 )}
               </div>
@@ -324,7 +380,7 @@ export default function AIPanel({
                 <img
                   src={photoDataUrl}
                   alt="Uploaded chapter page"
-                  className="max-h-40 rounded-lg border border-[#E2E6EC] object-contain"
+                  className="max-h-44 rounded-lg border border-[#E2E6EC] object-contain"
                 />
               )}
 
@@ -350,14 +406,14 @@ export default function AIPanel({
                         onChange={(e) =>
                           setPhotoQuestionCount(Math.max(1, Math.min(20, Number(e.target.value) || 5)))
                         }
-                        className="w-16 rounded border border-[#DCE1E8] px-2 py-1 font-mono text-xs"
+                        className="min-h-[36px] w-16 rounded border border-[#DCE1E8] px-2 py-1 font-mono text-xs"
                       />
                     </label>
                     <button
                       type="button"
-                      disabled={busy || !hasKey}
+                      disabled={busy || !aiReady}
                       onClick={handleGenerateFromExtracted}
-                      className="rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-medium text-white hover:bg-[#0B473A] disabled:opacity-50"
+                      className="min-h-[40px] flex-1 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:flex-none"
                     >
                       {busy ? 'Generating...' : 'Create questions from text'}
                     </button>

@@ -521,6 +521,139 @@ app.post('/api/ai/generate', async (req, res) => {
   });
 });
 
+app.post('/api/ai/prompt', async (req, res) => {
+  const startedAt = Date.now();
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!checkAiRateLimit(ip)) {
+    res.status(429).json({
+      error: 'rate_limited',
+      retryable: true,
+    });
+    return;
+  }
+
+  const apiKey = getOpenRouterApiKey();
+  if (!apiKey) {
+    res.status(503).json({
+      error: 'ai_not_configured',
+      retryable: false,
+    });
+    return;
+  }
+
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : '';
+  const lang = body.language === 'bn' || body.language === 'ar' || body.language === 'en' ? body.language : 'en';
+  const paperPurpose = body.paperPurpose === 'write-on-sheet' ? 'write-on-sheet' : 'question-paper';
+
+  if (instruction.length < 3 || instruction.length > 6000) {
+    res.status(400).json({
+      error: 'invalid_request',
+      message: 'Instruction must be between 3 and 6000 characters.',
+      retryable: false,
+    });
+    return;
+  }
+
+  const { textModels } = getActiveModelChains();
+  const langLabel =
+    lang === 'bn'
+      ? 'Bangla (বাংলা)'
+      : lang === 'ar'
+      ? 'Arabic (العربية with proper harakat where helpful)'
+      : 'English';
+
+  const modeNote =
+    paperPurpose === 'write-on-sheet'
+      ? 'This is a Kindergarten / write-on worksheet where students write directly on the printed paper. Keep wording very simple and concise.'
+      : 'This is a Bangladeshi Question Paper (students write answers on a separate answer script/খাতা or OMR sheet — NOT on this sheet). Support standard MCQs, multi-statement MCQs (i, ii, iii), CQs (1+2+3+4, Math 2+4+4, Quran/Arabic 1+4+5), passages, matching tables, word-box cloze groups, translation, rearrange, and writing tasks.';
+
+  const systemPrompt =
+    'You generate structured Bangladeshi school, madrasa, and coaching exam question papers strictly as valid JSON only. Output no prose, no commentary, and no markdown fences.';
+
+  const userPrompt = `Return ONLY valid JSON matching:
+{
+  "questions": [
+    { "kind": "section", "text": "Section title", "subtitle": "optional", "marks": 0 },
+    { "kind": "mcq", "text": "prompt (use $LaTeX$ for maths)", "statements": ["optional i)", "optional ii)", "optional iii)"], "statementPrompt": "optional e.g. নিচের কোনটি সঠিক?", "marks": 1, "options": ["A","B","C","D"], "answerIndex": 0, "topic": "optional" },
+    { "kind": "fill", "text": "Sentence with ___ blank", "marks": 1, "answerText": "answer" },
+    { "kind": "short", "text": "Short question", "marks": 2, "answerText": "sample answer" },
+    { "kind": "cq", "text": "Stem / Uddipok", "marks": 10, "parts": [{"label":"ক","text":"...","marks":1},{"label":"খ","text":"...","marks":2},{"label":"গ","text":"...","marks":3},{"label":"ঘ","text":"...","marks":4}] },
+    { "kind": "group", "text": "Instruction e.g. Translate / Word Meaning / True-False / Word Box", "choiceNote": "optional", "wordList": "optional comma-separated words", "wordListBoxed": false, "subCols": 1, "subItems": [{"text":"...","marks":1}], "marks": 5 },
+    { "kind": "passage", "text": "Read the passage and answer:", "passageTitle": "optional title", "passageBody": "full passage text", "marks": 0 },
+    { "kind": "table", "text": "Match Column A with Column B", "tableHeaders": ["Column A","Column B"], "tableRows": [["row1a","row1b"],["row2a","row2b"]], "marks": 5 },
+    { "kind": "grid", "text": "Fill the boxes", "gridMode": "fill", "gridCols": 5, "gridRows": 1, "gridCells": ["A","","C","","E"], "marks": 5 },
+    { "kind": "drawing", "text": "Color the picture", "drawings": [{"shape":"mango","caption":"Mango"}], "marks": 5 },
+    { "kind": "writing", "text": "Write in boxes", "boxCount": 6, "boxRows": 2, "traceText": "optional", "marks": 5 }
+  ]
+}
+Target language: ${langLabel}.
+Context: ${modeNote}
+Rules: Every MCQ must have exactly 4 non-empty options and a valid 0-based answerIndex. Use $...$ for math equations. Avoid duplicate questions.
+
+Teacher request:
+[${instruction.replace(/[\[\]]/g, '')}]`;
+
+  let attempts = 0;
+  let anyParseFailure = false;
+  let lastUpstreamStatus = 503;
+
+  for (let i = 0; i < textModels.length; i++) {
+    const model = textModels[i];
+    attempts += 1;
+    try {
+      const result = await callOpenRouter(
+        apiKey,
+        model,
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        { temperature: 0.4, timeoutMs: 40_000 }
+      );
+      try {
+        const parsed = extractJsonObjectFromText(result.content) as { questions?: unknown };
+        if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+          res.json({
+            questionsRaw: parsed,
+            meta: {
+              model: result.modelUsed,
+              attempts,
+              fallbacksUsed: i,
+              latencyMs: Date.now() - startedAt,
+            },
+          });
+          return;
+        }
+        anyParseFailure = true;
+        console.warn(`[ai/prompt] model=${model} returned empty/non-array questions; trying next model`);
+      } catch {
+        anyParseFailure = true;
+        console.warn(`[ai/prompt] model=${model} returned invalid JSON; trying next model`);
+      }
+    } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 429) lastUpstreamStatus = 429;
+      console.warn(
+        `[ai/prompt] model=${model} failed (${err instanceof Error && err.name === 'AbortError' ? 'timeout' : err instanceof Error ? err.message : 'unknown'}); trying next model`
+      );
+    }
+  }
+
+  if (anyParseFailure) {
+    res.status(422).json({
+      error: 'generation_failed',
+      retryable: true,
+    });
+    return;
+  }
+
+  res.status(lastUpstreamStatus).json({
+    error: 'provider_busy',
+    retryable: true,
+  });
+});
+
 app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
   const startedAt = Date.now();
   const ip = req.ip || req.socket.remoteAddress || 'unknown';

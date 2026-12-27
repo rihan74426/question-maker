@@ -28,6 +28,24 @@
       transition-duration: 0.01ms !important;
     }
   }
+
+  body {
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Prevent unwanted iOS Safari auto-zoom when tapping form controls on mobile */
+  @media screen and (max-width: 639px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+
+    .paper-sheet .paper-cols-2 {
+      column-count: 1 !important;
+    }
+  }
 }
 
 .paper-font-bn {
