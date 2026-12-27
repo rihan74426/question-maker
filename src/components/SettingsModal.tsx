@@ -143,7 +143,7 @@ export default function SettingsModal({
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-[#EEF1F5] bg-[#F8FAFC] px-3 py-2 sm:flex-wrap sm:px-4">
+        <div className="flex flex-wrap items-center gap-1 border-b border-[#EEF1F5] bg-[#F8FAFC] px-3 py-2 sm:px-4">
           {(
             [
               { id: 'ai', label: uiLang === 'bn' ? 'AI প্রোভাইডার' : uiLang === 'ar' ? 'مزود الذكاء' : 'AI Providers' },
@@ -157,9 +157,9 @@ export default function SettingsModal({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3 ${
                 tab === item.id
-                  ? 'bg-white text-[#17202A] shadow-xs'
+                  ? 'bg-white text-[#17202A] shadow-xs ring-1 ring-[#DCE1E8]'
                   : 'text-[#5B6575] hover:text-[#17202A]'
               }`}
             >

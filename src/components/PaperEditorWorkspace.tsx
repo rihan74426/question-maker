@@ -4,6 +4,7 @@ import {
   ArrowUp,
   BookmarkPlus,
   BookOpen,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -61,12 +62,15 @@ import {
   toLocalDigits,
 } from '../utils/numbering';
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
-import { BuiltInAIStatus, generateQuestionsJSON } from '../ai/client';
+import { evaluatePaperQuality } from '../utils/quality';
+import { BuiltInAIStatus, FriendlyAIError, generateQuestionsJSON } from '../ai/client';
 import { exportPaperToDocx } from '../export/docx';
 import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/html';
 import { DRAWING_SHAPE_OPTIONS } from './DrawingShape';
 import PaperPreview from './PaperPreview';
+import ZoomablePaperFrame from './ZoomablePaperFrame';
 import QuestionTemplatePicker from './QuestionTemplatePicker';
+import QuestionAIActions from './QuestionAIActions';
 
 interface SpeechRecognitionEventLike {
   results: ArrayLike<ArrayLike<{ transcript: string }>>;
@@ -240,6 +244,7 @@ export default function PaperEditorWorkspace({
   const [quickPrompt, setQuickPrompt] = useState('');
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState<string | null>(null);
+  const [quickErrorNeedsKey, setQuickErrorNeedsKey] = useState(false);
   const [quickUndoReady, setQuickUndoReady] = useState(false);
   const [listening, setListening] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -695,17 +700,8 @@ export default function PaperEditorWorkspace({
     const query = (promptOverride ?? quickPrompt).trim();
     if (!query) return;
     setQuickError(null);
+    setQuickErrorNeedsKey(false);
     const useCustomKey = Boolean(aiSettings.apiKey.trim());
-    const builtInReady = Boolean(builtInAi?.builtInAiConfigured);
-    if (!useCustomKey && !builtInReady) {
-      setQuickError(
-        uiLang === 'bn'
-          ? 'ফ্রি সার্ভার হেল্পার চালু নেই। সেটিংস থেকে API Key যোগ করুন।'
-          : 'Built-in free helper is unavailable right now. Add an API key in Settings.'
-      );
-      onOpenAISettings();
-      return;
-    }
     setQuickBusy(true);
     try {
       const res = await generateQuestionsJSON(
@@ -724,6 +720,7 @@ export default function PaperEditorWorkspace({
           : `Added ${res.questions.length} questions.`
       );
     } catch (err) {
+      setQuickErrorNeedsKey(err instanceof FriendlyAIError && err.code === 'ai_not_configured');
       setQuickError(err instanceof Error ? err.message : 'Failed to generate questions.');
     } finally {
       setQuickBusy(false);
@@ -914,6 +911,10 @@ export default function PaperEditorWorkspace({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <span className="hidden items-center gap-1 px-1.5 text-[11px] font-medium text-[#0F5E4D] sm:inline-flex">
+            <Check className="h-3 w-3" />
+            {uiLang === 'bn' ? 'অটো-সেভড' : uiLang === 'ar' ? 'حفظ تلقائي' : 'Auto-saved'}
+          </span>
           <div className="hidden items-center gap-0.5 rounded-lg bg-[#EEF1F5] p-0.5 lg:flex">
             {(['edit', 'split', 'preview'] as const).map((m) => (
               <button
@@ -1480,7 +1481,25 @@ export default function PaperEditorWorkspace({
               </div>
 
               {quickError && (
-                <p className="mt-1.5 text-[11px] font-medium text-[#B91C1C]">{quickError}</p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-medium text-[#B91C1C]">
+                  <span>{quickError}</span>
+                  {quickErrorNeedsKey && (
+                    <button
+                      type="button"
+                      onClick={onOpenAISettings}
+                      className="font-semibold underline"
+                    >
+                      {uiLang === 'bn' ? 'AI সেটিংস খুলুন' : 'Open AI Settings'}
+                    </button>
+                  )}
+                </div>
+              )}
+              {!quickError && !aiSettings.apiKey.trim() && builtInAi?.builtInAiConfigured && (
+                <p className="mt-1.5 text-[11px] text-[#0F5E4D]/90">
+                  {uiLang === 'bn'
+                    ? 'ফ্রি হেল্পার চালু আছে — কোনো API Key লাগবে না।'
+                    : 'Free built-in helper active — no API key needed.'}
+                </p>
               )}
             </div>
 
@@ -1697,6 +1716,62 @@ export default function PaperEditorWorkspace({
               )}
             </div>
 
+            {/* Honest Automated Quality Check Bar */}
+            {activePaper.questions.length > 0 &&
+              (() => {
+                const report = evaluatePaperQuality(activePaper);
+                const lbl = (id: string) =>
+                  id === 'count'
+                    ? uiLang === 'bn'
+                      ? 'প্রশ্ন'
+                      : 'Items'
+                    : id === 'marks'
+                    ? uiLang === 'bn'
+                      ? 'নম্বর'
+                      : 'Marks'
+                    : id === 'duplicates'
+                    ? uiLang === 'bn'
+                      ? 'পুনরাবৃত্তি'
+                      : 'Dupes'
+                    : id === 'answers'
+                    ? uiLang === 'bn'
+                      ? 'উত্তরহীন MCQ'
+                      : 'No Key'
+                    : uiLang === 'bn'
+                    ? 'ফাঁকা'
+                    : 'Blank';
+                return (
+                  <div
+                    className={`rounded-lg border px-3 py-2 text-[11px] ${
+                      report.allPassed
+                        ? 'border-[#0F5E4D]/30 bg-[#F0FDF9]'
+                        : 'border-[#D97706]/35 bg-[#FFFBEB]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      {report.items.map((item) => (
+                        <span
+                          key={item.id}
+                          className={`inline-flex items-center gap-1 font-medium ${
+                            item.status === 'pass'
+                              ? 'text-[#0F5E4D]'
+                              : item.status === 'warn'
+                              ? 'text-[#92400E]'
+                              : 'text-[#64748B]'
+                          }`}
+                        >
+                          <span aria-hidden="true">
+                            {item.status === 'pass' ? '✓' : item.status === 'warn' ? '!' : '·'}
+                          </span>
+                          <span>{lbl(item.id)}:</span>
+                          <span className="font-mono tabular-nums">{item.detail}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
             {/* Editable Question Cards (Collapsible + Drag-and-Drop) */}
             <div className="space-y-2.5" onFocusCapture={handleCaptureEditable}>
               {activePaper.questions.map((q, idx) => {
@@ -1851,6 +1926,17 @@ export default function PaperEditorWorkspace({
                     {/* Expanded Card Body */}
                     {!isCollapsed && (
                       <div className="mt-2 space-y-2">
+                        {q.kind !== 'section' && q.kind !== 'drawing' && (
+                          <QuestionAIActions
+                            question={q}
+                            qLang={q.lang ?? activePaper.settings.paperLang}
+                            uiLang={uiLang}
+                            paperPurpose={activePaper.settings.paperPurpose ?? 'question-paper'}
+                            aiSettings={aiSettings}
+                            onApplyPatch={(patch) => updateQuestion(q.id, { ...q, ...patch })}
+                            onOpenAISettings={onOpenAISettings}
+                          />
+                        )}
                         {q.kind === 'passage' && (
                           <input
                             type="text"
@@ -2626,23 +2712,25 @@ export default function PaperEditorWorkspace({
                 ? 'اضغط على أي سطر للانتقال إلى حقله · أو انقر مرتين للتعديل هنا'
                 : 'Click any line to jump to its field · Double-click to edit right here'}
             </div>
-            <div className="sticky top-20 overflow-x-auto rounded-xl border border-[#DCE1E8] bg-[#E8ECF2] p-3 sm:p-5">
-              <PaperPreview
-                paper={activePaper}
-                schoolProfile={schoolProfile}
-                showInlineAnswers={showInlineAnswers}
-                includeAnswerKeyPage={activePaper.settings.showAnswerKeyPage}
-                compactScale
-                interactive
-                selectedTarget={selectedTarget}
-                onSelectTarget={focusOriginField}
-                onInlineUpdatePaper={(next) => onUpdatePaper(next, true)}
-                onInlineMoveQuestion={handleInlineMoveQuestion}
-                onInlineReorderQuestion={handleInlineReorderQuestion}
-                onInlineDeleteQuestion={deleteQuestion}
-                onInlineAddQuestion={addQuestion}
-                onOpenSetupWizard={onOpenSetupWizard}
-              />
+            <div className="lg:sticky lg:top-20">
+              <ZoomablePaperFrame paper={activePaper} uiLang={uiLang}>
+                <PaperPreview
+                  paper={activePaper}
+                  schoolProfile={schoolProfile}
+                  showInlineAnswers={showInlineAnswers}
+                  includeAnswerKeyPage={activePaper.settings.showAnswerKeyPage}
+                  compactScale={false}
+                  interactive
+                  selectedTarget={selectedTarget}
+                  onSelectTarget={focusOriginField}
+                  onInlineUpdatePaper={(next) => onUpdatePaper(next, true)}
+                  onInlineMoveQuestion={handleInlineMoveQuestion}
+                  onInlineReorderQuestion={handleInlineReorderQuestion}
+                  onInlineDeleteQuestion={deleteQuestion}
+                  onInlineAddQuestion={addQuestion}
+                  onOpenSetupWizard={onOpenSetupWizard}
+                />
+              </ZoomablePaperFrame>
             </div>
           </section>
         )}

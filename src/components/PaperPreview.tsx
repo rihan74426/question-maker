@@ -1649,7 +1649,8 @@ export default function PaperPreview({
           className={`paper-sheet mx-auto ${fontClass}`}
           style={{
             width: compactScale ? '100%' : '285mm',
-            maxWidth: '100%',
+            maxWidth: compactScale ? '100%' : 'none',
+            minHeight: compactScale ? undefined : '198mm',
             padding: compactScale ? '14px' : '6mm',
             fontSize: `${Math.max(8.5, settings.fontSizePt - 1)}pt`,
           }}
@@ -1668,7 +1669,7 @@ export default function PaperPreview({
           } ${compactScale ? 'p-3.5 sm:p-5' : ''}`}
           style={{
             width: compactScale ? '100%' : `${sizeMeta.width}mm`,
-            maxWidth: '100%',
+            maxWidth: compactScale ? '100%' : 'none',
             minHeight: compactScale ? 'auto' : `${sizeMeta.height}mm`,
             padding: compactScale ? undefined : `${settings.marginMm}mm`,
             fontSize: `${settings.fontSizePt}pt`,
@@ -1685,7 +1686,8 @@ export default function PaperPreview({
           className={`paper-sheet print-page-break mx-auto mt-6 ${fontClass}`}
           style={{
             width: compactScale ? '100%' : `${sizeMeta.width}mm`,
-            maxWidth: '100%',
+            maxWidth: compactScale ? '100%' : 'none',
+            minHeight: compactScale ? undefined : `${sizeMeta.height}mm`,
             padding: compactScale ? '20px' : `${settings.marginMm}mm`,
             fontSize: `${settings.fontSizePt}pt`,
           }}

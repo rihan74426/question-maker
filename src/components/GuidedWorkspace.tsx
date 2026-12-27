@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Download,
   FileJson,
   FileText,
@@ -74,6 +75,8 @@ import { evaluatePaperQuality } from '../utils/quality';
 import { exportPaperToDocx } from '../export/docx';
 import { exportPaperToJson, parsePaperJson } from '../export/html';
 import PaperPreview from './PaperPreview';
+import ZoomablePaperFrame from './ZoomablePaperFrame';
+import QuestionAIActions from './QuestionAIActions';
 
 interface SpeechRecognitionEventLike {
   results: ArrayLike<ArrayLike<{ transcript: string }>>;
@@ -475,7 +478,6 @@ export default function GuidedWorkspace({
     (paperPurpose === 'write-on-sheet' ? 'kindergarten' : 'institution');
   const totalMarks = useMemo(() => calculatePaperTotalMarks(activePaper), [activePaper]);
   const useCustomKey = Boolean(aiSettings.apiKey.trim());
-  const aiReady = useCustomKey || builtInAi.builtInAiConfigured;
 
   const [mobilePane, setMobilePane] = useState<'build' | 'preview'>('build');
   const [openBlock, setOpenBlock] = useState<BlockId>('basics');
@@ -857,6 +859,27 @@ export default function GuidedWorkspace({
     onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next });
   };
 
+  const duplicateQuestion = (idx: number) => {
+    const src = activePaper.questions[idx];
+    if (!src) return;
+    const copy: PaperQuestion = {
+      ...src,
+      id: createId(src.kind === 'section' ? 'sec' : src.kind === 'passage' ? 'psg' : 'q'),
+      options: src.options ? [...src.options] : undefined,
+      statements: src.statements ? [...src.statements] : undefined,
+      parts: src.parts ? src.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
+      subItems: src.subItems ? src.subItems.map((si) => ({ ...si, id: createId('si') })) : undefined,
+      gridCells: src.gridCells ? [...src.gridCells] : undefined,
+      tableHeaders: src.tableHeaders ? [...src.tableHeaders] : undefined,
+      tableRows: src.tableRows ? src.tableRows.map((r) => [...r]) : undefined,
+      drawings: src.drawings ? src.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
+    };
+    const next = [...activePaper.questions];
+    next.splice(idx + 1, 0, copy);
+    onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next });
+    flash(uiLang === 'bn' ? 'প্রশ্নটি কপি হয়েছে' : uiLang === 'ar' ? 'تم نسخ السؤال' : 'Question duplicated');
+  };
+
   const addSingleQuestion = (kind: QuestionKind) => {
     const labels = getCQPartLabels(paperLang);
     const q: PaperQuestion =
@@ -1187,6 +1210,10 @@ export default function GuidedWorkspace({
           </div>
 
           <div className="hidden items-center gap-3 text-xs text-[#5B6575] lg:flex">
+            <span className="inline-flex items-center gap-1 text-[11px] text-[#0F5E4D]">
+              <Check className="h-3 w-3" />
+              {uiLang === 'bn' ? 'অটো-সেভড' : uiLang === 'ar' ? 'حفظ تلقائي' : 'Auto-saved'}
+            </span>
             <span className="font-mono tabular-nums">
               {t.totalMarks}: <strong className="text-[#17202A]">{toLocalDigits(totalMarks, paperLang, useLocal)}</strong>
               {activePaper.fullMarks > 0 && ` / ${toLocalDigits(activePaper.fullMarks, paperLang, useLocal)}`}
@@ -1476,17 +1503,14 @@ export default function GuidedWorkspace({
                   </p>
                 )}
 
-                {!aiReady && (
-                  <div className="rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3.5 py-2.5 text-xs leading-relaxed text-[#92400E]">
-                    <p>{t.errNoKey}</p>
-                    <button
-                      type="button"
-                      onClick={() => onOpenSettings('ai')}
-                      className="mt-1.5 font-semibold underline"
-                    >
-                      {t.openSettings}
-                    </button>
-                  </div>
+                {!useCustomKey && builtInAi.builtInAiConfigured && (
+                  <p className="text-[11px] text-[#0F5E4D]">
+                    {uiLang === 'bn'
+                      ? 'ফ্রি বিল্ট-ইন হেল্পার চালু আছে — কোনো API Key লাগবে না।'
+                      : uiLang === 'ar'
+                      ? 'المساعد المجاني جاهز — لا حاجة لمفتاح API.'
+                      : 'Free built-in helper is ready — no API key needed.'}
+                  </p>
                 )}
 
                 {/* Bangladeshi Exam Style selector */}
@@ -1663,7 +1687,7 @@ export default function GuidedWorkspace({
 
                 <button
                   type="button"
-                  disabled={aiBusy || !aiReady || totalSelectedCount < 1}
+                  disabled={aiBusy || totalSelectedCount < 1}
                   onClick={() => handleGenerate()}
                   className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F5E4D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0B473A] disabled:opacity-50"
                 >
@@ -1769,7 +1793,7 @@ export default function GuidedWorkspace({
                         {photoDataUrl && (
                           <button
                             type="button"
-                            disabled={photoBusy || !aiReady}
+                            disabled={photoBusy}
                             onClick={handleReadPhoto}
                             className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F5E4D] px-3.5 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:w-auto"
                           >
@@ -1823,7 +1847,7 @@ export default function GuidedWorkspace({
                           />
                           <button
                             type="button"
-                            disabled={aiBusy || !aiReady || !extractedText.trim()}
+                            disabled={aiBusy || !extractedText.trim()}
                             onClick={handleMakeFromPhotoText}
                             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50"
                           >
@@ -1985,6 +2009,15 @@ export default function GuidedWorkspace({
                               </button>
                               <button
                                 type="button"
+                                onClick={() => duplicateQuestion(idx)}
+                                title={uiLang === 'bn' ? 'কপি করুন' : uiLang === 'ar' ? 'نسخ' : 'Duplicate'}
+                                aria-label="Duplicate question"
+                                className="rounded p-1 text-[#64748B] hover:bg-white hover:text-[#0F5E4D]"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => removeQuestion(q.id)}
                                 aria-label="Delete question"
                                 className="rounded p-1 text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
@@ -2067,6 +2100,19 @@ export default function GuidedWorkspace({
                             uiLang={uiLang}
                             onUpdate={(patch) => updateQuestion(q.id, patch)}
                           />
+
+                          {/* Contextual per-question AI actions (easier, harder, polish, explain, rewrite) */}
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <QuestionAIActions
+                              question={q}
+                              qLang={qLang}
+                              uiLang={uiLang}
+                              paperPurpose={paperPurpose}
+                              aiSettings={aiSettings}
+                              onApplyPatch={(patch) => updateQuestion(q.id, patch)}
+                              onOpenAISettings={() => onOpenSettings('ai')}
+                            />
+                          </div>
 
                           {/* Optional tucked Math / Arabic helper */}
                           <div className="mt-2">
@@ -2460,13 +2506,13 @@ export default function GuidedWorkspace({
               {activePaper.settings.size} · {toLocalDigits(totalMarks, paperLang, useLocal)} {t.totalMarks}
             </span>
           </div>
-          <div className="overflow-x-auto rounded-xl border border-[#DCE1E8] bg-[#E8ECF2] p-3 sm:p-5 lg:max-h-[calc(100vh-8.5rem)] lg:overflow-y-auto">
+          <ZoomablePaperFrame paper={activePaper} uiLang={uiLang}>
             <PaperPreview
               paper={activePaper}
               schoolProfile={schoolProfile}
               showInlineAnswers={false}
               includeAnswerKeyPage={activePaper.settings.showAnswerKeyPage}
-              compactScale
+              compactScale={false}
               interactive
               selectedTarget={selectedTarget}
               onSelectTarget={focusOriginField}
@@ -2477,7 +2523,7 @@ export default function GuidedWorkspace({
               onInlineAddQuestion={addSingleQuestion}
               onOpenSetupWizard={onOpenSetupWizard}
             />
-          </div>
+          </ZoomablePaperFrame>
         </div>
       </div>
     </div>

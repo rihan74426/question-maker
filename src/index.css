@@ -41,10 +41,6 @@
     select {
       font-size: 16px !important;
     }
-
-    .paper-sheet .paper-cols-2 {
-      column-count: 1 !important;
-    }
   }
 }
 
@@ -112,6 +108,21 @@
   footer,
   nav {
     display: none !important;
+  }
+
+  .qpm-zoom-stage,
+  .qpm-zoom-viewport,
+  .qpm-zoom-sizer,
+  .qpm-zoom-canvas {
+    border: none !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    transform: none !important;
   }
 
   .print-only-container {

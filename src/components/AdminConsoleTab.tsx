@@ -4,6 +4,8 @@ import {
   ArrowUp,
   CheckCircle2,
   Clock,
+  Eye,
+  EyeOff,
   Lock,
   LogOut,
   Plus,
@@ -83,11 +85,13 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
   // Admin session token lives strictly in memory (never localStorage/sessionStorage)
   const [token, setToken] = useState<string>('');
   const [statusLoading, setStatusLoading] = useState(true);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [envLocked, setEnvLocked] = useState(false);
 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -123,8 +127,10 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
 
   const loadStatus = useCallback(async () => {
     setStatusLoading(true);
+    setStatusError(null);
     try {
       const res = await fetch('/api/admin/status');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as {
         needsSetup?: boolean;
         envLocked?: boolean;
@@ -132,7 +138,7 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
       setNeedsSetup(Boolean(data.needsSetup));
       setEnvLocked(Boolean(data.envLocked));
     } catch {
-      setAuthError('Could not check admin status.');
+      setStatusError('Could not reach the admin server right now.');
     } finally {
       setStatusLoading(false);
     }
@@ -444,32 +450,56 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
               {needsSetup
                 ? 'Create an admin password (8+ characters) to protect model fallback settings and incoming report tickets. You can also override this anytime via the ADMIN_PASSCODE server secret.'
                 : envLocked
-                ? 'Protected by the server ADMIN_PASSCODE secret. Enter it below to manage fallback models and report tickets.'
+                ? 'This console is locked by the ADMIN_PASSCODE secret configured on your server. Enter that exact secret below. To change or remove it, update ADMIN_PASSCODE in your server Secrets panel.'
                 : 'Enter your admin password to manage AI fallback models and solve teacher report tickets.'}
             </p>
           </div>
         </div>
+
+        {statusError && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+            <span>{statusError}</span>
+            <button
+              type="button"
+              onClick={() => void loadStatus()}
+              className="inline-flex items-center gap-1 font-semibold underline"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Retry
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleAuthSubmit} className="space-y-3">
           <div className="space-y-1">
             <label className="block text-xs font-medium text-[#475569]">
               {needsSetup ? 'New admin password' : 'Admin password'}
             </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete={needsSetup ? 'new-password' : 'current-password'}
-              placeholder={needsSetup ? 'Minimum 8 characters' : 'Enter password'}
-              className="w-full rounded-lg border border-[#DCE1E8] bg-white px-3 py-2 text-sm text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
-            />
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                placeholder={needsSetup ? 'Minimum 8 characters' : envLocked ? 'Enter ADMIN_PASSCODE' : 'Enter password'}
+                className="w-full rounded-lg border border-[#DCE1E8] bg-white py-2 ps-3 pe-10 text-sm text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute inset-y-0 end-0 flex w-9 items-center justify-center text-[#64748B] hover:text-[#17202A]"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
 
           {needsSetup && (
             <div className="space-y-1">
               <label className="block text-xs font-medium text-[#475569]">Confirm password</label>
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 autoComplete="new-password"
@@ -480,9 +510,14 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
           )}
 
           {authError && (
-            <p className="rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
-              {authError}
-            </p>
+            <div className="space-y-1 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+              <p>{authError}</p>
+              {envLocked && (
+                <p className="text-[11px] opacity-90">
+                  Tip: Check the exact value of <code className="font-mono">ADMIN_PASSCODE</code> in your host Secrets (no extra spaces).
+                </p>
+              )}
+            </div>
           )}
 
           <button
@@ -497,6 +532,10 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
               ? 'Set Admin Password & Enter'
               : 'Unlock Admin Console'}
           </button>
+
+          <p className="text-center text-[11px] text-[#64748B]">
+            Direct link: <code className="font-mono">#admin</code>
+          </p>
         </form>
       </div>
     );

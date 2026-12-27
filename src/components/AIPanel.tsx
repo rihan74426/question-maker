@@ -3,6 +3,7 @@ import { Camera, ImagePlus, Sparkles, Wand2, X } from 'lucide-react';
 import { AISettings, PaperPattern, PaperQuestion, QuestionPaper, UILang } from '../types';
 import {
   BuiltInAIStatus,
+  FriendlyAIError,
   extractTextViaVision,
   generateQuestionsJSON,
 } from '../ai/client';
@@ -47,6 +48,7 @@ export default function AIPanel({
   const [photoQuestionCount, setPhotoQuestionCount] = useState(5);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorNeedsKey, setErrorNeedsKey] = useState(false);
   const galleryRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
 
@@ -55,11 +57,16 @@ export default function AIPanel({
   const provider = getProviderInfo(aiSettings.provider);
   const useCustomKey = Boolean(aiSettings.apiKey.trim());
   const builtInReady = Boolean(builtInAi?.builtInAiConfigured);
-  const aiReady = useCustomKey || builtInReady;
   const paperPurpose = activePaper.settings.paperPurpose ?? 'question-paper';
+
+  const captureError = (err: unknown, fallback: string) => {
+    setErrorNeedsKey(err instanceof FriendlyAIError && err.code === 'ai_not_configured');
+    setError(err instanceof Error ? err.message : fallback);
+  };
 
   const handleQuickGenerate = async () => {
     setError(null);
+    setErrorNeedsKey(false);
     setBusy(true);
     try {
       const result = await generateQuestionsJSON(
@@ -72,7 +79,7 @@ export default function AIPanel({
       onInsertQuestions(result.questions, replaceExisting, result.warnings);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Generation failed.');
+      captureError(err, 'Generation failed.');
     } finally {
       setBusy(false);
     }
@@ -80,6 +87,7 @@ export default function AIPanel({
 
   const handleFillPattern = async () => {
     setError(null);
+    setErrorNeedsKey(false);
     setBusy(true);
     try {
       const specText = activePattern
@@ -99,7 +107,7 @@ export default function AIPanel({
       onInsertQuestions(result.questions, true, result.warnings);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Pattern fill failed.');
+      captureError(err, 'Pattern fill failed.');
     } finally {
       setBusy(false);
     }
@@ -117,6 +125,7 @@ export default function AIPanel({
       setPhotoDataUrl(String(reader.result ?? ''));
       setExtractedText('');
       setError(null);
+      setErrorNeedsKey(false);
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -125,6 +134,7 @@ export default function AIPanel({
   const handleReadPhoto = async () => {
     if (!photoDataUrl) return;
     setError(null);
+    setErrorNeedsKey(false);
     setBusy(true);
     try {
       const { text } = await extractTextViaVision(
@@ -135,7 +145,7 @@ export default function AIPanel({
       );
       setExtractedText(text);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not read text from photo.');
+      captureError(err, 'Could not read text from photo.');
     } finally {
       setBusy(false);
     }
@@ -144,6 +154,7 @@ export default function AIPanel({
   const handleGenerateFromExtracted = async () => {
     if (!extractedText.trim()) return;
     setError(null);
+    setErrorNeedsKey(false);
     setBusy(true);
     try {
       const prompt = `Based ONLY on this textbook text, create ${photoQuestionCount} mixed questions (MCQ with 4 options, fill-in, and short answer):\n\n${extractedText}`;
@@ -157,7 +168,7 @@ export default function AIPanel({
       onInsertQuestions(result.questions, replaceExisting, result.warnings);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Generation failed.');
+      captureError(err, 'Generation failed.');
     } finally {
       setBusy(false);
     }
@@ -219,31 +230,18 @@ export default function AIPanel({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm sm:p-5">
-          {!aiReady ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#92400E]">
-              <span>
-                {uiLang === 'bn'
-                  ? 'ফ্রি সার্ভার হেল্পার এখনো চালু নেই। সেটিংস থেকে API Key যোগ করুন।'
-                  : `Built-in helper is unavailable. Add your own API key (${provider.name}) in Settings.`}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenSettings();
-                }}
-                className="font-semibold underline"
-              >
-                Open Settings
-              </button>
-            </div>
-          ) : !useCustomKey ? (
+          {!useCustomKey ? (
             <div className="rounded-lg border border-[#0F5E4D]/30 bg-[#F0FDF9] px-3.5 py-2 text-xs text-[#0F5E4D]">
               <strong>
-                {uiLang === 'bn' ? 'ফ্রি বিল্ট-ইন হেল্পার প্রস্তুত' : 'Built-in free helper ready'}
+                {uiLang === 'bn' ? 'ফ্রি বিল্ট-ইন হেল্পার' : 'Built-in free helper'}
               </strong>{' '}
-              — {uiLang === 'bn' ? 'কোনো API Key লাগবে না।' : 'no API key needed.'}{' '}
-              <code className="font-mono text-[11px]">{builtInAi?.builtInAiModel}</code>
+              — {uiLang === 'bn' ? 'কোনো API Key লাগবে না।' : 'no API key needed.'}
+              {builtInReady && builtInAi?.builtInAiModel ? (
+                <>
+                  {' '}
+                  <code className="font-mono text-[11px]">{builtInAi.builtInAiModel}</code>
+                </>
+              ) : null}
             </div>
           ) : (
             <p className="text-xs text-[#64748B]">
@@ -274,7 +272,7 @@ export default function AIPanel({
               </label>
               <button
                 type="button"
-                disabled={busy || !aiReady || !quickPrompt.trim()}
+                disabled={busy || !quickPrompt.trim()}
                 onClick={handleQuickGenerate}
                 className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:w-auto"
               >
@@ -315,7 +313,7 @@ export default function AIPanel({
               </p>
               <button
                 type="button"
-                disabled={busy || !aiReady}
+                disabled={busy}
                 onClick={handleFillPattern}
                 className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:w-auto"
               >
@@ -367,7 +365,7 @@ export default function AIPanel({
                 {photoDataUrl && (
                   <button
                     type="button"
-                    disabled={busy || !aiReady}
+                    disabled={busy}
                     onClick={handleReadPhoto}
                     className="min-h-[42px] w-full rounded-lg bg-[#0F5E4D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:w-auto"
                   >
@@ -411,7 +409,7 @@ export default function AIPanel({
                     </label>
                     <button
                       type="button"
-                      disabled={busy || !aiReady}
+                      disabled={busy}
                       onClick={handleGenerateFromExtracted}
                       className="min-h-[40px] flex-1 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:flex-none"
                     >
@@ -424,8 +422,20 @@ export default function AIPanel({
           )}
 
           {error && (
-            <div className="rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2.5 text-xs text-[#991B1B]">
-              {error}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2.5 text-xs text-[#991B1B]">
+              <span>{error}</span>
+              {errorNeedsKey && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenSettings();
+                  }}
+                  className="font-semibold underline"
+                >
+                  Open AI Settings
+                </button>
+              )}
             </div>
           )}
 

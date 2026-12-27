@@ -145,12 +145,34 @@ export default function App() {
   useEffect(() => saveWorkspaceMode(workspaceMode), [workspaceMode]);
   useEffect(() => {
     let active = true;
-    fetchBuiltInAIStatus().then((status) => {
-      if (active) setBuiltInAi(status);
-    });
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const check = (attempt: number) => {
+      fetchBuiltInAIStatus().then((status) => {
+        if (!active) return;
+        setBuiltInAi(status);
+        if (!status.builtInAiConfigured && attempt < 2) {
+          retryTimer = setTimeout(() => check(attempt + 1), 1500);
+        }
+      });
+    };
+    check(0);
     return () => {
       active = false;
+      if (retryTimer) clearTimeout(retryTimer);
     };
+  }, []);
+  useEffect(() => {
+    const checkAdminRoute = () => {
+      const path = window.location.pathname.toLowerCase();
+      const hash = window.location.hash.toLowerCase();
+      if (path === '/admin' || path === '/admin/' || hash === '#admin') {
+        setSettingsTab('admin');
+        setSettingsOpen(true);
+      }
+    };
+    checkAdminRoute();
+    window.addEventListener('hashchange', checkAdminRoute);
+    return () => window.removeEventListener('hashchange', checkAdminRoute);
   }, []);
   useEffect(() => {
     const onScroll = () => setNavScrolled(window.scrollY > 14);
