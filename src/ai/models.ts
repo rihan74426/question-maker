@@ -6,12 +6,14 @@ export interface SuggestedModelOption {
 }
 
 export const DEFAULT_TEXT_FALLBACK_MODELS: string[] = [
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
-  'z-ai/glm-5.3:free',
-  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'prime-intellect/intellect-4:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'liquid/lfm-3-1.7b:free',
   'openrouter/free',
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'z-ai/glm-5.3:free',
 ];
 
 export const DEFAULT_VISION_FALLBACK_MODELS: string[] = [
@@ -22,10 +24,22 @@ export const DEFAULT_VISION_FALLBACK_MODELS: string[] = [
 
 export const SUGGESTED_FREE_MODELS: SuggestedModelOption[] = [
   {
+    id: 'nvidia/nemotron-3.5-lightning:free',
+    label: 'Nemotron 3.5 Lightning',
+    role: 'text',
+    note: 'Ultra-fast structured JSON generation (recommended primary)',
+  },
+  {
+    id: 'google/gemma-4-31b-it:free',
+    label: 'Gemma 4 31B IT',
+    role: 'text',
+    note: 'Fast multilingual Bangla/English/Arabic instruction model',
+  },
+  {
     id: 'nvidia/nemotron-3-ultra-550b-a55b:free',
     label: 'Nemotron 3 Ultra 550B',
     role: 'text',
-    note: 'Primary for complex MCQ, CQ & structured JSON papers',
+    note: 'Large model for complex MCQ, CQ & structured JSON papers',
   },
   {
     id: 'z-ai/glm-5.3:free',
@@ -43,7 +57,7 @@ export const SUGGESTED_FREE_MODELS: SuggestedModelOption[] = [
     id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     label: 'Nemotron 3 Nano Omni 30B',
     role: 'both',
-    note: 'Fast reasoning & multimodal backup model',
+    note: 'Reasoning & multimodal backup model',
   },
   {
     id: 'prime-intellect/intellect-4:free',

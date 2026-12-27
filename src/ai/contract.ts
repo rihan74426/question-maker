@@ -328,16 +328,149 @@ export function buildGeneratePrompts(req: GeneratePaperRequest): {
   return { system, user };
 }
 
-export function extractJsonObjectFromText(raw: string): unknown {
-  const trimmed = raw.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start !== -1 && end > start) {
-    return JSON.parse(candidate.slice(start, end + 1));
+function repairJsonText(raw: string): string {
+  // Remove trailing commas before closing braces/brackets
+  let text = raw.replace(/,\s*([}\]])/g, '$1');
+  // Escape lone backslashes inside string literals (common with LaTeX like \frac, \times, \sqrt, \div, \angle)
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (!inString) {
+      if (ch === '"') inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inString = false;
+      out += ch;
+      continue;
+    }
+    if (ch === '\n') {
+      out += '\\n';
+      continue;
+    }
+    if (ch === '\r') {
+      continue;
+    }
+    if (ch === '\t') {
+      out += '\\t';
+      continue;
+    }
+    if (ch === '\\') {
+      const next = text[i + 1];
+      if (next === undefined) {
+        out += '\\\\';
+        continue;
+      }
+      // Common LaTeX commands starting with valid JSON escape letters (e.g. \frac, \times, \right, \begin, \theta, \rho)
+      if (/[fbrt]/.test(next) && /^[a-zA-Z]{2,}/.test(text.slice(i + 1, i + 8))) {
+        const word = text.slice(i + 1, i + 10).match(/^[a-zA-Z]+/)?.[0] ?? '';
+        const isLatex = /^(frac|forall|begin|beta|binom|bar|boxed|times|theta|tan|text|tilde|triangle|top|right|rho|rangle|real|rightarrow|Rightarrow)$/.test(word);
+        if (isLatex) {
+          out += '\\\\';
+          continue;
+        }
+      }
+      if (next === '\\' || next === '"' || next === '/' || next === 'b' || next === 'f' || next === 'n' || next === 'r' || next === 't') {
+        out += ch + next;
+        i += 1;
+        continue;
+      }
+      if (next === 'u' && /^[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6))) {
+        out += text.slice(i, i + 6);
+        i += 5;
+        continue;
+      }
+      // Any other backslash (e.g. \sqrt, \div, \pi, \angle, \cdot, \pm, \leq, \geq, \neq) -> double-escape it
+      out += '\\\\';
+      continue;
+    }
+    out += ch;
   }
-  return JSON.parse(candidate);
+  return out;
+}
+
+function tryParseJsonCandidate(candidate: string): unknown {
+  const cleaned = candidate.trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    return JSON.parse(repairJsonText(cleaned));
+  }
+}
+
+export function extractJsonObjectFromText(raw: string): unknown {
+  // Strip <think>...</think> reasoning blocks some models emit
+  const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+
+  // Check fenced JSON blocks first (pick the last one if multiple exist)
+  const fencedMatches = [...withoutThink.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
+  for (let i = fencedMatches.length - 1; i >= 0; i--) {
+    const body = fencedMatches[i][1].trim();
+    const start = body.indexOf('{');
+    const end = body.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return tryParseJsonCandidate(body.slice(start, end + 1));
+      } catch {
+        // Keep trying
+      }
+    }
+  }
+
+  // Try the widest {...} span first
+  const firstBrace = withoutThink.indexOf('{');
+  const lastBrace = withoutThink.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      return tryParseJsonCandidate(withoutThink.slice(firstBrace, lastBrace + 1));
+    } catch {
+      // Fall through to scanning balanced braces
+    }
+  }
+
+  // Scan for a balanced JSON object containing "questions" (handles prose with stray braces)
+  let bestErr: unknown = null;
+  for (let start = withoutThink.indexOf('{'); start !== -1; start = withoutThink.indexOf('{', start + 1)) {
+    let depth = 0;
+    let inStr = false;
+    let escaped = false;
+    for (let i = start; i < withoutThink.length; i++) {
+      const ch = withoutThink[i];
+      if (inStr) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inStr = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inStr = true;
+      } else if (ch === '{') {
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          const slice = withoutThink.slice(start, i + 1);
+          if (slice.includes('"questions"')) {
+            try {
+              return tryParseJsonCandidate(slice);
+            } catch (err) {
+              bestErr = err;
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  if (bestErr) throw bestErr;
+  return tryParseJsonCandidate(withoutThink);
 }
 
 export function validateGeneratedPaper(

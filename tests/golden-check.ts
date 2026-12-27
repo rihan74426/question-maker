@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import {
   buildGeneratePrompts,
+  extractJsonObjectFromText,
   isBlurryOCRText,
   validateGenerateRequest,
   validateGeneratedPaper,
 } from '../src/ai/contract.ts';
-import { contractQuestionToPaperQuestion } from '../src/ai/client.ts';
+import { contractQuestionToPaperQuestion, normalizeAIQuestions } from '../src/ai/client.ts';
 import { formatQuestionNumber, toLocalDigits } from '../src/utils/numbering.ts';
 import {
   PAPER_LANG_DEFAULTS,
@@ -458,6 +459,31 @@ assert.equal(
   assert.equal(normalized.questions[3].wordListBoxed, true);
   assert.equal(normalized.questions[4].gridMode, 'arrange');
   assert.equal(normalized.questions[5].drawings?.[0].shape, 'flower');
+}
+
+// 10. Resilient JSON extraction & MCQ placeholder option rescue
+{
+  const messy = `<think>Let me solve {draft: true} first.</think>
+Here is the paper:
+{"questions":[{"kind":"mcq","text":"Solve $\\frac{1}{2} + \\frac{1}{4}$","marks":1,"options":["A","B","C","D"],"statements":["i) 3/4","ii) 1/2","iii) 2/3","iv) 1"],"statementPrompt":"নিচের কোনটি সঠিক?","answerIndex":0,},]}`;
+  const unescapedLatex = '{"questions":[{"kind":"mcq","text":"Find $\\sqrt{16} \\times \\frac{1}{2}$","marks":1,"options":["2","3","4","5"],"answerIndex":0}]}'
+    .replace('\\\\sqrt', '\\sqrt')
+    .replace('\\\\times', '\\times')
+    .replace('\\\\frac', '\\frac');
+
+  const extracted1 = extractJsonObjectFromText(messy) as { questions: unknown[] };
+  assert.equal(Array.isArray(extracted1.questions), true);
+  assert.equal(extracted1.questions.length, 1);
+
+  const rescued = normalizeAIQuestions(extracted1, 'en', 'question-paper');
+  assert.deepEqual(rescued.questions[0].options, ['3/4', '1/2', '2/3', '1']);
+  assert.equal(rescued.questions[0].statements, undefined);
+  assert.equal(rescued.questions[0].statementPrompt, undefined);
+
+  const extracted2 = extractJsonObjectFromText(unescapedLatex) as { questions: Array<{ text: string }> };
+  assert.equal(extracted2.questions[0].text.includes('\\sqrt{16}'), true);
+  assert.equal(extracted2.questions[0].text.includes('\\times'), true);
+  assert.equal(extracted2.questions[0].text.includes('\\frac{1}{2}'), true);
 }
 
 console.log('ALL_GOLDEN_CHECKS_PASSED');

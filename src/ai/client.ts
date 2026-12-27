@@ -474,16 +474,32 @@ export function normalizeAIQuestions(
 
     if (kind === 'mcq') {
       if (typeof item.stem === 'string' && item.stem.trim()) q.stem = item.stem.trim();
-      if (Array.isArray(item.statements)) {
-        const stmts = item.statements.map((st) => String(st ?? '').trim()).filter(Boolean).slice(0, 6);
-        if (stmts.length > 0) q.statements = stmts;
-      }
-      if (typeof item.statementPrompt === 'string' && item.statementPrompt.trim()) {
-        q.statementPrompt = item.statementPrompt.trim();
-      }
-      const opts = Array.isArray(item.options)
-        ? item.options.map((o) => String(o)).slice(0, 6)
+      const rawStmts = Array.isArray(item.statements)
+        ? item.statements.map((st) => String(st ?? '').trim()).filter(Boolean).slice(0, 6)
         : [];
+      const rawOpts = Array.isArray(item.options)
+        ? item.options.map((o) => String(o ?? '').trim()).slice(0, 6)
+        : [];
+      const isPlaceholderOpts =
+        rawOpts.length === 4 &&
+        rawOpts.every((o, i) =>
+          o.toUpperCase() === ['A', 'B', 'C', 'D'][i] ||
+          o === ['ক', 'খ', 'গ', 'ঘ'][i]
+        );
+
+      let opts: string[];
+      if (isPlaceholderOpts && rawStmts.length === 4) {
+        opts = rawStmts.map((s) => s.replace(/^(?:[ivxIVX]+|[a-dA-D]|[১-৪1-4]|[ক-ঘ])[).:\-]\s*/, '').trim());
+      } else {
+        opts = rawOpts;
+        if (rawStmts.length > 0 && rawStmts.length <= 3) {
+          q.statements = rawStmts;
+          if (typeof item.statementPrompt === 'string' && item.statementPrompt.trim()) {
+            q.statementPrompt = item.statementPrompt.trim();
+          }
+        }
+      }
+
       if (opts.length !== 4) {
         warnings.push(`MCQ #${idx + 1} has ${opts.length} options (expected 4).`);
       }
@@ -669,7 +685,9 @@ export async function generateQuestionsJSON(
             ? 'Too many requests. Please wait a minute and try again.'
             : code === 'ai_not_configured'
             ? 'Built-in free helper is not configured yet. You can add your own API key in Settings.'
-            : 'The free helper got confused this time. Please tap Try Again.'),
+            : code === 'provider_busy'
+            ? 'The free AI service is busy right now. Please try again in a few seconds.'
+            : 'Could not format the AI response cleanly. Try a shorter request or tap Try Again.'),
         Boolean(data.retryable ?? true)
       );
     }

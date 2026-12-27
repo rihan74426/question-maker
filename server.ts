@@ -249,8 +249,16 @@ function checkAiRateLimit(ip: string): boolean {
 
 function getEnvTextFallbackChain(): string[] {
   const combined: string[] = [];
-  const primary = (process.env.OPENROUTER_MODEL || '').trim();
-  if (isValidModelSlug(primary)) combined.push(primary);
+  const envPrimary = (process.env.OPENROUTER_MODEL || '').trim();
+  const isSlowReasoning = /reasoning/i.test(envPrimary);
+  // Put fast non-reasoning models ahead of slow reasoning models unless overridden in Admin Console
+  if (isSlowReasoning) {
+    combined.push(...DEFAULT_TEXT_FALLBACK_MODELS.filter((m) => !/reasoning/i.test(m)));
+    if (isValidModelSlug(envPrimary)) combined.push(envPrimary);
+  } else {
+    if (isValidModelSlug(envPrimary)) combined.push(envPrimary);
+    combined.push(...parseCsvModelList(process.env.OPENROUTER_FALLBACK_MODELS));
+  }
   combined.push(...parseCsvModelList(process.env.OPENROUTER_FALLBACK_MODELS));
   combined.push(...DEFAULT_TEXT_FALLBACK_MODELS);
   return normalizeModelList(combined, DEFAULT_TEXT_FALLBACK_MODELS);
@@ -275,25 +283,41 @@ async function callOpenRouter(
   apiKey: string,
   model: string,
   messages: Array<{ role: 'system' | 'user'; content: unknown }>,
-  options: { temperature?: number; timeoutMs?: number } = {}
+  options: { temperature?: number; timeoutMs?: number; maxTokens?: number; fastReasoning?: boolean } = {}
 ): Promise<{ content: string; modelUsed: string }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 40_000);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 24_000);
   try {
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-        'X-Title': 'Question Paper Maker',
-      },
-      body: JSON.stringify({
+    const buildBody = (includeReasoning: boolean) => {
+      const payload: Record<string, unknown> = {
         model,
         messages,
         temperature: options.temperature ?? 0.4,
-      }),
-    });
+        max_tokens: options.maxTokens ?? 3072,
+      };
+      if (includeReasoning && options.fastReasoning && /reasoning|glm-5|nemotron-3/i.test(model)) {
+        payload.reasoning = { effort: 'low' };
+      }
+      return JSON.stringify(payload);
+    };
+
+    const doFetch = (includeReasoning: boolean) =>
+      fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          'X-Title': 'Question Paper Maker',
+        },
+        body: buildBody(includeReasoning),
+      });
+
+    let response = await doFetch(Boolean(options.fastReasoning));
+    // Some free models reject unknown reasoning params with 400 — retry cleanly without it
+    if (response.status === 400 && options.fastReasoning) {
+      response = await doFetch(false);
+    }
 
     if (response.status === 429) {
       const err = new Error('provider_rate_limited') as Error & { status?: number };
@@ -421,10 +445,14 @@ app.post('/api/ai/generate', async (req, res) => {
   let anyValidationFailure = false;
   let lastUpstreamStatus = 503;
   let attempts = 0;
+  const deadline = startedAt + 50_000;
 
   for (let i = 0; i < textModels.length; i++) {
+    const remaining = deadline - Date.now();
+    if (remaining < 4_000) break;
     const model = textModels[i];
     attempts += 1;
+    const perModelTimeout = Math.min(22_000, remaining);
 
     try {
       const first = await callOpenRouter(
@@ -434,7 +462,7 @@ app.post('/api/ai/generate', async (req, res) => {
           { role: 'system', content: system },
           { role: 'user', content: user },
         ],
-        { temperature: 0.4, timeoutMs: 38_000 }
+        { temperature: 0.4, timeoutMs: perModelTimeout, maxTokens: 3200, fastReasoning: true }
       );
 
       let errors: string[] = [];
@@ -459,8 +487,13 @@ app.post('/api/ai/generate', async (req, res) => {
         errors = [parseErr instanceof Error ? `Invalid JSON: ${parseErr.message}` : 'Output was not valid JSON.'];
       }
 
-      // One silent repair re-call on the same model before falling through to the next model
+      // One silent repair re-call if time remains before trying the next model
       anyValidationFailure = true;
+      const repairRemaining = deadline - Date.now();
+      if (repairRemaining < 6_000) {
+        console.warn(`[ai/generate] model=${model} failed validation (${errors[0]}); skipping repair due to budget`);
+        continue;
+      }
       const repairPrompt = buildRepairPrompt(first.content, errors);
       try {
         const second = await callOpenRouter(
@@ -470,7 +503,7 @@ app.post('/api/ai/generate', async (req, res) => {
             { role: 'system', content: system },
             { role: 'user', content: repairPrompt },
           ],
-          { temperature: 0.2, timeoutMs: 38_000 }
+          { temperature: 0.2, timeoutMs: Math.min(18_000, repairRemaining), maxTokens: 3200, fastReasoning: true }
         );
         const repairedParsed = extractJsonObjectFromText(second.content);
         const repairedCheck = validateGeneratedPaper(repairedParsed, validatedReq.value);
@@ -487,7 +520,7 @@ app.post('/api/ai/generate', async (req, res) => {
           });
           return;
         }
-        console.warn(`[ai/generate] model=${model} failed validation after repair; trying next model`);
+        console.warn(`[ai/generate] model=${model} failed validation after repair (${repairedCheck.errors[0]}); trying next model`);
       } catch (repairErr) {
         const reason =
           repairErr instanceof Error && repairErr.name === 'AbortError'
@@ -510,6 +543,7 @@ app.post('/api/ai/generate', async (req, res) => {
   if (anyValidationFailure) {
     res.status(422).json({
       error: 'generation_failed',
+      message: 'Could not format the AI response cleanly. Try fewer questions or tap Try Again.',
       retryable: true,
     });
     return;
@@ -517,6 +551,7 @@ app.post('/api/ai/generate', async (req, res) => {
 
   res.status(lastUpstreamStatus).json({
     error: 'provider_busy',
+    message: 'The free AI service is busy or slow right now. Please tap Try Again in a moment.',
     retryable: true,
   });
 });
@@ -569,38 +604,76 @@ app.post('/api/ai/prompt', async (req, res) => {
       : 'This is a Bangladeshi Question Paper (students write answers on a separate answer script/খাতা or OMR sheet — NOT on this sheet). Support standard MCQs, multi-statement MCQs (i, ii, iii), CQs (1+2+3+4, Math 2+4+4, Quran/Arabic 1+4+5), passages, matching tables, word-box cloze groups, translation, rearrange, and writing tasks.';
 
   const systemPrompt =
-    'You generate structured Bangladeshi school, madrasa, and coaching exam question papers strictly as valid JSON only. Output no prose, no commentary, and no markdown fences.';
+    'You generate structured Bangladeshi school, madrasa, and coaching exam question papers strictly as valid JSON only. Output no prose, no commentary, no thinking tags, and no markdown fences. Always double-escape LaTeX backslashes in JSON strings (e.g. \\\\frac, \\\\times, \\\\sqrt).';
 
   const userPrompt = `Return ONLY valid JSON matching:
 {
   "questions": [
-    { "kind": "section", "text": "Section title", "subtitle": "optional", "marks": 0 },
-    { "kind": "mcq", "text": "prompt (use $LaTeX$ for maths)", "statements": ["optional i)", "optional ii)", "optional iii)"], "statementPrompt": "optional e.g. নিচের কোনটি সঠিক?", "marks": 1, "options": ["A","B","C","D"], "answerIndex": 0, "topic": "optional" },
+    { "kind": "mcq", "text": "Question prompt (use $LaTeX$ for math)", "marks": 1, "options": ["Choice 1", "Choice 2", "Choice 3", "Choice 4"], "answerIndex": 0 },
     { "kind": "fill", "text": "Sentence with ___ blank", "marks": 1, "answerText": "answer" },
     { "kind": "short", "text": "Short question", "marks": 2, "answerText": "sample answer" },
-    { "kind": "cq", "text": "Stem / Uddipok", "marks": 10, "parts": [{"label":"ক","text":"...","marks":1},{"label":"খ","text":"...","marks":2},{"label":"গ","text":"...","marks":3},{"label":"ঘ","text":"...","marks":4}] },
-    { "kind": "group", "text": "Instruction e.g. Translate / Word Meaning / True-False / Word Box", "choiceNote": "optional", "wordList": "optional comma-separated words", "wordListBoxed": false, "subCols": 1, "subItems": [{"text":"...","marks":1}], "marks": 5 },
-    { "kind": "passage", "text": "Read the passage and answer:", "passageTitle": "optional title", "passageBody": "full passage text", "marks": 0 },
-    { "kind": "table", "text": "Match Column A with Column B", "tableHeaders": ["Column A","Column B"], "tableRows": [["row1a","row1b"],["row2a","row2b"]], "marks": 5 },
-    { "kind": "grid", "text": "Fill the boxes", "gridMode": "fill", "gridCols": 5, "gridRows": 1, "gridCells": ["A","","C","","E"], "marks": 5 },
-    { "kind": "drawing", "text": "Color the picture", "drawings": [{"shape":"mango","caption":"Mango"}], "marks": 5 },
-    { "kind": "writing", "text": "Write in boxes", "boxCount": 6, "boxRows": 2, "traceText": "optional", "marks": 5 }
+    { "kind": "cq", "text": "Stem / Uddipok", "marks": 10, "parts": [{"label":"ক","text":"...","marks":1},{"label":"খ","text":"...","marks":2},{"label":"গ","text":"...","marks":3},{"label":"ঘ","text":"...","marks":4}] }
   ]
 }
+Other allowed kinds only when requested: "section", "group" (with subItems, optional wordList, wordListBoxed, subCols), "passage" (passageTitle, passageBody), "table" (tableHeaders, tableRows), "grid" (gridMode, gridCols, gridRows, gridCells), "drawing" (drawings), "writing" (boxCount, boxRows).
 Target language: ${langLabel}.
 Context: ${modeNote}
-Rules: Every MCQ must have exactly 4 non-empty options and a valid 0-based answerIndex. Use $...$ for math equations. Avoid duplicate questions.
+Rules:
+- Put the 4 real answer choices directly inside "options" (never put placeholder "A","B","C","D").
+- Omit "statements" and "statementPrompt" on ordinary MCQs; ONLY include them if the teacher asks for multi-statement (বহুপদী i, ii, iii) MCQs.
+- Every MCQ must have exactly 4 non-empty options and a valid 0-based answerIndex.
+- Wrap every LaTeX math expression in single dollar signs, e.g. $\\\\frac{1}{2}$ (never bare \\\\frac).
+- Keep output concise and strictly valid JSON. Avoid duplicate questions.
 
 Teacher request:
-[${instruction.replace(/[\[\]]/g, '')}]`;
+${instruction.replace(/[\[\]]/g, '')}`;
+
+  const sanitizeRawQuestions = (rawObj: Record<string, unknown>): { questions: Record<string, unknown>[] } | null => {
+    const arr = Array.isArray(rawObj.questions)
+      ? rawObj.questions
+      : rawObj.paper && typeof rawObj.paper === 'object' && Array.isArray((rawObj.paper as Record<string, unknown>).questions)
+      ? ((rawObj.paper as Record<string, unknown>).questions as unknown[])
+      : null;
+    if (!arr || arr.length === 0) return null;
+
+    const cleaned = arr
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item) => {
+        const copy: Record<string, unknown> = { ...item };
+        const kind = String(copy.kind || copy.type || 'short').toLowerCase();
+        copy.kind = kind;
+        if (kind === 'mcq') {
+          const opts = Array.isArray(copy.options) ? copy.options.map((o) => String(o ?? '').trim()) : [];
+          const stmts = Array.isArray(copy.statements) ? copy.statements.map((s) => String(s ?? '').trim()).filter(Boolean) : [];
+          const placeholderOpts =
+            opts.length === 4 &&
+            opts.every((o, idx) => o.toUpperCase() === ['A', 'B', 'C', 'D'][idx] || o === ['ক', 'খ', 'গ', 'ঘ'][idx]);
+          if (placeholderOpts && stmts.length === 4) {
+            copy.options = stmts.map((s) => s.replace(/^(?:[ivxIVX]+|[a-dA-D]|[১-৪1-4]|[ক-ঘ])[).:\-]\s*/, '').trim());
+            delete copy.statements;
+            delete copy.statementPrompt;
+          } else if (stmts.length === 0) {
+            delete copy.statements;
+            delete copy.statementPrompt;
+          }
+        }
+        return copy;
+      });
+    return cleaned.length > 0 ? { questions: cleaned } : null;
+  };
 
   let attempts = 0;
   let anyParseFailure = false;
   let lastUpstreamStatus = 503;
+  const deadline = startedAt + 50_000;
 
   for (let i = 0; i < textModels.length; i++) {
+    const remaining = deadline - Date.now();
+    if (remaining < 4_000) break;
     const model = textModels[i];
     attempts += 1;
+    const perModelTimeout = Math.min(22_000, remaining);
+
     try {
       const result = await callOpenRouter(
         apiKey,
@@ -609,13 +682,14 @@ Teacher request:
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        { temperature: 0.4, timeoutMs: 40_000 }
+        { temperature: 0.4, timeoutMs: perModelTimeout, maxTokens: 3200, fastReasoning: true }
       );
       try {
-        const parsed = extractJsonObjectFromText(result.content) as { questions?: unknown };
-        if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+        const parsed = extractJsonObjectFromText(result.content) as Record<string, unknown>;
+        const sanitized = parsed && typeof parsed === 'object' ? sanitizeRawQuestions(parsed) : null;
+        if (sanitized) {
           res.json({
-            questionsRaw: parsed,
+            questionsRaw: sanitized,
             meta: {
               model: result.modelUsed,
               attempts,
@@ -627,9 +701,11 @@ Teacher request:
         }
         anyParseFailure = true;
         console.warn(`[ai/prompt] model=${model} returned empty/non-array questions; trying next model`);
-      } catch {
+      } catch (parseErr) {
         anyParseFailure = true;
-        console.warn(`[ai/prompt] model=${model} returned invalid JSON; trying next model`);
+        console.warn(
+          `[ai/prompt] model=${model} invalid JSON (${parseErr instanceof Error ? parseErr.message : 'parse error'}, len=${result.content.length}); trying next model`
+        );
       }
     } catch (err) {
       const status = (err as { status?: number } | null)?.status;
@@ -643,6 +719,7 @@ Teacher request:
   if (anyParseFailure) {
     res.status(422).json({
       error: 'generation_failed',
+      message: 'Could not format the AI response cleanly. Try fewer questions or tap Try Again.',
       retryable: true,
     });
     return;
@@ -650,6 +727,7 @@ Teacher request:
 
   res.status(lastUpstreamStatus).json({
     error: 'provider_busy',
+    message: 'The free AI service is busy or slow right now. Please tap Try Again in a moment.',
     retryable: true,
   });
 });
