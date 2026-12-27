@@ -17,6 +17,7 @@ import {
   BUILTIN_PATTERNS,
   buildQuestionsFromPattern,
   createSamplePaper,
+  isKindergartenClass,
 } from './data/patterns';
 import { createId } from './utils/numbering';
 import {
@@ -177,6 +178,18 @@ export default function App() {
   };
 
   const handleApplyPattern = (pattern: PaperPattern) => {
+    const isKg =
+      pattern.paperPurpose === 'write-on-sheet' || isKindergartenClass(pattern.classRange);
+    const derivedExamStyle = isKg
+      ? 'kindergarten'
+      : pattern.group === 'coaching'
+      ? pattern.id.includes('mcq')
+        ? 'coaching-mcq'
+        : 'coaching-cq'
+      : pattern.group === 'board'
+      ? 'nctb-board'
+      : 'institution';
+
     const newPaper: QuestionPaper = {
       id: createId('paper'),
       title: `${pattern.classRange} — ${pattern.subject}`,
@@ -200,16 +213,18 @@ export default function App() {
         headerTemplate: pattern.headerTemplate,
         columns: pattern.columns,
         columnScope: 'questions',
-        showStudentBox: true,
-        showMarksBox: true,
-        showRollBox: true,
-        showDateBox: true,
+        showStudentBox: isKg,
+        showMarksBox: isKg,
+        showRollBox: isKg,
+        showDateBox: isKg,
         showLogo: true,
         showAnswerKeyPage: false,
         useLocalDigits: pattern.paperLang === 'ar' ? false : undefined,
         marksBrackets: false,
         paperLang: pattern.paperLang,
         numberingStyle: pattern.numberingStyle,
+        paperPurpose: isKg ? 'write-on-sheet' : 'question-paper',
+        examStyle: derivedExamStyle,
       },
       questions: buildQuestionsFromPattern(pattern),
     };

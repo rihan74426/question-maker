@@ -1,4 +1,4 @@
-import { AISettings, PaperLang, PaperQuestion, QuestionKind } from '../types';
+import { AISettings, PaperLang, PaperPurpose, PaperQuestion, QuestionKind } from '../types';
 import { createId, getCQPartLabels } from '../utils/numbering';
 import {
   ContractQuestion,
@@ -49,7 +49,9 @@ export async function fetchBuiltInAIStatus(): Promise<BuiltInAIStatus> {
 
 export function contractQuestionToPaperQuestion(
   cq: ContractQuestion,
-  lang: PaperLang
+  lang: PaperLang,
+  paperPurpose: PaperPurpose = 'question-paper',
+  subject = ''
 ): PaperQuestion {
   const base: PaperQuestion = {
     id: createId('q'),
@@ -72,12 +74,12 @@ export function contractQuestionToPaperQuestion(
   if (cq.type === 'short') {
     return {
       ...base,
-      lines: 2,
+      lines: paperPurpose === 'write-on-sheet' ? 2 : 0,
     };
   }
 
   if (cq.type === 'cq') {
-    const hasEmbeddedSubparts = /(\(ক\)|\(খ\)|\(গ\)|\(ঘ\)|\(a\)|\(b\)|\(أ\)|\(ب\))/.test(cq.text);
+    const hasEmbeddedSubparts = /(\(ক\)|\(খ\)|\(গ\)|\(ঘ\)|\(a\)|\(b\)|\(c\)|\(d\)|\(أ\)|\(ب\))/.test(cq.text);
     if (hasEmbeddedSubparts) {
       return {
         ...base,
@@ -86,8 +88,9 @@ export function contractQuestionToPaperQuestion(
     }
     const labels = getCQPartLabels(lang);
     const total = Math.max(2, cq.marks);
-    const partCount = total >= 10 ? 4 : total >= 4 ? 2 : 1;
-    const weights = partCount === 4 ? [1, 2, 3, 4] : partCount === 2 ? [1, 2] : [1];
+    const isMath = /(গণিত|math|geometry|algebra|জ্যামিতি|বীজগণিত|الرياضيات|حساب)/i.test(subject);
+    const weights =
+      total >= 10 ? (isMath ? [2, 4, 4] : [1, 2, 3, 4]) : total >= 4 ? [1, 2] : [1];
     const wSum = weights.reduce((a, b) => a + b, 0);
     let remaining = total;
     const parts = weights.map((w, idx) => {
@@ -265,7 +268,14 @@ export async function generatePaperViaContract(
     }
 
     return {
-      questions: data.paper.questions.map((q) => contractQuestionToPaperQuestion(q, request.language)),
+      questions: data.paper.questions.map((q) =>
+        contractQuestionToPaperQuestion(
+          q,
+          request.language,
+          request.paperPurpose ?? 'question-paper',
+          request.subject
+        )
+      ),
       repaired: Boolean(data.meta?.repaired),
       model: data.meta?.model || 'openrouter/free',
     };
@@ -280,7 +290,14 @@ export async function generatePaperViaContract(
     const checked = validateGeneratedPaper(parsed, request);
     if (checked.ok) {
       return {
-        questions: checked.paper.questions.map((q) => contractQuestionToPaperQuestion(q, request.language)),
+        questions: checked.paper.questions.map((q) =>
+          contractQuestionToPaperQuestion(
+            q,
+            request.language,
+            request.paperPurpose ?? 'question-paper',
+            request.subject
+          )
+        ),
         repaired: false,
         model: aiSettings.model || getProviderInfo(aiSettings.provider).defaultModel,
       };
@@ -298,7 +315,12 @@ export async function generatePaperViaContract(
     if (repairedCheck.ok) {
       return {
         questions: repairedCheck.paper.questions.map((q) =>
-          contractQuestionToPaperQuestion(q, request.language)
+          contractQuestionToPaperQuestion(
+            q,
+            request.language,
+            request.paperPurpose ?? 'question-paper',
+            request.subject
+          )
         ),
         repaired: true,
         model: aiSettings.model || getProviderInfo(aiSettings.provider).defaultModel,
@@ -364,7 +386,11 @@ export interface GeneratedCheckResult {
 
 const VALID_KINDS = new Set<QuestionKind>(['section', 'mcq', 'cq', 'short', 'fill', 'writing']);
 
-function validateAndNormalize(parsed: unknown, paperLang: PaperLang): GeneratedCheckResult {
+function validateAndNormalize(
+  parsed: unknown,
+  paperLang: PaperLang,
+  paperPurpose: PaperPurpose = 'question-paper'
+): GeneratedCheckResult {
   if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { questions?: unknown }).questions)) {
     throw new Error('JSON must contain a "questions" array.');
   }
@@ -441,7 +467,7 @@ function validateAndNormalize(parsed: unknown, paperLang: PaperLang): GeneratedC
     }
 
     if (kind === 'short') {
-      q.lines = 2;
+      q.lines = paperPurpose === 'write-on-sheet' ? 2 : 0;
     }
 
     return q;
@@ -457,8 +483,14 @@ function validateAndNormalize(parsed: unknown, paperLang: PaperLang): GeneratedC
 export async function generateQuestionsJSON(
   settings: AISettings,
   userInstruction: string,
-  paperLang: PaperLang
+  paperLang: PaperLang,
+  paperPurpose: PaperPurpose = 'question-paper'
 ): Promise<GeneratedCheckResult> {
+  const modeNote =
+    paperPurpose === 'write-on-sheet'
+      ? 'This is a Kindergarten / write-on worksheet where students write directly on the printed paper. Keep wording very simple and concise.'
+      : 'This is a Bangladeshi Question Paper (students write answers on a separate answer script/খাতা or OMR sheet — NOT on this sheet). For MCQs, mix direct recall, উদ্দীপক stems, and multi-statement (i, ii, iii) questions when appropriate. For CQ, use উদ্দীপক + (ক 1, খ 2, গ 3, ঘ 4) or for Math (ক 2, খ 4, গ 4).';
+
   const schemaInstruction = `Return ONLY valid JSON (no prose, no explanation) matching:
 {
   "questions": [
@@ -470,6 +502,7 @@ export async function generateQuestionsJSON(
   ]
 }
 Target language: ${paperLang === 'bn' ? 'Bangla (বাংলা)' : paperLang === 'ar' ? 'Arabic (العربية with proper harakat where helpful)' : 'English'}.
+Context: ${modeNote}
 Rules: Every MCQ must have exactly 4 options and a valid 0-based answerIndex. Use $...$ for math equations. Avoid duplicate questions.`;
 
   const fullPrompt = `${schemaInstruction}\n\nTeacher request:\n${userInstruction}`;
@@ -481,11 +514,11 @@ Rules: Every MCQ must have exactly 4 options and a valid 0-based answerIndex. Us
         ? fullPrompt
         : `${fullPrompt}\n\nPrevious attempt failed JSON validation with error: ${lastError}. Fix it and return strictly valid JSON only.`;
     const raw = await callAIChat(settings, promptToSend, {
-      system: 'You generate structured school exam question papers strictly in JSON.',
+      system: 'You generate structured Bangladeshi school, madrasa, and coaching exam question papers strictly in JSON.',
     });
     try {
       const parsed = extractJsonObjectFromText(raw);
-      return validateAndNormalize(parsed, paperLang);
+      return validateAndNormalize(parsed, paperLang, paperPurpose);
     } catch (err) {
       lastError = err instanceof Error ? err.message : 'Invalid JSON';
     }

@@ -1,4 +1,4 @@
-import type { PaperLang } from '../types';
+import type { ExamStyle, PaperLang, PaperPurpose } from '../types';
 
 export type ContractQuestionType = 'mcq' | 'short' | 'fill' | 'cq';
 export type DifficultyLevel = 'easy' | 'standard' | 'challenging';
@@ -12,6 +12,8 @@ export interface GeneratePaperRequest {
   difficulty: DifficultyLevel;
   counts: Record<ContractQuestionType, number>;
   marksPerQuestion: Record<ContractQuestionType, number>;
+  paperPurpose?: PaperPurpose;
+  examStyle?: ExamStyle;
 }
 
 export interface ContractQuestion {
@@ -48,6 +50,25 @@ export interface VisionResponse {
 export const CONTRACT_TYPES: ContractQuestionType[] = ['mcq', 'short', 'fill', 'cq'];
 export const CONTRACT_DIFFICULTIES: DifficultyLevel[] = ['easy', 'standard', 'challenging'];
 export const CONTRACT_LANGS: PaperLang[] = ['bn', 'en', 'ar'];
+export const CONTRACT_PURPOSES: PaperPurpose[] = ['question-paper', 'write-on-sheet'];
+export const CONTRACT_EXAM_STYLES: ExamStyle[] = [
+  'institution',
+  'nctb-board',
+  'madrasa',
+  'coaching-mcq',
+  'coaching-cq',
+  'kindergarten',
+];
+
+function isMathSubject(subject: string): boolean {
+  return /(গণিত|math|geometry|algebra|জ্যামিতি|বীজগণিত|الرياضيات|حساب)/i.test(subject);
+}
+
+function isIslamicOrArabicSubject(subject: string): boolean {
+  return /(ইসলাম|কুরআন|হাদিস|আকাইদ|ফিকহ|তাজবীদ|আরবি|arabic|quran|hadith|fiqh|islam|القرآن|الحديث|الفقه|العربية)/i.test(
+    subject
+  );
+}
 
 export const ALLOWED_OCR_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 export const MAX_OCR_BYTES = 5 * 1024 * 1024;
@@ -131,6 +152,18 @@ export function validateGenerateRequest(
     return { ok: false, error: 'Total question count must be between 1 and 30.' };
   }
 
+  const paperPurpose: PaperPurpose =
+    typeof obj.paperPurpose === 'string' && (CONTRACT_PURPOSES as string[]).includes(obj.paperPurpose)
+      ? (obj.paperPurpose as PaperPurpose)
+      : 'question-paper';
+
+  const examStyle: ExamStyle =
+    typeof obj.examStyle === 'string' && (CONTRACT_EXAM_STYLES as string[]).includes(obj.examStyle)
+      ? (obj.examStyle as ExamStyle)
+      : paperPurpose === 'write-on-sheet'
+      ? 'kindergarten'
+      : 'institution';
+
   return {
     ok: true,
     value: {
@@ -142,6 +175,8 @@ export function validateGenerateRequest(
       difficulty,
       counts,
       marksPerQuestion,
+      paperPurpose,
+      examStyle,
     },
   };
 }
@@ -156,9 +191,54 @@ export function buildGeneratePrompts(req: GeneratePaperRequest): {
       : req.language === 'ar'
       ? 'Arabic (العربية)'
       : 'English';
+  const paperPurpose: PaperPurpose = req.paperPurpose ?? 'question-paper';
+  const examStyle: ExamStyle =
+    req.examStyle ?? (paperPurpose === 'write-on-sheet' ? 'kindergarten' : 'institution');
+  const mathSubject = isMathSubject(req.subject);
+  const madrasaSubject = examStyle === 'madrasa' || isIslamicOrArabicSubject(req.subject);
+
+  const bdStyleNotes: string[] = [];
+  if (paperPurpose === 'write-on-sheet' || examStyle === 'kindergarten') {
+    bdStyleNotes.push(
+      'Kindergarten / Write-on Worksheet mode: Students write directly on the printed paper. Keep wording very short, concrete, warm, and age-appropriate for young children.'
+    );
+  } else {
+    bdStyleNotes.push(
+      'Question Paper mode (Bangladesh standard): Students write answers on a separate answer script (খাতা) or OMR sheet — NOT on this printed paper. Do NOT add instructions telling students to write in boxes or blank lines on this sheet.'
+    );
+  }
+
+  if (examStyle === 'nctb-board') {
+    bdStyleNotes.push(
+      'Follow authentic Bangladesh NCTB Board exam conventions (SSC/HSC/JSC/Class 3–10).'
+    );
+  } else if (examStyle === 'madrasa') {
+    bdStyleNotes.push(
+      'Follow Bangladesh Madrasa Education Board (Ebtedayee / Dakhil / Alim) conventions.'
+    );
+  } else if (examStyle === 'coaching-mcq') {
+    bdStyleNotes.push(
+      'Follow Bangladesh Coaching Centre MCQ Model Test standards (concise, crisp, exam-sharp, OMR-ready stems mixing recall, application, and tricky distractors).'
+    );
+  } else if (examStyle === 'coaching-cq') {
+    bdStyleNotes.push(
+      'Follow Bangladesh Coaching Centre CQ (সৃজনশীল) Practice Sheet standards with realistic, original uddipok stems.'
+    );
+  } else if (examStyle === 'institution') {
+    bdStyleNotes.push(
+      'Follow Bangladeshi school and madrasa internal terminal exam conventions.'
+    );
+  }
+
+  if (madrasaSubject) {
+    bdStyleNotes.push(
+      'For Islamic / Arabic topics, maintain respectful, accurate terminology (and clear harakat on Arabic grammar/vocabulary where helpful).'
+    );
+  }
 
   const system = [
-    `You are an experienced school exam setter for ${req.class} ${req.subject} in ${langLabel}.`,
+    `You are an experienced Bangladeshi exam setter for ${req.class} ${req.subject} in ${langLabel}.`,
+    ...bdStyleNotes,
     'Return JSON only, no prose, no markdown fences.',
     'Follow this exact JSON schema:',
     '{',
@@ -179,20 +259,34 @@ export function buildGeneratePrompts(req: GeneratePaperRequest): {
     '- mcq: exactly 4 non-empty, unique options; correctIndex integer 0-3; stem >= 4 chars.',
     '- short: text only (no options property); length 10-300 chars.',
     '- fill: text must contain EXACTLY ONE "___" blank token (no options property).',
-    '- cq: text length 40-800 chars; include sub-part markers like (ক)/(খ) or (a)/(b) as plain text inside "text", NOT nested JSON; no options property.',
+    '- cq: text length 40-800 chars; include sub-part markers like (ক)/(খ)/(গ)/(ঘ) or (a)/(b)/(c)/(d) as plain text inside "text", NOT nested JSON; no options property.',
     '- Every marks value must be a positive integer <= 20.',
     '- Use $LaTeX$ only for math expressions when relevant.',
   ].join('\n');
 
   const blocks: string[] = [];
   if (req.counts.mcq > 0) {
+    const mcqFormatGuide =
+      paperPurpose === 'write-on-sheet' || examStyle === 'kindergarten'
+        ? 'Keep every MCQ direct and child-friendly.'
+        : examStyle === 'coaching-mcq' || examStyle === 'nctb-board' || examStyle === 'madrasa'
+        ? req.counts.mcq >= 3
+          ? req.language === 'bn'
+            ? 'Mix authentic Bangladeshi MCQ types: (1) direct recall, (2) short উদ্দীপক stem-based, and at least one (3) multi-statement (বহুপদী সমাপ্তিসূচক) question using i. ..., ii. ..., iii. ... নিচের কোনটি সঠিক? with options "i ও ii", "i ও iii", "ii ও iii", "i, ii ও iii".'
+            : 'Mix direct recall, short stimulus-based, and at least one multi-statement (i, ii, iii) MCQ with combination options like "i and ii", "i and iii", "ii and iii", "i, ii and iii".'
+          : 'Use crisp, board-standard Bangladeshi MCQ stems and plausible distractors.'
+        : 'Use clear school/madrasa-standard MCQs with realistic distractors.';
     blocks.push(
-      `- Create exactly ${req.counts.mcq} "mcq" questions, each worth ${req.marksPerQuestion.mcq} mark(s).`
+      `- Create exactly ${req.counts.mcq} "mcq" questions, each worth ${req.marksPerQuestion.mcq} mark(s). ${mcqFormatGuide}`
     );
   }
   if (req.counts.short > 0) {
+    const shortGuide =
+      paperPurpose === 'write-on-sheet'
+        ? 'Keep answers short enough to fit on 1–2 lines on the worksheet.'
+        : 'Questions should be answered on a separate answer script (খাতা).';
     blocks.push(
-      `- Create exactly ${req.counts.short} "short" questions, each worth ${req.marksPerQuestion.short} mark(s).`
+      `- Create exactly ${req.counts.short} "short" questions, each worth ${req.marksPerQuestion.short} mark(s). ${shortGuide}`
     );
   }
   if (req.counts.fill > 0) {
@@ -201,8 +295,15 @@ export function buildGeneratePrompts(req: GeneratePaperRequest): {
     );
   }
   if (req.counts.cq > 0) {
+    const cqGuide = mathSubject
+      ? req.language === 'bn'
+        ? 'Start with a concise উদ্দীপক (numeric/geometric scenario) then 3 plain-text parts matching Bangladesh Math CQ standard: (ক) সহজ [2], (খ) উদ্দীপকভিত্তিক সমাধান [4], (গ) প্রমাণ বা উচ্চতর প্রয়োগ [4] (total 10 marks).'
+        : 'Start with a concise scenario/stimulus then 3 plain-text parts matching Bangladesh Math CQ standard: (a) 2 marks, (b) 4 marks, (c) 4 marks (total 10 marks).'
+      : req.language === 'bn'
+      ? 'Start with an original, realistic উদ্দীপক then 4 plain-text parts matching NCTB সৃজনশীল (CQ) standard: (ক) জ্ঞানমূলক [1], (খ) অনুধাবনমূলক [2], (গ) প্রয়োগমূলক [3], (ঘ) উচ্চতর দক্ষতামূলক [4] (total 10 marks).'
+      : 'Start with an original scenario/stimulus then 4 plain-text parts: (a) Knowledge [1], (b) Comprehension [2], (c) Application [3], (d) Higher-Order [4] (total 10 marks).';
     blocks.push(
-      `- Create exactly ${req.counts.cq} "cq" creative/structured questions (40-800 chars with plain-text sub-parts), each worth ${req.marksPerQuestion.cq} mark(s).`
+      `- Create exactly ${req.counts.cq} "cq" creative/structured questions (40-800 chars with plain-text sub-parts), each worth ${req.marksPerQuestion.cq} mark(s). ${cqGuide}`
     );
   }
 
@@ -213,13 +314,15 @@ export function buildGeneratePrompts(req: GeneratePaperRequest): {
   const user = [
     `Subject: ${req.subject}`,
     `Class: ${req.class}`,
+    `Paper Type: ${paperPurpose === 'write-on-sheet' ? 'Write-on Worksheet (Kindergarten)' : 'Question Paper (separate answer script / OMR)'}`,
+    `Exam Style: ${examStyle}`,
     `Difficulty: ${req.difficulty}`,
     sanitizedTopic ? `[Topic: ${sanitizedTopic}]` : '[Topic: general syllabus]',
     '',
     'Required questions:',
     ...blocks,
     '',
-    'Self-check before emitting: verify the total question count matches, every fill question has exactly one "___", every non-mcq omits "options", and every MCQ correctIndex (0-3) maps to the genuinely correct option.',
+    'Self-check before emitting: verify the total question count matches, every fill question has exactly one "___", every non-mcq omits "options", every MCQ correctIndex (0-3) maps to the genuinely correct option, and multi-statement options match the truly correct combination.',
   ].join('\n');
 
   return { system, user };

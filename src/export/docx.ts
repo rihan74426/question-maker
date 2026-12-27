@@ -1160,7 +1160,7 @@ export async function exportPaperToDocx(
       );
     }
 
-    if (q.kind === 'short' && q.lines && q.lines > 0) {
+    if (paper.settings.paperPurpose === 'write-on-sheet' && q.kind === 'short' && q.lines && q.lines > 0) {
       for (let l = 0; l < Math.min(q.lines, 5); l++) {
         questionChildren.push(
           new Paragraph({

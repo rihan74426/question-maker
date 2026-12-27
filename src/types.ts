@@ -5,6 +5,14 @@ export type PaperSize = 'A4' | 'A5' | 'B5' | 'Legal';
 export type PaperOrientation = 'portrait' | 'landscape';
 export type HeaderTemplate = 'madrasa' | 'classic' | 'boxed' | 'minimal';
 export type ColumnScope = 'questions' | 'page';
+export type PaperPurpose = 'question-paper' | 'write-on-sheet';
+export type ExamStyle =
+  | 'institution'
+  | 'nctb-board'
+  | 'madrasa'
+  | 'coaching-mcq'
+  | 'coaching-cq'
+  | 'kindergarten';
 export type NumberingStyle =
   | 'bn'
   | 'en'
@@ -140,6 +148,8 @@ export interface PaperSettings {
   marksBrackets?: boolean; // Show "[10]" vs clean "১০" like the attached PDFs
   paperLang: PaperLang;
   numberingStyle: NumberingStyle;
+  paperPurpose?: PaperPurpose;
+  examStyle?: ExamStyle;
 }
 
 export interface SchoolProfile {
@@ -209,13 +219,14 @@ export interface PatternSectionSpec {
 
 export interface PaperPattern {
   id: string;
-  group: 'school' | 'board' | 'generic' | 'custom';
+  group: 'school' | 'board' | 'coaching' | 'generic' | 'custom';
   name: string;
   nameEn: string;
   classRange: string;
   subject: string;
   paperLang: PaperLang;
   numberingStyle: NumberingStyle;
+  paperPurpose?: PaperPurpose;
   totalMarks: number;
   duration: string;
   columns: 1 | 2;

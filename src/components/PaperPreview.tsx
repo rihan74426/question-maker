@@ -1267,8 +1267,8 @@ export default function PaperPreview({
             </div>
           )}
 
-          {/* Short answer lines */}
-          {q.kind === 'short' && q.lines && q.lines > 0 && (
+          {/* Short answer lines (Write-on Worksheet / Kindergarten only) */}
+          {settings.paperPurpose === 'write-on-sheet' && q.kind === 'short' && q.lines && q.lines > 0 && (
             <div className="mt-2 space-y-4 ps-5 pt-1">
               {Array.from({ length: Math.min(q.lines, 5) }).map((_, i) => (
                 <div key={i} className="border-b border-[#94A3B8]" />

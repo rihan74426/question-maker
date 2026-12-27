@@ -234,7 +234,7 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
               )}</div></div></div>`
           )
           .join('')}</div>`;
-      } else if (q.kind === 'short' && q.lines && q.lines > 0) {
+      } else if (paper.settings.paperPurpose === 'write-on-sheet' && q.kind === 'short' && q.lines && q.lines > 0) {
         extra = Array.from({ length: Math.min(q.lines, 5) })
           .map(() => `<div class="write-line"></div>`)
           .join('');

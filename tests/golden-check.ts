@@ -5,12 +5,14 @@ import {
   validateGenerateRequest,
   validateGeneratedPaper,
 } from '../src/ai/contract.ts';
+import { contractQuestionToPaperQuestion } from '../src/ai/client.ts';
 import { formatQuestionNumber, toLocalDigits } from '../src/utils/numbering.ts';
 import {
   PAPER_LANG_DEFAULTS,
   applyLanguageDefaults,
   createFreshPaper,
   createSamplePaper,
+  isKindergartenClass,
 } from '../src/data/patterns.ts';
 
 // 1. Golden fixture: Class-1 MCQ (English)
@@ -220,6 +222,62 @@ assert.equal(
   assert.equal(fresh.className, PAPER_LANG_DEFAULTS.en.className);
   assert.equal(fresh.settings.paperLang, 'en');
   assert.equal(fresh.settings.showAnswerKeyPage, false);
+  assert.equal(fresh.settings.paperPurpose, 'question-paper');
+}
+
+// 6. Question Paper vs. Write-on Worksheet & Bangladeshi exam standard checks
+{
+  assert.equal(isKindergartenClass('প্লে'), true);
+  assert.equal(isKindergartenClass('নার্সারি'), true);
+  assert.equal(isKindergartenClass('Play'), true);
+  assert.equal(isKindergartenClass('KG-1'), true);
+  assert.equal(isKindergartenClass('৩য় শ্রেণি'), false);
+  assert.equal(isKindergartenClass('Class 8'), false);
+  assert.equal(isKindergartenClass('SSC'), false);
+
+  const mathCqReq = validateGenerateRequest({
+    subject: 'গণিত',
+    class: '৮ম শ্রেণি',
+    topic: 'মুনাফা',
+    language: 'bn',
+    questionTypes: ['mcq', 'cq'],
+    difficulty: 'standard',
+    counts: { mcq: 5, short: 0, fill: 0, cq: 1 },
+    marksPerQuestion: { mcq: 1, short: 2, fill: 1, cq: 10 },
+    paperPurpose: 'question-paper',
+    examStyle: 'coaching-mcq',
+  });
+  assert.equal(mathCqReq.ok, true);
+  if (mathCqReq.ok) {
+    const prompts = buildGeneratePrompts(mathCqReq.value);
+    assert.equal(prompts.system.includes('separate answer script'), true);
+    assert.equal(prompts.user.includes('বহুপদী সমাপ্তিসূচক'), true);
+    assert.equal(prompts.user.includes('2') && prompts.user.includes('4'), true);
+  }
+
+  const shortContract = {
+    id: 'q_s1',
+    type: 'short' as const,
+    text: 'বৃত্তের ব্যাস ও ব্যাসার্ধের মধ্যে সম্পর্ক কী?',
+    marks: 2,
+  };
+  const qPaperShort = contractQuestionToPaperQuestion(shortContract, 'bn', 'question-paper');
+  const qSheetShort = contractQuestionToPaperQuestion(shortContract, 'bn', 'write-on-sheet');
+  assert.equal(qPaperShort.lines, 0, 'Higher-class question paper must NOT include blank answer lines');
+  assert.equal(qSheetShort.lines, 2, 'Write-on worksheet should include writing lines');
+
+  const mathCqNoParts = {
+    id: 'q_c1',
+    type: 'cq' as const,
+    text: 'একটি আয়তাকার ক্ষেত্রের দৈর্ঘ্য প্রস্থের দ্বিগুণ এবং ক্ষেত্রফল ৫১২ বর্গমিটার।',
+    marks: 10,
+  };
+  const mathCqPaper = contractQuestionToPaperQuestion(mathCqNoParts, 'bn', 'question-paper', 'গণিত');
+  assert.deepEqual(
+    mathCqPaper.parts?.map((p) => p.marks),
+    [2, 4, 4],
+    'Math CQ fallback parts should use 2+4+4 Bangladesh standard'
+  );
 }
 
 console.log('ALL_GOLDEN_CHECKS_PASSED');

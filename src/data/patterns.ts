@@ -1,6 +1,12 @@
 import { NumberingStyle, PaperLang, PaperPattern, PaperQuestion, QuestionPaper } from '../types';
 import { createId, getCQPartLabels } from '../utils/numbering';
 
+export function isKindergartenClass(className: string): boolean {
+  return /(play|nursery|kg|kinder|প্লে|নার্সারি|নার্সারী|কেজি|প্রাক|التمهيدي|روضة)/i.test(
+    className.trim()
+  );
+}
+
 export const BUILTIN_PATTERNS: PaperPattern[] = [
   // Exact real-world presets inspired directly by the attached terminal exam PDFs
   {
@@ -12,6 +18,7 @@ export const BUILTIN_PATTERNS: PaperPattern[] = [
     subject: 'আরবি লিখা',
     paperLang: 'bn',
     numberingStyle: 'bn',
+    paperPurpose: 'write-on-sheet',
     totalMarks: 100,
     duration: '১.৩০ ঘণ্টা',
     columns: 1,
@@ -71,6 +78,7 @@ export const BUILTIN_PATTERNS: PaperPattern[] = [
     subject: 'ইংরেজি',
     paperLang: 'bn',
     numberingStyle: 'bn',
+    paperPurpose: 'write-on-sheet',
     totalMarks: 100,
     duration: '১.৩০ ঘণ্টা',
     columns: 1,
@@ -129,6 +137,7 @@ export const BUILTIN_PATTERNS: PaperPattern[] = [
     subject: 'ড্রইং',
     paperLang: 'bn',
     numberingStyle: 'bn',
+    paperPurpose: 'write-on-sheet',
     totalMarks: 50,
     duration: '১.৩০ ঘণ্টা',
     columns: 1,
@@ -170,6 +179,7 @@ export const BUILTIN_PATTERNS: PaperPattern[] = [
     subject: 'ইংরেজি',
     paperLang: 'bn',
     numberingStyle: 'bn',
+    paperPurpose: 'write-on-sheet',
     totalMarks: 100,
     duration: '১.৩০ ঘণ্টা',
     columns: 1,
@@ -565,6 +575,106 @@ export const BUILTIN_PATTERNS: PaperPattern[] = [
     ],
   },
   {
+    id: 'nctb_science_bgs_100',
+    group: 'board',
+    name: 'NCTB বিজ্ঞান / বাওবি (MCQ ৩০ + সংক্ষিপ্ত ২০ + CQ ৫০)',
+    nameEn: 'NCTB Science / BGS (100)',
+    classRange: '৬ষ্ঠ–৮ম',
+    subject: 'বিজ্ঞান / বাওবি',
+    paperLang: 'bn',
+    numberingStyle: 'bn',
+    paperPurpose: 'question-paper',
+    totalMarks: 100,
+    duration: '৩ ঘণ্টা',
+    columns: 2,
+    headerTemplate: 'boxed',
+    source: 'NCTB Bangladesh standard split (30+20+50)',
+    lastChecked: '2026-12-26',
+    sections: [
+      { title: 'ক-বিভাগ: বহুনির্বাচনি (OMR / আলাদা উত্তরপত্র)', kind: 'mcq', count: 30, marksEach: 1 },
+      { title: 'খ-বিভাগ: সংক্ষিপ্ত উত্তর প্রশ্ন', kind: 'short', count: 10, marksEach: 2, note: 'যেকোন ১০টি প্রশ্নের উত্তর খাতায় লেখো' },
+      { title: 'গ-বিভাগ: সৃজনশীল প্রশ্ন (CQ)', kind: 'cq', count: 5, marksEach: 10, note: 'যেকোন ৫টি প্রশ্নের উত্তর দাও' },
+    ],
+  },
+  {
+    id: 'coaching_mcq_30',
+    group: 'coaching',
+    name: 'কোচিং সেন্টার — MCQ মডেল টেস্ট (৩০ নম্বর)',
+    nameEn: 'Coaching — MCQ Model Test (30)',
+    classRange: 'SSC / HSC',
+    subject: 'যেকোনো বিষয়',
+    paperLang: 'bn',
+    numberingStyle: 'bn',
+    paperPurpose: 'question-paper',
+    totalMarks: 30,
+    duration: '৩০ মিনিট',
+    columns: 2,
+    headerTemplate: 'minimal',
+    source: 'Bangladesh Coaching Centre OMR MCQ sheet',
+    lastChecked: '2026-12-26',
+    sections: [
+      { title: 'বহুনির্বাচনি অভীক্ষা (OMR শীটে উত্তর দাও)', kind: 'mcq', count: 30, marksEach: 1 },
+    ],
+    presetQuestions: [
+      {
+        id: 'pre_cm_sec',
+        kind: 'section',
+        text: 'বহুনির্বাচনি অভীক্ষা',
+        subtitle: 'সকল প্রশ্নের উত্তর OMR উত্তরপত্রে ভরাট করো',
+        marks: 0,
+      },
+      {
+        id: 'pre_cm_1',
+        kind: 'mcq',
+        text: 'বাংলাদেশের জাতীয় ফল কোনটি?',
+        marks: 1,
+        options: ['আম', 'কাঁঠাল', 'লিচু', 'কলা'],
+        answerIndex: 1,
+        mcqCols: 4,
+      },
+      {
+        id: 'pre_cm_2',
+        kind: 'mcq',
+        text: 'সৃজনশীল (CQ) প্রশ্নের অংশসমূহ হলো—',
+        statements: ['জ্ঞানমূলক (১)', 'অনুধাবনমূলক (২)', 'প্রয়োগ ও উচ্চতর দক্ষতা (৩+৪)'],
+        statementPrompt: 'নিচের কোনটি সঠিক?',
+        marks: 1,
+        options: ['i ও ii', 'i ও iii', 'ii ও iii', 'i, ii ও iii'],
+        answerIndex: 3,
+        mcqCols: 4,
+      },
+      {
+        id: 'pre_cm_3',
+        kind: 'mcq',
+        text: '$x + \\frac{1}{x} = 2$ হলে $x^2 + \\frac{1}{x^2}$ এর মান কত?',
+        marks: 1,
+        options: ['2', '4', '0', '6'],
+        answerIndex: 0,
+        mcqCols: 4,
+      },
+    ],
+  },
+  {
+    id: 'coaching_cq_math_30',
+    group: 'coaching',
+    name: 'কোচিং — গণিত সৃজনশীল (CQ: ২+৪+৪)',
+    nameEn: 'Coaching — Math CQ (2+4+4)',
+    classRange: '৬ষ্ঠ–১০ম',
+    subject: 'গণিত',
+    paperLang: 'bn',
+    numberingStyle: 'bn',
+    paperPurpose: 'question-paper',
+    totalMarks: 30,
+    duration: '১ ঘণ্টা ১৫ মিনিট',
+    columns: 1,
+    headerTemplate: 'boxed',
+    source: 'Bangladesh Math 3-Part CQ standard',
+    lastChecked: '2026-12-26',
+    sections: [
+      { title: 'সৃজনশীল প্রশ্ন (উত্তর খাতায় লেখো)', kind: 'cq', count: 3, marksEach: 10, note: 'প্রতিটি প্রশ্নের মান ২+৪+৪ = ১০' },
+    ],
+  },
+  {
     id: 'generic_mcq_cq',
     group: 'generic',
     name: 'সাধারণ কুইজ / ক্লাস টেস্ট (২০)',
@@ -573,6 +683,7 @@ export const BUILTIN_PATTERNS: PaperPattern[] = [
     subject: 'Any Subject',
     paperLang: 'bn',
     numberingStyle: 'bn',
+    paperPurpose: 'question-paper',
     totalMarks: 20,
     duration: '৪০ মিনিট',
     columns: 1,
@@ -705,10 +816,28 @@ export function buildQuestionsFromPattern(pattern: PaperPattern): PaperQuestion[
         });
       } else if (sec.kind === 'cq') {
         const baseMarks = sec.marksEach;
-        const p1 = Math.max(1, Math.round(baseMarks * 0.1));
-        const p2 = Math.max(1, Math.round(baseMarks * 0.2));
-        const p3 = Math.max(1, Math.round(baseMarks * 0.3));
-        const p4 = Math.max(1, baseMarks - p1 - p2 - p3);
+        const isMath = /(গণিত|math|geometry|algebra|জ্যামিতি|বীজগণিত|الرياضيات|حساب)/i.test(
+          pattern.subject
+        );
+        const parts =
+          isMath && baseMarks === 10
+            ? [
+                { id: createId('p'), label: cqLabels[0], text: '', marks: 2 },
+                { id: createId('p'), label: cqLabels[1], text: '', marks: 4 },
+                { id: createId('p'), label: cqLabels[2], text: '', marks: 4 },
+              ]
+            : (() => {
+                const p1 = Math.max(1, Math.round(baseMarks * 0.1));
+                const p2 = Math.max(1, Math.round(baseMarks * 0.2));
+                const p3 = Math.max(1, Math.round(baseMarks * 0.3));
+                const p4 = Math.max(1, baseMarks - p1 - p2 - p3);
+                return [
+                  { id: createId('p'), label: cqLabels[0], text: '', marks: p1 },
+                  { id: createId('p'), label: cqLabels[1], text: '', marks: p2 },
+                  { id: createId('p'), label: cqLabels[2], text: '', marks: p3 },
+                  { id: createId('p'), label: cqLabels[3], text: '', marks: p4 },
+                ];
+              })();
         out.push({
           id: createId('q'),
           kind: 'cq',
@@ -719,12 +848,7 @@ export function buildQuestionsFromPattern(pattern: PaperPattern): PaperQuestion[
               ? 'اقرأ النص التالي ثم أجب عن الأسئلة:'
               : 'Read the stem below and answer the following questions:',
           marks: sec.marksEach,
-          parts: [
-            { id: createId('p'), label: cqLabels[0], text: '', marks: p1 },
-            { id: createId('p'), label: cqLabels[1], text: '', marks: p2 },
-            { id: createId('p'), label: cqLabels[2], text: '', marks: p3 },
-            { id: createId('p'), label: cqLabels[3], text: '', marks: p4 },
-          ],
+          parts,
         });
       } else {
         out.push({
@@ -781,6 +905,8 @@ export function createSamplePaper(): QuestionPaper {
       marksBrackets: false,
       paperLang: 'bn',
       numberingStyle: 'bn',
+      paperPurpose: 'question-paper',
+      examStyle: 'institution',
     },
     questions: [
       {
@@ -1038,6 +1164,8 @@ export function createFreshPaper(lang: PaperLang, preserveId?: string): Question
       paperLang: lang,
       numberingStyle: d.numberingStyle,
       useLocalDigits: d.useLocalDigits,
+      paperPurpose: 'question-paper',
+      examStyle: 'institution',
     },
     questions: [],
   };

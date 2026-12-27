@@ -27,7 +27,7 @@ export default function PatternsModal({
   onDeleteCustomPattern,
   onReportPatternCorrection,
 }: PatternsModalProps) {
-  const [group, setGroup] = useState<'all' | 'school' | 'board' | 'generic' | 'custom'>('all');
+  const [group, setGroup] = useState<'all' | 'school' | 'board' | 'coaching' | 'generic' | 'custom'>('all');
   const [customName, setCustomName] = useState('');
   const [detectClass, setDetectClass] = useState(activePaper.className || '');
   const [detectSubject, setDetectSubject] = useState(activePaper.subject || '');
@@ -165,11 +165,12 @@ export default function PatternsModal({
           <div className="flex flex-wrap gap-1">
             {(
               [
-                { id: 'all', label: 'All' },
-                { id: 'school', label: 'School / Madrasa' },
-                { id: 'board', label: 'Board Frames' },
-                { id: 'generic', label: 'Generic' },
-                { id: 'custom', label: 'Custom' },
+                { id: 'all', label: uiLang === 'bn' ? 'সব' : 'All' },
+                { id: 'school', label: uiLang === 'bn' ? 'প্রতিষ্ঠান / মাদ্রাসা' : 'School / Madrasa' },
+                { id: 'board', label: uiLang === 'bn' ? 'বোর্ড (NCTB)' : 'Board (NCTB)' },
+                { id: 'coaching', label: uiLang === 'bn' ? 'কোচিং সেন্টার' : 'Coaching Centre' },
+                { id: 'generic', label: uiLang === 'bn' ? 'সাধারণ' : 'Generic' },
+                { id: 'custom', label: uiLang === 'bn' ? 'নিজস্ব' : 'Custom' },
               ] as const
             ).map((g) => (
               <button

@@ -38,6 +38,7 @@ import {
   PAPER_SIZES_MM,
   PaperLang,
   PaperOrientation,
+  PaperPurpose,
   PaperQuestion,
   PaperSize,
   PreviewTarget,
@@ -683,7 +684,12 @@ export default function PaperEditorWorkspace({
     }
     setQuickBusy(true);
     try {
-      const res = await generateQuestionsJSON(aiSettings, query, activePaper.settings.paperLang);
+      const res = await generateQuestionsJSON(
+        aiSettings,
+        query,
+        activePaper.settings.paperLang,
+        activePaper.settings.paperPurpose ?? 'question-paper'
+      );
       onInsertAIQuestions(res.questions, false, res.warnings);
       setQuickUndoReady(true);
       setQuickPrompt('');
@@ -1067,6 +1073,33 @@ export default function PaperEditorWorkspace({
               >
                 <option value="portrait">Portrait</option>
                 <option value="landscape">Landscape</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium text-[#475569]">Paper Type</span>
+              <select
+                value={activePaper.settings.paperPurpose ?? 'question-paper'}
+                onChange={(e) => {
+                  const purpose = e.target.value as PaperPurpose;
+                  const isSheet = purpose === 'write-on-sheet';
+                  updateSettings({
+                    paperPurpose: purpose,
+                    showStudentBox: isSheet,
+                    showRollBox: isSheet,
+                    showMarksBox: isSheet,
+                    showDateBox: isSheet,
+                  });
+                  flash(
+                    isSheet
+                      ? 'Switched to Write-on Worksheet (Kindergarten mode)'
+                      : 'Switched to Question Paper only (separate answer script)'
+                  );
+                }}
+                className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5"
+              >
+                <option value="question-paper">Question Paper (separate script)</option>
+                <option value="write-on-sheet">Write-on Worksheet (KG)</option>
               </select>
             </label>
 

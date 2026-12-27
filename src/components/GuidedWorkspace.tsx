@@ -29,11 +29,13 @@ import {
 } from 'lucide-react';
 import {
   AISettings,
+  ExamStyle,
   HeaderTemplate,
   PAPER_SIZES_MM,
   PaperLang,
   PaperOrientation,
   PaperPattern,
+  PaperPurpose,
   PaperQuestion,
   PaperSize,
   PreviewTarget,
@@ -53,7 +55,7 @@ import {
   extractTextViaVision,
   generatePaperViaContract,
 } from '../ai/client';
-import { applyLanguageDefaults, createFreshPaper } from '../data/patterns';
+import { applyLanguageDefaults, createFreshPaper, isKindergartenClass } from '../data/patterns';
 import { validateAndDownscaleOCRImage } from '../utils/image';
 import {
   createId,
@@ -227,6 +229,18 @@ const COPY = {
     typeShort: 'সংক্ষিপ্ত প্রশ্ন',
     typeFill: 'শূন্যস্থান পূরণ',
     typeCq: 'সৃজনশীল / বর্ণনামূলক',
+    purposeQuestion: 'এটি কি উত্তরপত্রও হবে?',
+    purposePaperTitle: 'শুধু প্রশ্নপত্র',
+    purposePaperDesc: 'উচ্চতর শ্রেণি — শিক্ষার্থীরা আলাদা খাতা / OMR শীটে লিখবে',
+    purposeSheetTitle: 'প্রশ্নপত্রেই উত্তর লিখবে',
+    purposeSheetDesc: 'প্লে / নার্সারি / কেজি — নাম-রোল বক্স ও লেখার লাইন থাকবে',
+    examStyleLabel: 'প্রশ্নের ধরন (বাংলাদেশ স্ট্যান্ডার্ড)',
+    styleInstitution: 'নিজ প্রতিষ্ঠান',
+    styleNctb: 'NCTB বোর্ড',
+    styleMadrasa: 'মাদ্রাসা',
+    styleCoachingMcq: 'কোচিং MCQ',
+    styleCoachingCq: 'কোচিং CQ',
+    styleKindergarten: 'কিন্ডারগার্টেন',
   },
   en: {
     guidedMode: 'Guided',
@@ -306,6 +320,18 @@ const COPY = {
     typeShort: 'Short Answer',
     typeFill: 'Fill in the Blank',
     typeCq: 'Creative / Structured',
+    purposeQuestion: 'Is this paper also an answer sheet?',
+    purposePaperTitle: 'Question Paper Only',
+    purposePaperDesc: 'Higher classes — answers written on separate script / OMR',
+    purposeSheetTitle: 'Write-on Worksheet',
+    purposeSheetDesc: 'Kindergarten / Play–KG — includes Name/Roll box & lines',
+    examStyleLabel: 'Exam Style (Bangladesh Standard)',
+    styleInstitution: 'My Institution',
+    styleNctb: 'NCTB Board',
+    styleMadrasa: 'Madrasa',
+    styleCoachingMcq: 'Coaching MCQ',
+    styleCoachingCq: 'Coaching CQ',
+    styleKindergarten: 'Kindergarten',
   },
   ar: {
     guidedMode: 'الوضع المبسّط',
@@ -385,6 +411,18 @@ const COPY = {
     typeShort: 'سؤال قصير',
     typeFill: 'أكمل الفراغ',
     typeCq: 'سؤال مقالي / مركب',
+    purposeQuestion: 'هل هذه الورقة أيضًا ورقة إجابة؟',
+    purposePaperTitle: 'ورقة أسئلة فقط',
+    purposePaperDesc: 'للصفوف العليا — الإجابة في دفتر منفصل أو OMR',
+    purposeSheetTitle: 'ورقة عمل للكتابة عليها',
+    purposeSheetDesc: 'رياض الأطفال — تتضمن خانة الاسم/الرقم وأسطر الكتابة',
+    examStyleLabel: 'نمط الاختبار',
+    styleInstitution: 'مدرستي / معهدي',
+    styleNctb: 'المنهج الوطني',
+    styleMadrasa: 'مدرسة دينية',
+    styleCoachingMcq: 'اختبار MCQ',
+    styleCoachingCq: 'اختبار CQ',
+    styleKindergarten: 'رياض الأطفال',
   },
 } as const;
 
@@ -415,6 +453,10 @@ export default function GuidedWorkspace({
 }: GuidedWorkspaceProps) {
   const t = COPY[uiLang];
   const paperLang = activePaper.settings.paperLang;
+  const paperPurpose: PaperPurpose = activePaper.settings.paperPurpose ?? 'question-paper';
+  const examStyle: ExamStyle =
+    activePaper.settings.examStyle ??
+    (paperPurpose === 'write-on-sheet' ? 'kindergarten' : 'institution');
   const totalMarks = useMemo(() => calculatePaperTotalMarks(activePaper), [activePaper]);
   const useCustomKey = Boolean(aiSettings.apiKey.trim());
   const aiReady = useCustomKey || builtInAi.builtInAiConfigured;
@@ -496,6 +538,50 @@ export default function GuidedWorkspace({
       ...activePaper,
       updatedAt: new Date().toISOString(),
       settings: { ...activePaper.settings, ...patch },
+    });
+  };
+
+  const handleSelectPaperPurpose = (purpose: PaperPurpose) => {
+    const isSheet = purpose === 'write-on-sheet';
+    onUpdatePaper({
+      ...activePaper,
+      updatedAt: new Date().toISOString(),
+      settings: {
+        ...activePaper.settings,
+        paperPurpose: purpose,
+        examStyle: isSheet
+          ? 'kindergarten'
+          : examStyle === 'kindergarten'
+          ? 'institution'
+          : examStyle,
+        showStudentBox: isSheet,
+        showMarksBox: isSheet,
+        showRollBox: isSheet,
+        showDateBox: isSheet,
+      },
+    });
+  };
+
+  const handleSelectClassChip = (cls: string) => {
+    const isKg = isKindergartenClass(cls);
+    const nextPurpose: PaperPurpose = isKg ? 'write-on-sheet' : 'question-paper';
+    onUpdatePaper({
+      ...activePaper,
+      className: cls,
+      updatedAt: new Date().toISOString(),
+      settings: {
+        ...activePaper.settings,
+        paperPurpose: nextPurpose,
+        examStyle: isKg
+          ? 'kindergarten'
+          : activePaper.settings.examStyle === 'kindergarten'
+          ? 'institution'
+          : activePaper.settings.examStyle ?? 'institution',
+        showStudentBox: isKg,
+        showMarksBox: isKg,
+        showRollBox: isKg,
+        showDateBox: isKg,
+      },
     });
   };
 
@@ -614,6 +700,8 @@ export default function GuidedWorkspace({
       difficulty,
       counts: activeCounts,
       marksPerQuestion: marksPerQ,
+      paperPurpose,
+      examStyle,
     };
 
     setAiError(null);
@@ -753,7 +841,13 @@ export default function GuidedWorkspace({
               { id: createId('p'), label: labels[3], text: '', marks: 4 },
             ],
           }
-        : { id: createId('q'), kind: 'short', text: '', marks: 2, lines: 2 };
+        : {
+            id: createId('q'),
+            kind: 'short',
+            text: '',
+            marks: 2,
+            lines: paperPurpose === 'write-on-sheet' ? 2 : 0,
+          };
 
     onUpdatePaper({
       ...activePaper,
@@ -1033,7 +1127,7 @@ export default function GuidedWorkspace({
                       <button
                         key={cls}
                         type="button"
-                        onClick={() => updatePaperField('className', cls)}
+                        onClick={() => handleSelectClassChip(cls)}
                         className={`min-h-[36px] rounded-lg border px-2.5 text-xs font-medium transition-colors ${
                           activePaper.className === cls
                             ? 'border-[#0F5E4D] bg-[#0F5E4D] text-white'
@@ -1053,6 +1147,43 @@ export default function GuidedWorkspace({
                     placeholder={t.classLabel}
                     className="mt-1 w-full rounded-lg border border-[#DCE1E8] bg-white px-3 py-2 text-sm text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
                   />
+                </div>
+
+                {/* Question Paper vs. Write-on Answer Sheet */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[#475569]">
+                    {t.purposeQuestion}
+                  </label>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPaperPurpose('question-paper')}
+                      className={`rounded-lg border px-3 py-2.5 text-start transition-colors ${
+                        paperPurpose === 'question-paper'
+                          ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                          : 'border-[#DCE1E8] bg-[#FAFBFD] text-[#334155] hover:border-[#0F5E4D]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{t.purposePaperTitle}</div>
+                      <div className="mt-0.5 text-[11px] leading-snug opacity-80">
+                        {t.purposePaperDesc}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPaperPurpose('write-on-sheet')}
+                      className={`rounded-lg border px-3 py-2.5 text-start transition-colors ${
+                        paperPurpose === 'write-on-sheet'
+                          ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                          : 'border-[#DCE1E8] bg-[#FAFBFD] text-[#334155] hover:border-[#0F5E4D]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{t.purposeSheetTitle}</div>
+                      <div className="mt-0.5 text-[11px] leading-snug opacity-80">
+                        {t.purposeSheetDesc}
+                      </div>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Subject quick chips */}
@@ -1195,6 +1326,38 @@ export default function GuidedWorkspace({
                     </button>
                   </div>
                 )}
+
+                {/* Bangladeshi Exam Style selector */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[#475569]">
+                    {t.examStyleLabel}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'institution', label: t.styleInstitution },
+                        { id: 'nctb-board', label: t.styleNctb },
+                        { id: 'madrasa', label: t.styleMadrasa },
+                        { id: 'coaching-mcq', label: t.styleCoachingMcq },
+                        { id: 'coaching-cq', label: t.styleCoachingCq },
+                        { id: 'kindergarten', label: t.styleKindergarten },
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => updateSettings({ examStyle: st.id })}
+                        className={`min-h-[34px] rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                          examStyle === st.id
+                            ? 'border-[#0F5E4D] bg-[#0F5E4D] text-white'
+                            : 'border-[#DCE1E8] bg-[#FAFBFD] text-[#334155] hover:border-[#0F5E4D]'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 {/* Topic + optional voice mic */}
                 <div className="space-y-1.5">
