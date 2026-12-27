@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Minus, Pencil, Plus, Trash2, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  GripVertical,
+  ListChecks,
+  Minus,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   PAPER_SIZES_MM,
   PreviewHeaderField,
   PreviewTarget,
+  QuestionKind,
   QuestionPaper,
   SchoolProfile,
 } from '../types';
@@ -31,7 +43,10 @@ interface PaperPreviewProps {
   onSelectTarget?: (target: PreviewTarget | null) => void;
   onInlineUpdatePaper?: (next: QuestionPaper) => void;
   onInlineMoveQuestion?: (questionId: string, dir: -1 | 1) => void;
+  onInlineReorderQuestion?: (fromId: string, toId: string, position: 'before' | 'after') => void;
   onInlineDeleteQuestion?: (questionId: string) => void;
+  onInlineAddQuestion?: (kind: QuestionKind) => void;
+  onOpenSetupWizard?: () => void;
 }
 
 function sameTarget(a: PreviewTarget | null | undefined, b: PreviewTarget | null | undefined): boolean {
@@ -61,7 +76,10 @@ export default function PaperPreview({
   onSelectTarget,
   onInlineUpdatePaper,
   onInlineMoveQuestion,
+  onInlineReorderQuestion,
   onInlineDeleteQuestion,
+  onInlineAddQuestion,
+  onOpenSetupWizard,
 }: PaperPreviewProps) {
   const { settings } = paper;
   const lang = settings.paperLang;
@@ -70,6 +88,9 @@ export default function PaperPreview({
   const [editingTarget, setEditingTarget] = useState<PreviewTarget | null>(null);
   const [draftValue, setDraftValue] = useState('');
   const inlineInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; pos: 'before' | 'after' } | null>(null);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
 
   useEffect(() => {
     if (editingTarget) {
@@ -80,12 +101,95 @@ export default function PaperPreview({
     }
   }, [editingTarget]);
 
-  // Clear stale inline edit if the active paper changes underneath
+  // Clear stale inline edit and drag state if the active paper changes underneath
   useEffect(() => {
     setEditingTarget(null);
+    setDragId(null);
+    setDropTarget(null);
+    setAddMenuOpen(false);
   }, [paper.id]);
 
   const canEdit = Boolean(interactive && onInlineUpdatePaper);
+  const canDrag = Boolean(interactive && (onInlineReorderQuestion || onInlineUpdatePaper));
+
+  const performReorder = (fromId: string, toId: string, pos: 'before' | 'after') => {
+    if (!fromId || !toId || fromId === toId) return;
+    if (onInlineReorderQuestion) {
+      onInlineReorderQuestion(fromId, toId, pos);
+      return;
+    }
+    if (!onInlineUpdatePaper) return;
+    const fromIdx = paper.questions.findIndex((item) => item.id === fromId);
+    const toIdx = paper.questions.findIndex((item) => item.id === toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const next = [...paper.questions];
+    const [moved] = next.splice(fromIdx, 1);
+    const adjustedTo = fromIdx < toIdx ? toIdx - 1 : toIdx;
+    const insertIdx = pos === 'after' ? adjustedTo + 1 : adjustedTo;
+    next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, moved);
+    onInlineUpdatePaper({
+      ...paper,
+      updatedAt: new Date().toISOString(),
+      questions: next,
+    });
+  };
+
+  const getDragProps = (itemId: string, itemEditing: boolean) => {
+    if (!canDrag || itemEditing) return {};
+    return {
+      draggable: true,
+      onDragStart: (e: React.DragEvent<HTMLElement>) => {
+        e.stopPropagation();
+        setDragId(itemId);
+        setDropTarget(null);
+        e.dataTransfer.effectAllowed = 'move';
+        try {
+          e.dataTransfer.setData('text/plain', itemId);
+        } catch {
+          // Ignore browsers that block setData during synthetic tests
+        }
+      },
+      onDragOver: (e: React.DragEvent<HTMLElement>) => {
+        if (!dragId || dragId === itemId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = e.currentTarget.getBoundingClientRect();
+        const pos: 'before' | 'after' =
+          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+        if (dropTarget?.id !== itemId || dropTarget?.pos !== pos) {
+          setDropTarget({ id: itemId, pos });
+        }
+      },
+      onDrop: (e: React.DragEvent<HTMLElement>) => {
+        if (!dragId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const pos: 'before' | 'after' =
+          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+        const sourceId = dragId;
+        setDragId(null);
+        setDropTarget(null);
+        if (sourceId !== itemId) {
+          performReorder(sourceId, itemId, pos);
+        }
+      },
+      onDragEnd: () => {
+        setDragId(null);
+        setDropTarget(null);
+      },
+    };
+  };
+
+  const getDragClasses = (itemId: string) => {
+    const classes: string[] = [];
+    if (dragId === itemId) classes.push('preview-dragging');
+    if (dropTarget?.id === itemId) {
+      classes.push(dropTarget.pos === 'before' ? 'preview-drop-before' : 'preview-drop-after');
+    }
+    return classes.join(' ');
+  };
 
   const startInlineEdit = (target: PreviewTarget, initial: string) => {
     if (!canEdit) return;
@@ -574,6 +678,7 @@ export default function PaperPreview({
         return (
           <div
             key={q.id}
+            {...getDragProps(q.id, isSecEditing)}
             onClick={
               interactive
                 ? (e) => {
@@ -592,8 +697,23 @@ export default function PaperPreview({
             }
             className={`paper-section-head relative mb-2 mt-4 border-b border-[#475569] pb-0.5 first:mt-0 ${
               interactive ? 'preview-editable' : ''
-            } ${isSecSelected ? 'preview-selected' : ''}`}
+            } ${isSecSelected ? 'preview-selected' : ''} ${getDragClasses(q.id)}`}
           >
+            {canDrag && !isSecEditing && (
+              <span
+                className="no-print preview-drag-handle absolute -start-4 top-0.5 inline-flex items-center justify-center rounded p-0.5 text-[#64748B] hover:text-[#0F5E4D]"
+                title={
+                  lang === 'bn'
+                    ? 'টেনে সরান'
+                    : lang === 'ar'
+                    ? 'اسحب لإعادة الترتيب'
+                    : 'Drag to reorder'
+                }
+                aria-hidden="true"
+              >
+                <GripVertical className="h-3.5 w-3.5" />
+              </span>
+            )}
             {isSecSelected && canEdit && !isSecEditing && (
               <div
                 className="no-print preview-quick-bar absolute -top-6 end-0 z-20 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium"
@@ -667,8 +787,54 @@ export default function PaperPreview({
       }
 
       if (q.kind === 'passage') {
+        const passageTarget: PreviewTarget = { kind: 'question', questionId: q.id };
+        const isPassageSelected = interactive && sameTarget(selectedTarget, passageTarget);
         return (
-          <div key={q.id} className="paper-q-item my-3">
+          <div
+            key={q.id}
+            {...getDragProps(q.id, false)}
+            onClick={
+              interactive
+                ? (e) => {
+                    e.stopPropagation();
+                    onSelectTarget?.(passageTarget);
+                  }
+                : undefined
+            }
+            className={`paper-q-item relative my-3 ${
+              interactive ? 'preview-editable px-1 py-0.5' : ''
+            } ${isPassageSelected ? 'preview-selected' : ''} ${getDragClasses(q.id)}`}
+          >
+            {canDrag && (
+              <span
+                className="no-print preview-drag-handle absolute -start-4 top-1 inline-flex items-center justify-center rounded p-0.5 text-[#64748B] hover:text-[#0F5E4D]"
+                title={
+                  lang === 'bn'
+                    ? 'টেনে সরান'
+                    : lang === 'ar'
+                    ? 'اسحب لإعادة الترتيب'
+                    : 'Drag to reorder'
+                }
+                aria-hidden="true"
+              >
+                <GripVertical className="h-3.5 w-3.5" />
+              </span>
+            )}
+            {isPassageSelected && canEdit && onInlineDeleteQuestion && (
+              <div
+                className="no-print preview-quick-bar absolute -top-6 end-0 z-20 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => onInlineDeleteQuestion(q.id)}
+                  aria-label="Delete passage"
+                  className="rounded p-0.5 text-[#B91C1C] hover:bg-[#FEF2F2]"
+                >
+                  <Trash2 className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            )}
             {q.passageTitle?.trim() && (
               <h3 className="mb-1 text-center text-[1.02em] font-bold text-[#0F172A]">
                 {q.passageTitle}
@@ -713,6 +879,7 @@ export default function PaperPreview({
         <div
           key={q.id}
           dir={qIsRtl ? 'rtl' : 'ltr'}
+          {...getDragProps(q.id, isQEditing)}
           onClick={
             interactive
               ? (e) => {
@@ -731,8 +898,23 @@ export default function PaperPreview({
           }
           className={`paper-q-item relative mb-3 text-[1em] leading-relaxed ${qFontClass} ${
             interactive ? 'preview-editable px-1 py-0.5' : ''
-          } ${isQSelected ? 'preview-selected' : ''}`}
+          } ${isQSelected ? 'preview-selected' : ''} ${getDragClasses(q.id)}`}
         >
+          {canDrag && !isQEditing && (
+            <span
+              className="no-print preview-drag-handle absolute -start-4 top-1 inline-flex items-center justify-center rounded p-0.5 text-[#64748B] hover:text-[#0F5E4D]"
+              title={
+                lang === 'bn'
+                  ? 'টেনে সরান'
+                  : lang === 'ar'
+                  ? 'اسحب لإعادة الترتيب'
+                  : 'Drag to reorder'
+              }
+              aria-hidden="true"
+            >
+              <GripVertical className="h-3.5 w-3.5" />
+            </span>
+          )}
           {/* Floating screen-only quick action bar on selected question */}
           {isQSelected && canEdit && !isQEditing && (
             <div
@@ -1315,19 +1497,98 @@ export default function PaperPreview({
     });
   };
 
+  const addKinds: QuestionKind[] = [
+    'section',
+    'mcq',
+    'cq',
+    'short',
+    'fill',
+    'group',
+    'passage',
+    'table',
+    'grid',
+    'drawing',
+  ];
+
   const colRuleClass = settings.columnRule === false ? '' : 'paper-cols-rule';
   const renderSheetContent = () => (
     <>
       {headerNode}
-      <div className={questionsOnlyTwoCols ? `paper-cols-2 ${colRuleClass}` : ''}>
+      <div className={questionsOnlyTwoCols && paper.questions.length > 0 ? `paper-cols-2 ${colRuleClass}` : ''}>
         {paper.questions.length === 0 ? (
-          <p className="py-12 text-center text-sm text-[#64748B]">
-            {lang === 'bn'
-              ? 'এখনো কোনো প্রশ্ন যোগ করা হয়নি।'
-              : lang === 'ar'
-              ? 'لم تتم إضافة أي أسئلة بعد.'
-              : 'No questions added yet.'}
-          </p>
+          <div className="no-print mx-auto my-8 max-w-md rounded-xl border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFC]/80 px-5 py-8 text-center font-sans">
+            <p className="text-sm font-semibold text-[#1E293B]">
+              {lang === 'bn'
+                ? 'প্রশ্নপত্রটি এখনো খালি আছে'
+                : lang === 'ar'
+                ? 'ورقة الأسئلة فارغة حاليًا'
+                : 'Your question paper is blank'}
+            </p>
+            <p className="mt-1 text-xs text-[#64748B]">
+              {lang === 'bn'
+                ? 'এখান থেকেই একটি প্রশ্ন যোগ করুন বা মূল তথ্য সেটআপ করুন।'
+                : lang === 'ar'
+                ? 'أضف أول سؤال مباشرة من هنا أو اضبط أساسيات الورقة.'
+                : 'Add your first question right here or run the quick fundamentals setup.'}
+            </p>
+
+            {(onInlineAddQuestion || onOpenSetupWizard) && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {onInlineAddQuestion && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAddMenuOpen((prev) => !prev);
+                    }}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0B473A]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    {lang === 'bn' ? 'Add+ প্রশ্ন যোগ' : lang === 'ar' ? 'Add+ إضافة سؤال' : 'Add+'}
+                  </button>
+                )}
+                {onOpenSetupWizard && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenSetupWizard();
+                    }}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-medium text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+                  >
+                    <ListChecks className="h-3.5 w-3.5" />
+                    {lang === 'bn'
+                      ? 'মূল তথ্য সেটআপ'
+                      : lang === 'ar'
+                      ? 'إعداد الأساسيات'
+                      : 'Setup fundamentals'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {addMenuOpen && onInlineAddQuestion && (
+              <div
+                className="mt-4 grid grid-cols-2 gap-1.5 rounded-lg border border-[#DCE1E8] bg-white p-2 text-start shadow-sm sm:grid-cols-3"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {addKinds.map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => {
+                      onInlineAddQuestion(kind);
+                      setAddMenuOpen(false);
+                    }}
+                    className="flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-[#FAFBFD] px-2.5 py-2 text-[11.5px] font-medium text-[#1E293B] transition-colors hover:border-[#0F5E4D] hover:bg-[#F0FDF9] hover:text-[#0F5E4D]"
+                  >
+                    <Plus className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{getKindLabel(kind, lang)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         ) : (
           buildQuestionNodes()
         )}
@@ -1379,7 +1640,7 @@ export default function PaperPreview({
 
   return (
     <div className="print-only-container w-full">
-      <style>{`${pageRule}\n.paper-cols-2:not(.paper-cols-rule) { column-rule: none !important; }`}</style>
+      <style>{`${pageRule}\n.paper-cols-2:not(.paper-cols-rule) { column-rule: none !important; }\n@media print { .paper-cols-2 { column-fill: auto !important; } }`}</style>
 
       {twoUp ? (
         <div

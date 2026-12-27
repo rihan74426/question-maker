@@ -300,7 +300,7 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
     .alt-name { font-size: 1.06em; font-weight: 600; margin-top: 2px; }
     .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 0.92em; margin-top: 6px; padding-top: 6px; border-top: 1px solid #cbd5e1; }
     .inst { font-style: italic; font-size: 0.9em; color: #334155; margin: 8px 0 12px; }
-    .questions { ${paper.settings.columns === 2 ? `column-count: 2; column-gap: 7mm; ${colRuleCss}` : ''} }
+    .questions { ${paper.settings.columns === 2 ? `column-count: 2; column-gap: 7mm; column-fill: auto; ${colRuleCss}` : ''} }
     .section { border-bottom: 1px solid #475569; margin: 12px 0 6px; padding-bottom: 2px; break-after: avoid; }
     .sub { font-size: 0.88em; color: #475569; font-weight: 400; }
     .q-item { break-inside: avoid; margin-bottom: 10px; }
@@ -337,7 +337,7 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
     .write-line { border-bottom: 1px solid #94a3b8; height: 22px; }
     .trace-grid { display: grid; gap: 4px; margin-top: 6px; }
     .trace-cell { border: 1px solid #1e293b; height: 38px; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 1.2em; }
-    @media print { body { padding: 0; max-width: none; } }
+    @media print { body { padding: 0; max-width: none; } ${paper.settings.columns === 2 ? `.questions { column-fill: auto !important; }` : ''} }
   </style>
 </head>
 <body>

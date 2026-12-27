@@ -52,6 +52,7 @@
 .paper-cols-2 {
   column-count: 2;
   column-gap: 7mm;
+  column-fill: auto;
   column-rule: 0.5pt solid #cbd5e1;
 }
 
@@ -113,6 +114,10 @@
     max-width: 100% !important;
     min-height: auto !important;
     padding: 0 !important;
+  }
+
+  .paper-cols-2 {
+    column-fill: auto !important;
   }
 
   .paper-q-item {
@@ -435,6 +440,50 @@
   .origin-pulse {
     animation: qpmOriginPulse 950ms ease-out;
   }
+
+  /* Drag-and-drop visual states for preview lines */
+  .preview-drag-handle {
+    opacity: 0;
+    cursor: grab;
+    transition: opacity 120ms ease, color 120ms ease;
+  }
+  .preview-drag-handle:active {
+    cursor: grabbing;
+  }
+  .preview-editable:hover .preview-drag-handle,
+  .preview-selected .preview-drag-handle,
+  .preview-drag-handle:focus-visible {
+    opacity: 1;
+  }
+  .preview-dragging {
+    opacity: 0.42 !important;
+    outline: 1.5px dashed #0f5e4d !important;
+  }
+  html[data-theme="dark"] .preview-dragging {
+    outline-color: #9e3f4e !important;
+  }
+  .preview-drop-before::before,
+  .preview-drop-after::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 3px;
+    border-radius: 999px;
+    background-color: #0f5e4d;
+    z-index: 30;
+    pointer-events: none;
+  }
+  .preview-drop-before::before {
+    top: -4px;
+  }
+  .preview-drop-after::after {
+    bottom: -4px;
+  }
+  html[data-theme="dark"] .preview-drop-before::before,
+  html[data-theme="dark"] .preview-drop-after::after {
+    background-color: #b34b5b;
+  }
 }
 
 @keyframes qpmOriginPulse {
@@ -451,11 +500,352 @@
 
 @media print {
   .preview-editable,
-  .preview-selected {
+  .preview-selected,
+  .preview-dragging {
     outline: none !important;
     background: transparent !important;
+    opacity: 1 !important;
   }
-  .preview-quick-bar {
+  .preview-drop-before::before,
+  .preview-drop-after::after {
+    display: none !important;
+  }
+  .preview-quick-bar,
+  .preview-drag-handle {
     display: none !important;
   }
 }
+
+/* ============================================================================
+   Living Interactive Grid Environment (Landing Page)
+   Uses existing light (emerald-teal) & soothing reddish dark (rosewood/wine)
+   palettes strictly — never overrides paper sheets or print output.
+   ============================================================================ */
+@media screen {
+  .qpm-landing-shell {
+    --grid-bg: #F4F5F7;
+    --grid-line: rgba(15, 94, 77, 0.085);
+    --grid-accent: #0F5E4D;
+    --grid-accent-bright: #19876E;
+    --grid-accent-rgb: 15, 94, 77;
+    --grid-accent-bright-rgb: 25, 135, 110;
+    --grid-card-bg: rgba(255, 255, 255, 0.86);
+    --grid-card-hover-bg: rgba(255, 255, 255, 0.98);
+    --grid-console-bg: rgba(255, 255, 255, 0.94);
+    --grid-console-border: rgba(15, 94, 77, 0.28);
+    --grid-border-subtle: rgba(15, 94, 77, 0.14);
+    --grid-glow-peak: 0.16;
+    --grid-hover-fill: rgba(15, 94, 77, 0.11);
+    --grid-hover-border: rgba(15, 94, 77, 0.42);
+    --grid-hover-shadow: 0 0 22px rgba(15, 94, 77, 0.16);
+    --grid-vignette: linear-gradient(to top, rgba(244, 245, 247, 0.92), rgba(244, 245, 247, 0));
+    background-color: var(--grid-bg);
+  }
+
+  html[data-theme="dark"] .qpm-landing-shell {
+    --grid-bg: #130C0E;
+    --grid-line: rgba(179, 75, 91, 0.13);
+    --grid-accent: #9E3F4E;
+    --grid-accent-bright: #D66D7E;
+    --grid-accent-rgb: 158, 63, 78;
+    --grid-accent-bright-rgb: 214, 109, 126;
+    --grid-card-bg: rgba(28, 18, 21, 0.72);
+    --grid-card-hover-bg: rgba(42, 26, 31, 0.92);
+    --grid-console-bg: rgba(18, 11, 13, 0.9);
+    --grid-console-border: rgba(196, 98, 114, 0.44);
+    --grid-border-subtle: rgba(179, 75, 91, 0.22);
+    --grid-glow-peak: 0.24;
+    --grid-hover-fill: rgba(179, 75, 91, 0.18);
+    --grid-hover-border: rgba(214, 109, 126, 0.56);
+    --grid-hover-shadow: 0 0 28px rgba(179, 75, 91, 0.28);
+    --grid-vignette: linear-gradient(to top, rgba(19, 12, 14, 0.96), rgba(19, 12, 14, 0));
+    background-color: var(--grid-bg);
+  }
+
+  .qpm-grid-lines {
+    background-image:
+      linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  }
+
+  .qpm-hero-glow {
+    background: radial-gradient(
+      ellipse at center,
+      rgba(var(--grid-accent-bright-rgb), var(--grid-glow-peak)) 0%,
+      rgba(var(--grid-accent-rgb), 0.08) 42%,
+      transparent 72%
+    );
+    animation: qpmGlowBreathe 8.5s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+
+  .qpm-secondary-glow {
+    background: radial-gradient(
+      ellipse at center,
+      rgba(var(--grid-accent-bright-rgb), calc(var(--grid-glow-peak) * 0.65)) 0%,
+      rgba(var(--grid-accent-rgb), 0.04) 48%,
+      transparent 74%
+    );
+    animation: qpmGlowBreathe 11.5s ease-in-out 2.2s infinite;
+    will-change: transform, opacity;
+  }
+
+  .qpm-grid-vignette {
+    background: var(--grid-vignette);
+  }
+
+  .qpm-hover-cell {
+    background-color: var(--grid-hover-fill);
+    border: 1px solid var(--grid-hover-border);
+    box-shadow: var(--grid-hover-shadow);
+    will-change: opacity;
+  }
+
+  .qpm-ambient-cell {
+    background-color: rgba(var(--grid-accent-rgb), var(--cell-alpha, 0.08));
+    border: 1px solid rgba(var(--grid-accent-bright-rgb), var(--cell-border-alpha, 0.25));
+    opacity: 0;
+    animation: qpmAmbientPulse 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    will-change: opacity;
+  }
+
+  .qpm-beam-h,
+  .qpm-beam-v {
+    overflow: hidden;
+  }
+
+  .qpm-beam-segment-h {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 1.5px;
+    width: 140px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(var(--grid-accent-bright-rgb), 0.78) 55%,
+      transparent 100%
+    );
+    opacity: 0;
+    animation: qpmBeamMoveH linear infinite;
+    will-change: transform, opacity;
+  }
+  .qpm-beam-segment-h.is-reverse {
+    animation-name: qpmBeamMoveHRev;
+  }
+
+  .qpm-beam-segment-v {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1.5px;
+    height: 130px;
+    background: linear-gradient(
+      180deg,
+      transparent 0%,
+      rgba(var(--grid-accent-bright-rgb), 0.72) 55%,
+      transparent 100%
+    );
+    opacity: 0;
+    animation: qpmBeamMoveV linear infinite;
+    will-change: transform, opacity;
+  }
+  .qpm-beam-segment-v.is-reverse {
+    animation-name: qpmBeamMoveVRev;
+  }
+
+  /* Command-style hero console with subtle top border light sweep */
+  .qpm-command-box {
+    position: relative;
+    background: var(--grid-console-bg);
+    border: 1px solid var(--grid-console-border);
+    box-shadow:
+      0 0 0 1px rgba(var(--grid-accent-rgb), 0.08),
+      0 20px 60px -24px rgba(var(--grid-accent-rgb), 0.32),
+      0 0 38px -12px rgba(var(--grid-accent-bright-rgb), 0.24);
+    backdrop-filter: blur(12px);
+    overflow: hidden;
+    transition: border-color 180ms ease, box-shadow 220ms ease;
+  }
+  .qpm-command-box:focus-within,
+  .qpm-command-box:hover {
+    border-color: rgba(var(--grid-accent-bright-rgb), 0.72);
+    box-shadow:
+      0 0 0 1px rgba(var(--grid-accent-bright-rgb), 0.18),
+      0 24px 68px -20px rgba(var(--grid-accent-rgb), 0.42),
+      0 0 46px -8px rgba(var(--grid-accent-bright-rgb), 0.32);
+  }
+  .qpm-command-box input,
+  html[data-theme="dark"] .qpm-command-box input {
+    background-color: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+  .qpm-divider {
+    background-color: var(--grid-border-subtle);
+  }
+  .qpm-command-sweep {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 1.5px;
+    width: 190px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(var(--grid-accent-bright-rgb), 0.92) 50%,
+      transparent 100%
+    );
+    animation: qpmTopSweep 7s ease-in-out infinite;
+    pointer-events: none;
+  }
+
+  /* Architectural chamfered primary button inspired by reference */
+  .qpm-chamfer-btn {
+    position: relative;
+    clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+    background-color: var(--grid-accent);
+    color: #ffffff;
+    overflow: hidden;
+    transition: background-color 180ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms ease;
+  }
+  .qpm-chamfer-btn::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      115deg,
+      transparent 20%,
+      rgba(255, 255, 255, 0.26) 50%,
+      transparent 80%
+    );
+    transform: translateX(-120%);
+    transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+    pointer-events: none;
+  }
+  .qpm-chamfer-btn:hover {
+    background-color: var(--grid-accent-bright);
+    transform: translateY(-1px);
+    filter: brightness(1.06);
+  }
+  .qpm-chamfer-btn:hover::after {
+    transform: translateX(120%);
+  }
+
+  /* Secondary outlined control integrated with grid */
+  .qpm-outline-btn {
+    border: 1px solid var(--grid-console-border);
+    background-color: var(--grid-card-bg);
+    backdrop-filter: blur(8px);
+    transition: border-color 180ms ease, background-color 180ms ease, box-shadow 200ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .qpm-outline-btn:hover {
+    border-color: rgba(var(--grid-accent-bright-rgb), 0.72);
+    background-color: var(--grid-card-hover-bg);
+    box-shadow: 0 0 22px -6px rgba(var(--grid-accent-bright-rgb), 0.34);
+    transform: translateY(-1px);
+  }
+
+  /* Interactive grid-integrated cards that brighten smoothly on hover */
+  .qpm-glow-card {
+    position: relative;
+    background-color: var(--grid-card-bg);
+    border: 1px solid var(--grid-border-subtle);
+    backdrop-filter: blur(8px);
+    transition:
+      border-color 200ms ease,
+      background-color 200ms ease,
+      box-shadow 240ms ease,
+      transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .qpm-glow-card:hover,
+  .qpm-glow-card:focus-visible {
+    border-color: rgba(var(--grid-accent-bright-rgb), 0.68);
+    background-color: var(--grid-card-hover-bg);
+    box-shadow:
+      0 0 0 1px rgba(var(--grid-accent-bright-rgb), 0.16),
+      0 14px 34px -16px rgba(var(--grid-accent-rgb), 0.32),
+      0 0 26px -10px rgba(var(--grid-accent-bright-rgb), 0.3);
+    transform: translateY(-2px);
+  }
+
+  /* Upward viewport reveal */
+  .qpm-reveal {
+    opacity: 0;
+    transform: translateY(18px);
+    transition:
+      opacity 640ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 640ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .qpm-reveal.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes qpmGlowBreathe {
+  0%, 100% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.06);
+  }
+}
+
+@keyframes qpmAmbientPulse {
+  0% { opacity: 0; }
+  30% { opacity: 1; }
+  70% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+
+@keyframes qpmBeamMoveH {
+  0% { transform: translateX(-160px); opacity: 0; }
+  8% { opacity: 0.85; }
+  82% { opacity: 0.65; }
+  100% { transform: translateX(100vw); opacity: 0; }
+}
+
+@keyframes qpmBeamMoveHRev {
+  0% { transform: translateX(100vw); opacity: 0; }
+  8% { opacity: 0.85; }
+  82% { opacity: 0.65; }
+  100% { transform: translateX(-160px); opacity: 0; }
+}
+
+@keyframes qpmBeamMoveV {
+  0% { transform: translateY(-150px); opacity: 0; }
+  8% { opacity: 0.78; }
+  82% { opacity: 0.55; }
+  100% { transform: translateY(1200px); opacity: 0; }
+}
+
+@keyframes qpmBeamMoveVRev {
+  0% { transform: translateY(1200px); opacity: 0; }
+  8% { opacity: 0.78; }
+  82% { opacity: 0.55; }
+  100% { transform: translateY(-150px); opacity: 0; }
+}
+
+@keyframes qpmTopSweep {
+  0% { transform: translateX(-200px); opacity: 0; }
+  15% { opacity: 0.95; }
+  55% { transform: translateX(760px); opacity: 0; }
+  100% { transform: translateX(760px); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qpm-hero-glow,
+  .qpm-secondary-glow,
+  .qpm-ambient-cell,
+  .qpm-command-sweep {
+    animation: none !important;
+  }
+  .qpm-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+

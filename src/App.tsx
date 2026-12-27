@@ -53,8 +53,10 @@ import FeedbackModal from './components/FeedbackModal';
 import AIPanel from './components/AIPanel';
 import PatternsModal from './components/PatternsModal';
 import BankModal from './components/BankModal';
+import { ContractQuestionType } from './ai/contract';
 import TourOverlay from './components/TourOverlay';
 import LegalPage from './components/LegalPage';
+import FundamentalsWizard, { FundamentalsResult } from './components/FundamentalsWizard';
 
 export default function App() {
   const [route, setRoute] = useState<ActiveRoute>('landing');
@@ -79,6 +81,14 @@ export default function App() {
   const [patternsOpen, setPatternsOpen] = useState(false);
   const [bankOpen, setBankOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [fundamentalsSeed, setFundamentalsSeed] = useState<{
+    nonce: number;
+    selectedTypes: ContractQuestionType[];
+    counts: Record<ContractQuestionType, number>;
+    marksPerQ: Record<ContractQuestionType, number>;
+    goToAI?: boolean;
+  } | null>(null);
   const [aiWarnings, setAIWarnings] = useState<string[]>([]);
   const [settingsTab, setSettingsTab] = useState<'ai' | 'school' | 'fonts' | 'lang'>('ai');
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => loadWorkspaceMode());
@@ -252,6 +262,43 @@ export default function App() {
     setPast([]);
     setFuture([]);
     setAIWarnings([]);
+    setWizardOpen(true);
+  };
+
+  const handleQuickStartFromHero = (mode: 'wizard' | 'blank', query: string) => {
+    const fresh = createSamplePaper();
+    fresh.id = createId('paper');
+    const clean = query.trim();
+    fresh.title = clean || (uiLang === 'bn' ? 'নতুন প্রশ্নপত্র' : uiLang === 'ar' ? 'ورقة اختبار جديدة' : 'New Question Paper');
+    if (clean) {
+      fresh.subject = clean.slice(0, 64);
+    }
+    fresh.schoolName = schoolProfile.schoolName;
+    fresh.schoolNameAlt = schoolProfile.schoolNameAlt;
+    fresh.schoolAddress = schoolProfile.schoolAddress;
+    fresh.examTitle = schoolProfile.examTitle;
+    fresh.instructions = schoolProfile.defaultInstructions;
+    fresh.questions = [];
+    fresh.fullMarks = 50;
+    setPapers((prev) => [fresh, ...prev]);
+    setActivePaperId(fresh.id);
+    setPast([]);
+    setFuture([]);
+    setAIWarnings([]);
+    setRoute('app');
+    setWizardOpen(mode === 'wizard');
+  };
+
+  const handleCompleteFundamentals = (res: FundamentalsResult) => {
+    handleUpdatePaper(res.paper, true);
+    setFundamentalsSeed({
+      nonce: Date.now(),
+      selectedTypes: res.selectedTypes,
+      counts: res.counts,
+      marksPerQ: res.marksPerQ,
+      goToAI: res.goToAI,
+    });
+    setWizardOpen(false);
   };
 
   const handleDuplicateAsSetB = () => {
@@ -431,6 +478,7 @@ export default function App() {
             patterns={allPatterns}
             onOpenEditor={openEditor}
             onStartFromPattern={handleApplyPattern}
+            onQuickStart={handleQuickStartFromHero}
             onOpenLegal={(page) => setRoute(page)}
             onOpenFeedback={() => setFeedbackOpen(true)}
           />
@@ -468,6 +516,8 @@ export default function App() {
             onOpenBank={() => setBankOpen(true)}
             onOpenSettings={openSettingsWithTab}
             onInsertAIQuestions={handleInsertAIQuestions}
+            onOpenSetupWizard={() => setWizardOpen(true)}
+            fundamentalsSeed={fundamentalsSeed}
           />
         )}
 
@@ -506,6 +556,7 @@ export default function App() {
             onOpenTour={() => setTourOpen(true)}
             onSaveQuestionToBank={handleSaveQuestionToBank}
             onSwitchToGuided={() => setWorkspaceMode('guided')}
+            onOpenSetupWizard={() => setWizardOpen(true)}
           />
         )}
 
@@ -620,6 +671,19 @@ export default function App() {
           setTourOpen(false);
         }}
       />
+
+      {activePaper && (
+        <FundamentalsWizard
+          open={wizardOpen}
+          uiLang={uiLang}
+          paper={activePaper}
+          initialTypes={fundamentalsSeed?.selectedTypes}
+          initialCounts={fundamentalsSeed?.counts}
+          initialMarksPerQ={fundamentalsSeed?.marksPerQ}
+          onSkipAll={() => setWizardOpen(false)}
+          onComplete={handleCompleteFundamentals}
+        />
+      )}
     </div>
   );
 }

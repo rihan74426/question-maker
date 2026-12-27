@@ -14,6 +14,7 @@ import {
   FileText,
   GripVertical,
   HelpCircle,
+  ListChecks,
   Loader2,
   Mic,
   MicOff,
@@ -188,6 +189,7 @@ interface PaperEditorWorkspaceProps {
   onOpenTour: () => void;
   onSaveQuestionToBank: (q: PaperQuestion) => void;
   onSwitchToGuided?: () => void;
+  onOpenSetupWizard?: () => void;
 }
 
 export default function PaperEditorWorkspace({
@@ -217,6 +219,7 @@ export default function PaperEditorWorkspace({
   onOpenTour,
   onSaveQuestionToBank,
   onSwitchToGuided,
+  onOpenSetupWizard,
 }: PaperEditorWorkspaceProps) {
   const s = STRINGS[uiLang];
   const [paneMode, setPaneMode] = useState<'split' | 'edit' | 'preview'>('split');
@@ -273,12 +276,26 @@ export default function PaperEditorWorkspace({
         ? 'تم مسح الورقة (اضغط تراجع للاستعادة)'
         : 'Paper cleared (click Undo anytime to bring it back)'
     );
+    onOpenSetupWizard?.();
   };
 
   const handleInlineMoveQuestion = (questionId: string, dir: -1 | 1) => {
     const fromIdx = activePaper.questions.findIndex((q) => q.id === questionId);
     if (fromIdx === -1) return;
     moveQuestion(fromIdx, fromIdx + dir);
+  };
+
+  const handleInlineReorderQuestion = (fromId: string, toId: string, position: 'before' | 'after') => {
+    if (fromId === toId) return;
+    const fromIdx = activePaper.questions.findIndex((q) => q.id === fromId);
+    const toIdx = activePaper.questions.findIndex((q) => q.id === toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const next = [...activePaper.questions];
+    const [moved] = next.splice(fromIdx, 1);
+    const adjustedTo = fromIdx < toIdx ? toIdx - 1 : toIdx;
+    const insertIdx = position === 'after' ? adjustedTo + 1 : adjustedTo;
+    next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, moved);
+    onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next }, true);
   };
 
   const focusOriginField = (target: PreviewTarget | null) => {
@@ -858,6 +875,17 @@ export default function PaperEditorWorkspace({
             >
               <RotateCcw className="h-3.5 w-3.5" />
               {uiLang === 'bn' ? 'রিসেট' : uiLang === 'ar' ? 'مسح' : 'Clear'}
+            </button>
+          )}
+          {onOpenSetupWizard && (
+            <button
+              type="button"
+              onClick={onOpenSetupWizard}
+              title={uiLang === 'bn' ? 'সেটআপ গাইড' : uiLang === 'ar' ? 'معالج الإعداد' : 'Setup Guide'}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#DCE1E8] px-2 py-1 text-xs font-medium text-[#475569] hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+            >
+              <ListChecks className="h-3.5 w-3.5" />
+              {uiLang === 'bn' ? 'সেটআপ' : uiLang === 'ar' ? 'إعداد' : 'Setup'}
             </button>
           )}
         </div>
@@ -2572,7 +2600,10 @@ export default function PaperEditorWorkspace({
                 onSelectTarget={focusOriginField}
                 onInlineUpdatePaper={(next) => onUpdatePaper(next, true)}
                 onInlineMoveQuestion={handleInlineMoveQuestion}
+                onInlineReorderQuestion={handleInlineReorderQuestion}
                 onInlineDeleteQuestion={deleteQuestion}
+                onInlineAddQuestion={addQuestion}
+                onOpenSetupWizard={onOpenSetupWizard}
               />
             </div>
           </section>

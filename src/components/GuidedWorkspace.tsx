@@ -1,4 +1,4 @@
-import { ChangeEvent, FocusEvent, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FocusEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -11,6 +11,7 @@ import {
   FileJson,
   FileText,
   HelpCircle,
+  ListChecks,
   Loader2,
   Mic,
   MicOff,
@@ -39,6 +40,7 @@ import {
   PaperQuestion,
   PaperSize,
   PreviewTarget,
+  QuestionKind,
   QuestionPaper,
   SchoolProfile,
   UILang,
@@ -148,6 +150,14 @@ interface GuidedWorkspaceProps {
   onOpenBank: () => void;
   onOpenSettings: (tab?: 'ai' | 'school' | 'fonts' | 'lang') => void;
   onInsertAIQuestions: (questions: PaperQuestion[], replace: boolean, warnings: string[]) => void;
+  onOpenSetupWizard?: () => void;
+  fundamentalsSeed?: {
+    nonce: number;
+    selectedTypes: ContractQuestionType[];
+    counts: Record<ContractQuestionType, number>;
+    marksPerQ: Record<ContractQuestionType, number>;
+    goToAI?: boolean;
+  } | null;
 }
 
 const COPY = {
@@ -450,6 +460,8 @@ export default function GuidedWorkspace({
   onOpenBank,
   onOpenSettings,
   onInsertAIQuestions,
+  onOpenSetupWizard,
+  fundamentalsSeed,
 }: GuidedWorkspaceProps) {
   const t = COPY[uiLang];
   const paperLang = activePaper.settings.paperLang;
@@ -482,6 +494,19 @@ export default function GuidedWorkspace({
     fill: 1,
     cq: 10,
   });
+
+  useEffect(() => {
+    if (!fundamentalsSeed) return;
+    setSelectedTypes(
+      fundamentalsSeed.selectedTypes.length > 0 ? fundamentalsSeed.selectedTypes : ['mcq', 'short']
+    );
+    setCounts({ ...fundamentalsSeed.counts });
+    setMarksPerQ({ ...fundamentalsSeed.marksPerQ });
+    if (fundamentalsSeed.goToAI) {
+      setOpenBlock('ai');
+      setMobilePane('build');
+    }
+  }, [fundamentalsSeed?.nonce]);
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<{ code: string; message: string; retryable: boolean } | null>(null);
@@ -608,6 +633,7 @@ export default function GuidedWorkspace({
     setOpenBlock('basics');
     setMobilePane('build');
     flash(t.paperCleared);
+    onOpenSetupWizard?.();
   };
 
   const focusOriginField = (target: PreviewTarget | null) => {
@@ -647,6 +673,19 @@ export default function GuidedWorkspace({
     const idx = activePaper.questions.findIndex((q) => q.id === questionId);
     if (idx === -1) return;
     moveQuestion(idx, dir);
+  };
+
+  const handleInlineReorderQuestion = (fromId: string, toId: string, position: 'before' | 'after') => {
+    if (fromId === toId) return;
+    const fromIdx = activePaper.questions.findIndex((q) => q.id === fromId);
+    const toIdx = activePaper.questions.findIndex((q) => q.id === toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const next = [...activePaper.questions];
+    const [moved] = next.splice(fromIdx, 1);
+    const adjustedTo = fromIdx < toIdx ? toIdx - 1 : toIdx;
+    const insertIdx = position === 'after' ? adjustedTo + 1 : adjustedTo;
+    next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, moved);
+    onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next }, true);
   };
 
   const handleClickBlock = (id: BlockId) => {
@@ -813,10 +852,100 @@ export default function GuidedWorkspace({
     onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next });
   };
 
-  const addSingleQuestion = (kind: ContractQuestionType) => {
+  const addSingleQuestion = (kind: QuestionKind) => {
     const labels = getCQPartLabels(paperLang);
     const q: PaperQuestion =
-      kind === 'mcq'
+      kind === 'section'
+        ? {
+            id: createId('sec'),
+            kind: 'section',
+            text:
+              paperLang === 'bn'
+                ? 'ক বিভাগ — বহুনির্বাচনি'
+                : paperLang === 'ar'
+                ? 'القسم الأول'
+                : 'Section A — Objective',
+            subtitle: '',
+            marks: 0,
+          }
+        : kind === 'passage'
+        ? {
+            id: createId('psg'),
+            kind: 'passage',
+            text:
+              paperLang === 'bn'
+                ? 'নিচের অনুচ্ছেদটি পড়ে প্রশ্নগুলোর উত্তর দাও:'
+                : paperLang === 'ar'
+                ? 'اقرأ الفقرة التالية وأجب عن الأسئلة:'
+                : 'Read the passage below and answer the questions:',
+            passageTitle: '',
+            passageBody: '',
+            marks: 0,
+          }
+        : kind === 'group'
+        ? {
+            id: createId('q'),
+            kind: 'group',
+            text: '',
+            marks: 0,
+            subCols: 1,
+            subStyle: paperLang === 'bn' ? 'bn-paren' : paperLang === 'ar' ? 'ar-alpha' : 'en-paren',
+            subItems: [
+              { id: createId('si'), text: '', marks: 1 },
+              { id: createId('si'), text: '', marks: 1 },
+            ],
+          }
+        : kind === 'table'
+        ? {
+            id: createId('q'),
+            kind: 'table',
+            text: '',
+            marks: 5,
+            tableHeaders:
+              paperLang === 'bn'
+                ? ['কলাম ক', 'কলাম খ']
+                : paperLang === 'ar'
+                ? ['العمود أ', 'العمود ب']
+                : ['Column A', 'Column B'],
+            tableRows: [
+              ['', ''],
+              ['', ''],
+            ],
+          }
+        : kind === 'grid'
+        ? {
+            id: createId('q'),
+            kind: 'grid',
+            text: '',
+            marks: 5,
+            gridMode: 'empty',
+            gridCols: 5,
+            gridRows: 1,
+            gridCells: ['', '', '', '', ''],
+          }
+        : kind === 'drawing'
+        ? {
+            id: createId('q'),
+            kind: 'drawing',
+            text:
+              paperLang === 'bn'
+                ? 'ছবিটি রং করো:'
+                : paperLang === 'ar'
+                ? 'لوّن الشكل:'
+                : 'Color the picture:',
+            marks: 5,
+            drawings: [{ id: createId('dr'), shape: 'mango', caption: '' }],
+          }
+        : kind === 'writing'
+        ? {
+            id: createId('q'),
+            kind: 'writing',
+            text: '',
+            marks: 5,
+            boxCount: 6,
+            boxRows: 2,
+          }
+        : kind === 'mcq'
         ? {
             id: createId('q'),
             kind: 'mcq',
@@ -998,6 +1127,17 @@ export default function GuidedWorkspace({
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 {t.startFresh}
+              </button>
+            )}
+
+            {onOpenSetupWizard && (
+              <button
+                type="button"
+                onClick={onOpenSetupWizard}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+              >
+                <ListChecks className="h-3.5 w-3.5" />
+                {uiLang === 'bn' ? 'সেটআপ গাইড' : uiLang === 'ar' ? 'معالج الإعداد' : 'Setup Guide'}
               </button>
             )}
           </div>
@@ -2232,7 +2372,10 @@ export default function GuidedWorkspace({
               onSelectTarget={focusOriginField}
               onInlineUpdatePaper={(next) => onUpdatePaper(next, true)}
               onInlineMoveQuestion={handleInlineMoveQuestion}
+              onInlineReorderQuestion={handleInlineReorderQuestion}
               onInlineDeleteQuestion={removeQuestion}
+              onInlineAddQuestion={addSingleQuestion}
+              onOpenSetupWizard={onOpenSetupWizard}
             />
           </div>
         </div>
