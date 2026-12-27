@@ -28,7 +28,11 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '2mb' }));
+// Skip global 2MB JSON parser on /api/ai/vision so its dedicated 10MB parser handles phone photos cleanly
+app.use((req, res, next) => {
+  if (req.path === '/api/ai/vision') return next();
+  express.json({ limit: '2mb' })(req, res, next);
+});
 
 // Confined server-side JSON store (.data/admin-store.json)
 const DATA_DIR = path.resolve(__dirname, '.data');
@@ -275,6 +279,63 @@ function getActiveModelChains(): { textModels: string[]; visionModels: string[] 
   return { textModels, visionModels };
 }
 
+// Lightweight in-memory model health cooldown so stalled/429 models are skipped temporarily
+const modelCooldownUntil = new Map<string, number>();
+
+function markModelCooldown(model: string, ms: number): void {
+  modelCooldownUntil.set(model, Date.now() + ms);
+}
+
+function clearModelCooldown(model: string): void {
+  modelCooldownUntil.delete(model);
+}
+
+function orderModelsByHealth(models: string[]): string[] {
+  const now = Date.now();
+  const healthy: string[] = [];
+  const cooling: Array<{ model: string; until: number }> = [];
+  for (const model of models) {
+    const until = modelCooldownUntil.get(model) ?? 0;
+    if (until > now) {
+      cooling.push({ model, until });
+    } else {
+      healthy.push(model);
+    }
+  }
+  if (healthy.length > 0) {
+    cooling.sort((a, b) => a.until - b.until);
+    return [...healthy, ...cooling.map((c) => c.model)];
+  }
+  // If every model is in cooldown, try the ones expiring soonest first
+  cooling.sort((a, b) => a.until - b.until);
+  return cooling.map((c) => c.model);
+}
+
+function isAccountWideRateLimit(message: string): boolean {
+  return /free-models-per-(min|day)|credits|quota exceeded|rate limit exceeded for key|api key rate limit/i.test(
+    message
+  );
+}
+
+function sanitizeOcrOutput(raw: string): string {
+  const stripped = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/^```(?:text|markdown|md)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!stripped) return '';
+  // Guard against models echoing instructions or explaining that an image is blank
+  if (
+    stripped.length < 220 &&
+    /(reply(?:ing)? with (?:an )?empty string|no readable text|does not contain any (?:readable )?text|solid [a-z]+ (?:square|image|background) with no text|image is (?:blank|empty|solid))/i.test(
+      stripped
+    )
+  ) {
+    return '';
+  }
+  return stripped;
+}
+
 function getOpenRouterApiKey(): string {
   return (process.env.OPENROUTER_API_KEY || '').trim();
 }
@@ -289,11 +350,14 @@ async function callOpenRouter(
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 24_000);
   try {
     const buildBody = (includeReasoning: boolean) => {
+      const safeMaxTokens = /lfm-3-1\.7b/i.test(model)
+        ? Math.min(options.maxTokens ?? 4096, 6144)
+        : (options.maxTokens ?? 8192);
       const payload: Record<string, unknown> = {
         model,
         messages,
         temperature: options.temperature ?? 0.4,
-        max_tokens: options.maxTokens ?? 3072,
+        max_tokens: safeMaxTokens,
       };
       if (includeReasoning && options.fastReasoning && /reasoning|glm-5|nemotron-3/i.test(model)) {
         payload.reasoning = { effort: 'low' };
@@ -320,13 +384,26 @@ async function callOpenRouter(
     }
 
     if (response.status === 429) {
-      const err = new Error('provider_rate_limited') as Error & { status?: number };
+      const errBody = await response.text().catch(() => '');
+      const snippet = errBody.slice(0, 220).replace(/\s+/g, ' ');
+      const err = new Error(`provider_rate_limited: ${snippet}`) as Error & {
+        status?: number;
+        accountWide?: boolean;
+      };
       err.status = 429;
+      err.accountWide =
+        response.headers.get('x-ratelimit-remaining') === '0' && isAccountWideRateLimit(snippet);
+      markModelCooldown(model, err.accountWide ? 15_000 : 45_000);
       throw err;
     }
     if (!response.ok) {
-      const err = new Error(`provider_http_${response.status}`) as Error & { status?: number };
+      const errBody = await response.text().catch(() => '');
+      const snippet = errBody.slice(0, 180).replace(/\s+/g, ' ');
+      const err = new Error(`provider_http_${response.status}: ${snippet}`) as Error & { status?: number };
       err.status = response.status >= 500 ? 503 : response.status;
+      if (response.status === 404 || response.status === 400 || response.status >= 500) {
+        markModelCooldown(model, 90_000);
+      }
       throw err;
     }
 
@@ -349,12 +426,19 @@ async function callOpenRouter(
         : '';
 
     if (!content.trim()) {
+      markModelCooldown(model, 30_000);
       const err = new Error('provider_empty_response') as Error & { status?: number };
       err.status = 502;
       throw err;
     }
 
+    clearModelCooldown(model);
     return { content, modelUsed: typeof data?.model === 'string' && data.model ? data.model : model };
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      markModelCooldown(model, 45_000);
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -364,16 +448,23 @@ async function callOpenRouterWithFallback(
   apiKey: string,
   models: string[],
   messages: Array<{ role: 'system' | 'user'; content: unknown }>,
-  options: { temperature?: number; timeoutMs?: number } = {}
+  options: { temperature?: number; timeoutMs?: number; maxTokens?: number; fastReasoning?: boolean; totalBudgetMs?: number } = {}
 ): Promise<{ content: string; modelUsed: string; attempts: number; fallbacksUsed: number }> {
+  const ordered = orderModelsByHealth(models);
   let lastErr: unknown = null;
   let attempts = 0;
+  const deadline = Date.now() + (options.totalBudgetMs ?? 50_000);
 
-  for (let i = 0; i < models.length; i++) {
-    const model = models[i];
+  for (let i = 0; i < ordered.length; i++) {
+    const remaining = deadline - Date.now();
+    if (remaining < 4_000) break;
+    const model = ordered[i];
     attempts += 1;
     try {
-      const result = await callOpenRouter(apiKey, model, messages, options);
+      const result = await callOpenRouter(apiKey, model, messages, {
+        ...options,
+        timeoutMs: Math.min(options.timeoutMs ?? 18_000, remaining),
+      });
       return {
         ...result,
         attempts,
@@ -381,6 +472,7 @@ async function callOpenRouterWithFallback(
       };
     } catch (err) {
       lastErr = err;
+      const typedErr = err as { status?: number; accountWide?: boolean } | null;
       const reason =
         err instanceof Error && err.name === 'AbortError'
           ? 'timeout'
@@ -388,6 +480,9 @@ async function callOpenRouterWithFallback(
           ? err.message
           : 'unknown';
       console.warn(`[ai/fallback] model=${model} failed (${reason})`);
+      if (typedErr?.accountWide) {
+        break;
+      }
     }
   }
 
@@ -440,19 +535,21 @@ app.post('/api/ai/generate', async (req, res) => {
   }
 
   const { textModels } = getActiveModelChains();
+  const orderedTextModels = orderModelsByHealth(textModels);
   const { system, user } = buildGeneratePrompts(validatedReq.value);
 
-  let anyValidationFailure = false;
+  let validationFailures = 0;
+  let rateLimitFailures = 0;
   let lastUpstreamStatus = 503;
   let attempts = 0;
   const deadline = startedAt + 50_000;
 
-  for (let i = 0; i < textModels.length; i++) {
+  for (let i = 0; i < orderedTextModels.length; i++) {
     const remaining = deadline - Date.now();
     if (remaining < 4_000) break;
-    const model = textModels[i];
+    const model = orderedTextModels[i];
     attempts += 1;
-    const perModelTimeout = Math.min(22_000, remaining);
+    const perModelTimeout = Math.min(20_000, remaining);
 
     try {
       const first = await callOpenRouter(
@@ -462,7 +559,7 @@ app.post('/api/ai/generate', async (req, res) => {
           { role: 'system', content: system },
           { role: 'user', content: user },
         ],
-        { temperature: 0.4, timeoutMs: perModelTimeout, maxTokens: 3200, fastReasoning: true }
+        { temperature: 0.4, timeoutMs: perModelTimeout, maxTokens: 8192, fastReasoning: true }
       );
 
       let errors: string[] = [];
@@ -487,10 +584,10 @@ app.post('/api/ai/generate', async (req, res) => {
         errors = [parseErr instanceof Error ? `Invalid JSON: ${parseErr.message}` : 'Output was not valid JSON.'];
       }
 
-      // One silent repair re-call if time remains before trying the next model
-      anyValidationFailure = true;
+      validationFailures += 1;
+      // One silent repair re-call only when plenty of budget remains
       const repairRemaining = deadline - Date.now();
-      if (repairRemaining < 6_000) {
+      if (repairRemaining < 14_000) {
         console.warn(`[ai/generate] model=${model} failed validation (${errors[0]}); skipping repair due to budget`);
         continue;
       }
@@ -503,7 +600,7 @@ app.post('/api/ai/generate', async (req, res) => {
             { role: 'system', content: system },
             { role: 'user', content: repairPrompt },
           ],
-          { temperature: 0.2, timeoutMs: Math.min(18_000, repairRemaining), maxTokens: 3200, fastReasoning: true }
+          { temperature: 0.2, timeoutMs: Math.min(16_000, repairRemaining), maxTokens: 8192, fastReasoning: true }
         );
         const repairedParsed = extractJsonObjectFromText(second.content);
         const repairedCheck = validateGeneratedPaper(repairedParsed, validatedReq.value);
@@ -522,6 +619,11 @@ app.post('/api/ai/generate', async (req, res) => {
         }
         console.warn(`[ai/generate] model=${model} failed validation after repair (${repairedCheck.errors[0]}); trying next model`);
       } catch (repairErr) {
+        const typedErr = repairErr as { status?: number; accountWide?: boolean } | null;
+        if (typedErr?.status === 429) {
+          rateLimitFailures += 1;
+          lastUpstreamStatus = 429;
+        }
         const reason =
           repairErr instanceof Error && repairErr.name === 'AbortError'
             ? 'timeout'
@@ -529,18 +631,23 @@ app.post('/api/ai/generate', async (req, res) => {
             ? repairErr.message
             : 'unknown';
         console.warn(`[ai/generate] model=${model} repair failed (${reason}); trying next model`);
+        if (typedErr?.accountWide) break;
       }
     } catch (err) {
-      const status = (err as { status?: number } | null)?.status;
-      if (status === 429) lastUpstreamStatus = 429;
+      const typedErr = err as { status?: number; accountWide?: boolean } | null;
+      if (typedErr?.status === 429) {
+        rateLimitFailures += 1;
+        lastUpstreamStatus = 429;
+      }
       const isAbort = err instanceof Error && err.name === 'AbortError';
       console.warn(
         `[ai/generate] model=${model} failed (${isAbort ? 'timeout' : err instanceof Error ? err.message : 'unknown'}); trying next model`
       );
+      if (typedErr?.accountWide) break;
     }
   }
 
-  if (anyValidationFailure) {
+  if (validationFailures > 0 && rateLimitFailures < validationFailures) {
     res.status(422).json({
       error: 'generation_failed',
       message: 'Could not format the AI response cleanly. Try fewer questions or tap Try Again.',
@@ -662,17 +769,19 @@ ${instruction.replace(/[\[\]]/g, '')}`;
     return cleaned.length > 0 ? { questions: cleaned } : null;
   };
 
+  const orderedTextModels = orderModelsByHealth(textModels);
   let attempts = 0;
-  let anyParseFailure = false;
+  let parseFailures = 0;
+  let rateLimitFailures = 0;
   let lastUpstreamStatus = 503;
   const deadline = startedAt + 50_000;
 
-  for (let i = 0; i < textModels.length; i++) {
+  for (let i = 0; i < orderedTextModels.length; i++) {
     const remaining = deadline - Date.now();
     if (remaining < 4_000) break;
-    const model = textModels[i];
+    const model = orderedTextModels[i];
     attempts += 1;
-    const perModelTimeout = Math.min(22_000, remaining);
+    const perModelTimeout = Math.min(20_000, remaining);
 
     try {
       const result = await callOpenRouter(
@@ -682,7 +791,7 @@ ${instruction.replace(/[\[\]]/g, '')}`;
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        { temperature: 0.4, timeoutMs: perModelTimeout, maxTokens: 3200, fastReasoning: true }
+        { temperature: 0.4, timeoutMs: perModelTimeout, maxTokens: 8192, fastReasoning: true }
       );
       try {
         const parsed = extractJsonObjectFromText(result.content) as Record<string, unknown>;
@@ -699,24 +808,28 @@ ${instruction.replace(/[\[\]]/g, '')}`;
           });
           return;
         }
-        anyParseFailure = true;
+        parseFailures += 1;
         console.warn(`[ai/prompt] model=${model} returned empty/non-array questions; trying next model`);
       } catch (parseErr) {
-        anyParseFailure = true;
+        parseFailures += 1;
         console.warn(
           `[ai/prompt] model=${model} invalid JSON (${parseErr instanceof Error ? parseErr.message : 'parse error'}, len=${result.content.length}); trying next model`
         );
       }
     } catch (err) {
-      const status = (err as { status?: number } | null)?.status;
-      if (status === 429) lastUpstreamStatus = 429;
+      const typedErr = err as { status?: number; accountWide?: boolean } | null;
+      if (typedErr?.status === 429) {
+        rateLimitFailures += 1;
+        lastUpstreamStatus = 429;
+      }
       console.warn(
         `[ai/prompt] model=${model} failed (${err instanceof Error && err.name === 'AbortError' ? 'timeout' : err instanceof Error ? err.message : 'unknown'}); trying next model`
       );
+      if (typedErr?.accountWide) break;
     }
   }
 
-  if (anyParseFailure) {
+  if (parseFailures > 0 && rateLimitFailures < parseFailures) {
     res.status(422).json({
       error: 'generation_failed',
       message: 'Could not format the AI response cleanly. Try fewer questions or tap Try Again.',
@@ -732,12 +845,13 @@ ${instruction.replace(/[\[\]]/g, '')}`;
   });
 });
 
-app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
+app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => {
   const startedAt = Date.now();
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
   if (!checkAiRateLimit(ip)) {
     res.status(429).json({
       error: 'rate_limited',
+      message: 'Too many photo reads. Please wait a minute and try again.',
       retryable: true,
     });
     return;
@@ -747,6 +861,7 @@ app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
   if (!apiKey) {
     res.status(503).json({
       error: 'ai_not_configured',
+      message: 'Built-in photo reader is not configured yet.',
       retryable: false,
     });
     return;
@@ -756,7 +871,7 @@ app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
   const imageDataUrl = typeof body.imageDataUrl === 'string' ? body.imageDataUrl : '';
   const lang = body.language === 'bn' || body.language === 'ar' || body.language === 'en' ? body.language : 'en';
 
-  const match = imageDataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  const match = imageDataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/);
   if (!match) {
     res.status(400).json({
       error: 'invalid_image',
@@ -766,11 +881,13 @@ app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
     return;
   }
 
-  const decodedBytes = Math.floor((match[2].length * 3) / 4);
+  const cleanBase64 = match[2].replace(/\s+/g, '');
+  const normalizedDataUrl = `data:${match[1]};base64,${cleanBase64}`;
+  const decodedBytes = Math.floor((cleanBase64.length * 3) / 4);
   if (decodedBytes > MAX_OCR_BYTES) {
     res.status(413).json({
       error: 'image_too_large',
-      message: 'Photo must be under 5 MB.',
+      message: 'Photo must be under 5 MB. Try cropping or selecting a smaller image.',
       retryable: false,
     });
     return;
@@ -778,7 +895,7 @@ app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
 
   const { visionModels } = getActiveModelChains();
   const langLabel = lang === 'bn' ? 'Bangla' : lang === 'ar' ? 'Arabic' : 'English';
-  const prompt = `Carefully transcribe all readable text from this single textbook column photo in ${langLabel}. Keep headings, numbers, and any math equations (using $LaTeX$). Output plain text only — no commentary or markdown fences.`;
+  const prompt = `Carefully transcribe all readable text from this textbook or question photo in ${langLabel}. Keep headings, numbers, and any math equations (using $LaTeX$). If the image has no readable text, reply with an empty string. Output plain text only — no commentary, no reasoning, and no markdown fences.`;
 
   try {
     const result = await callOpenRouterWithFallback(
@@ -789,14 +906,14 @@ app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
           role: 'user',
           content: [
             { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: imageDataUrl } },
+            { type: 'image_url', image_url: { url: normalizedDataUrl } },
           ],
         },
       ],
-      { temperature: 0.1, timeoutMs: 45_000 }
+      { temperature: 0.1, timeoutMs: 15_000, maxTokens: 4096, fastReasoning: true, totalBudgetMs: 50_000 }
     );
 
-    const text = result.content.trim();
+    const text = sanitizeOcrOutput(result.content);
     const blurry = isBlurryOCRText(text);
 
     res.json({
@@ -814,6 +931,7 @@ app.post('/api/ai/vision', express.json({ limit: '8mb' }), async (req, res) => {
     console.warn('[ai/vision] All vision models failed:', err instanceof Error ? err.message : 'unknown');
     res.status(status === 429 ? 429 : 503).json({
       error: 'provider_busy',
+      message: 'The free photo reader is busy or slow right now. Please tap Try Again in a moment.',
       retryable: true,
     });
   }

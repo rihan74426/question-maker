@@ -7,6 +7,9 @@ export interface SuggestedModelOption {
 
 export const DEFAULT_TEXT_FALLBACK_MODELS: string[] = [
   'prime-intellect/intellect-4:free',
+  'particle-ai/particle-1:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'recursive/flint-v1.1:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'liquid/lfm-3-1.7b:free',
   'openrouter/free',
@@ -17,23 +20,50 @@ export const DEFAULT_TEXT_FALLBACK_MODELS: string[] = [
 ];
 
 export const DEFAULT_VISION_FALLBACK_MODELS: string[] = [
+  'particle-ai/particle-1:free',
+  'openrouter/free',
+  'google/gemma-4-26b-a4b-it:free',
+  'google/gemma-4-31b-it:free',
   'nvidia/nemotron-3.5-super-vl:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-  'openrouter/free',
 ];
 
 export const SUGGESTED_FREE_MODELS: SuggestedModelOption[] = [
   {
+    id: 'particle-ai/particle-1:free',
+    label: 'Particle 1',
+    role: 'both',
+    note: 'Fast reliable free text & vision/OCR model (live-verified)',
+  },
+  {
+    id: 'google/gemma-4-26b-a4b-it:free',
+    label: 'Gemma 4 26B A4B IT',
+    role: 'both',
+    note: 'Fast multilingual text & vision/OCR MoE model',
+  },
+  {
+    id: 'prime-intellect/intellect-4:free',
+    label: 'Intellect 4',
+    role: 'text',
+    note: 'Strong primary model for Bangla/English MCQ, CQ & math',
+  },
+  {
+    id: 'recursive/flint-v1.1:free',
+    label: 'Flint v1.1',
+    role: 'text',
+    note: 'Independent fast free text fallback model',
+  },
+  {
     id: 'nvidia/nemotron-3.5-lightning:free',
     label: 'Nemotron 3.5 Lightning',
     role: 'text',
-    note: 'Ultra-fast structured JSON generation (recommended primary)',
+    note: 'Fast structured JSON generation fallback',
   },
   {
     id: 'google/gemma-4-31b-it:free',
     label: 'Gemma 4 31B IT',
-    role: 'text',
-    note: 'Fast multilingual Bangla/English/Arabic instruction model',
+    role: 'both',
+    note: 'Multilingual Bangla/English/Arabic text & vision model',
   },
   {
     id: 'nvidia/nemotron-3-ultra-550b-a55b:free',
@@ -51,19 +81,13 @@ export const SUGGESTED_FREE_MODELS: SuggestedModelOption[] = [
     id: 'nvidia/nemotron-3.5-super-vl:free',
     label: 'Nemotron 3.5 Super VL',
     role: 'vision',
-    note: 'Primary for textbook photo OCR & visual extraction',
+    note: 'Vision fallback for textbook photo OCR & visual extraction',
   },
   {
     id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     label: 'Nemotron 3 Nano Omni 30B',
     role: 'both',
     note: 'Reasoning & multimodal backup model',
-  },
-  {
-    id: 'prime-intellect/intellect-4:free',
-    label: 'Intellect 4',
-    role: 'text',
-    note: 'Capable reasoning fallback for exam stems & math',
   },
   {
     id: 'liquid/lfm-3-1.7b:free',

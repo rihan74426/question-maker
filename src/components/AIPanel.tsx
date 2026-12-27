@@ -8,6 +8,7 @@ import {
   generateQuestionsJSON,
 } from '../ai/client';
 import { getProviderInfo } from '../ai/providers';
+import { validateAndDownscaleOCRImage } from '../utils/image';
 import { STRINGS } from '../i18n/strings';
 
 interface AIPanelProps {
@@ -113,22 +114,19 @@ export default function AIPanel({
     }
   };
 
-  const handlePhotoUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setError('Please select a JPEG, PNG, or WebP image file.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPhotoDataUrl(String(reader.result ?? ''));
-      setExtractedText('');
-      setError(null);
-      setErrorNeedsKey(false);
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    setError(null);
+    setErrorNeedsKey(false);
+    setExtractedText('');
+    try {
+      const processed = await validateAndDownscaleOCRImage(file);
+      setPhotoDataUrl(processed.dataUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Please select a JPEG, PNG, or WebP image file.');
+    }
   };
 
   const handleReadPhoto = async () => {

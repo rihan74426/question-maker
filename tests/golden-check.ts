@@ -344,9 +344,20 @@ assert.equal(
   }
   assert.equal(
     DEFAULT_VISION_FALLBACK_MODELS[0],
-    'nvidia/nemotron-3.5-super-vl:free',
-    'Vision fallback chain should start with Nemotron 3.5 Super VL'
+    'particle-ai/particle-1:free',
+    'Vision fallback chain should start with fast live-verified Particle 1'
   );
+  for (const slug of [
+    'nvidia/nemotron-3.5-super-vl:free',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    'openrouter/free',
+  ]) {
+    assert.equal(
+      DEFAULT_VISION_FALLBACK_MODELS.includes(slug),
+      true,
+      `Vision fallback chain must include ${slug}`
+    );
+  }
   assert.equal(isValidModelSlug('nvidia/nemotron-3-ultra-550b-a55b:free'), true);
   assert.equal(isValidModelSlug('bad model with spaces'), false);
   assert.equal(isValidModelSlug('../etc/passwd'), false);

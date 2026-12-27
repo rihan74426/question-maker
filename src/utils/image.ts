@@ -7,12 +7,27 @@ export interface DownscaledImageResult {
   mimeType: string;
 }
 
+const OCR_TARGET_MAX_EDGE_PX = 1400;
+const OCR_COMPRESS_THRESHOLD_BYTES = 450 * 1024;
+
+function resolveImageMime(file: File): string | null {
+  const lowerType = (file.type || '').toLowerCase();
+  if (lowerType === 'image/jpg') return 'image/jpeg';
+  if (ALLOWED_OCR_MIMES.has(lowerType)) return lowerType;
+  const lowerName = (file.name || '').toLowerCase();
+  if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'image/jpeg';
+  if (lowerName.endsWith('.png')) return 'image/png';
+  if (lowerName.endsWith('.webp')) return 'image/webp';
+  return null;
+}
+
 /**
- * Validates JPEG/PNG/WebP under 5 MB and downscales client-side to a max 2000px edge
- * before sending to /api/ai/vision so low-end phones upload quickly.
+ * Validates JPEG/PNG/WebP under 5 MB and downscales/compresses client-side to a crisp
+ * JPEG (max 1400px edge) before sending to /api/ai/vision so free vision models respond fast.
  */
 export async function validateAndDownscaleOCRImage(file: File): Promise<DownscaledImageResult> {
-  if (!ALLOWED_OCR_MIMES.has(file.type)) {
+  const detectedMime = resolveImageMime(file);
+  if (!detectedMime) {
     throw new Error('Please choose a JPEG, PNG, or WebP photo.');
   }
   if (file.size > MAX_OCR_BYTES) {
@@ -33,19 +48,28 @@ export async function validateAndDownscaleOCRImage(file: File): Promise<Downscal
     el.src = rawDataUrl;
   });
 
-  const maxSide = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
-  if (maxSide <= MAX_OCR_EDGE_PX) {
+  const naturalW = img.naturalWidth || img.width;
+  const naturalH = img.naturalHeight || img.height;
+  const maxSide = Math.max(naturalW, naturalH);
+  const effectiveMaxEdge = Math.min(MAX_OCR_EDGE_PX, OCR_TARGET_MAX_EDGE_PX);
+
+  // Skip re-encoding only when already small enough and already JPEG/WebP
+  if (
+    maxSide <= effectiveMaxEdge &&
+    file.size <= OCR_COMPRESS_THRESHOLD_BYTES &&
+    (detectedMime === 'image/jpeg' || detectedMime === 'image/webp')
+  ) {
     return {
       dataUrl: rawDataUrl,
-      width: img.naturalWidth || img.width,
-      height: img.naturalHeight || img.height,
-      mimeType: file.type,
+      width: naturalW,
+      height: naturalH,
+      mimeType: detectedMime,
     };
   }
 
-  const scale = MAX_OCR_EDGE_PX / maxSide;
-  const targetW = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
-  const targetH = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+  const scale = maxSide > effectiveMaxEdge ? effectiveMaxEdge / maxSide : 1;
+  const targetW = Math.max(1, Math.round(naturalW * scale));
+  const targetH = Math.max(1, Math.round(naturalH * scale));
 
   const canvas = document.createElement('canvas');
   canvas.width = targetW;
@@ -54,21 +78,22 @@ export async function validateAndDownscaleOCRImage(file: File): Promise<Downscal
   if (!ctx) {
     return {
       dataUrl: rawDataUrl,
-      width: img.naturalWidth || img.width,
-      height: img.naturalHeight || img.height,
-      mimeType: file.type,
+      width: naturalW,
+      height: naturalH,
+      mimeType: detectedMime,
     };
   }
+  // Fill white behind transparent PNGs/WebPs so black text stays crisp after JPEG conversion
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, targetW, targetH);
   ctx.drawImage(img, 0, 0, targetW, targetH);
 
-  const outMime = file.type === 'image/png' ? 'image/png' : file.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
-  const quality = outMime === 'image/png' ? undefined : 0.86;
-  const downscaledUrl = canvas.toDataURL(outMime, quality);
+  const downscaledUrl = canvas.toDataURL('image/jpeg', 0.82);
 
   return {
     dataUrl: downscaledUrl,
     width: targetW,
     height: targetH,
-    mimeType: outMime,
+    mimeType: 'image/jpeg',
   };
 }

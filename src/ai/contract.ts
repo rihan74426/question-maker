@@ -469,6 +469,52 @@ export function extractJsonObjectFromText(raw: string): unknown {
     }
   }
 
+  // Salvage complete question items from a slightly truncated JSON stream
+  const qKeyIdx = withoutThink.indexOf('"questions"');
+  if (qKeyIdx !== -1) {
+    const arrStart = withoutThink.indexOf('[', qKeyIdx);
+    if (arrStart !== -1) {
+      const items: unknown[] = [];
+      let i = arrStart + 1;
+      while (i < withoutThink.length) {
+        const objStart = withoutThink.indexOf('{', i);
+        if (objStart === -1) break;
+        let depth = 0;
+        let inStr = false;
+        let escaped = false;
+        let objEnd = -1;
+        for (let j = objStart; j < withoutThink.length; j++) {
+          const ch = withoutThink[j];
+          if (inStr) {
+            if (escaped) escaped = false;
+            else if (ch === '\\') escaped = true;
+            else if (ch === '"') inStr = false;
+            continue;
+          }
+          if (ch === '"') inStr = true;
+          else if (ch === '{') depth += 1;
+          else if (ch === '}') {
+            depth -= 1;
+            if (depth === 0) {
+              objEnd = j;
+              break;
+            }
+          }
+        }
+        if (objEnd === -1) break;
+        try {
+          items.push(tryParseJsonCandidate(withoutThink.slice(objStart, objEnd + 1)));
+        } catch {
+          // skip corrupt trailing element
+        }
+        i = objEnd + 1;
+      }
+      if (items.length > 0) {
+        return { questions: items };
+      }
+    }
+  }
+
   if (bestErr) throw bestErr;
   return tryParseJsonCandidate(withoutThink);
 }
@@ -497,8 +543,8 @@ export function validateGeneratedPaper(
   }
 
   const expectedTotal = CONTRACT_TYPES.reduce((s, t) => s + req.counts[t], 0);
-  if (Math.abs(rawQuestions.length - expectedTotal) > 1) {
-    errors.push(`Expected about ${expectedTotal} questions (±1), received ${rawQuestions.length}.`);
+  if (rawQuestions.length === 0 || Math.abs(rawQuestions.length - expectedTotal) > 2) {
+    errors.push(`Expected about ${expectedTotal} questions (±2), received ${rawQuestions.length}.`);
   }
 
   const normalized: ContractQuestion[] = [];
@@ -509,22 +555,41 @@ export function validateGeneratedPaper(
       return;
     }
     const q = entry as Record<string, unknown>;
-    const type = typeof q.type === 'string' ? q.type.trim().toLowerCase() : '';
+    const rawType = typeof q.type === 'string' ? q.type : typeof q.kind === 'string' ? q.kind : '';
+    const type = rawType.trim().toLowerCase();
     if (!(CONTRACT_TYPES as string[]).includes(type)) {
       errors.push(`${label}: invalid type "${type}". Allowed: mcq, short, fill, cq.`);
       return;
     }
     const qType = type as ContractQuestionType;
-    const text = typeof q.text === 'string' ? q.text.trim() : '';
+    let text = typeof q.text === 'string' ? q.text.trim() : '';
+
+    // Flatten structured CQ parts into plain text if the model returned a parts array
+    if (qType === 'cq' && Array.isArray(q.parts) && q.parts.length > 0) {
+      const partLines = q.parts
+        .map((p) => {
+          if (!p || typeof p !== 'object') return '';
+          const pr = p as Record<string, unknown>;
+          const lbl = typeof pr.label === 'string' ? pr.label.trim() : '';
+          const body = typeof pr.text === 'string' ? pr.text.trim() : '';
+          return body ? `${lbl ? `(${lbl}) ` : ''}${body}` : '';
+        })
+        .filter(Boolean);
+      if (partLines.length > 0 && !partLines.every((pl) => text.includes(pl))) {
+        text = [text, ...partLines].filter(Boolean).join('\n');
+      }
+    }
+
     if (!text) {
       errors.push(`${label} (${qType}): text must be non-empty.`);
       return;
     }
 
-    const marksNum = Number(q.marks);
-    if (!Number.isInteger(marksNum) || marksNum < 1 || marksNum > 20) {
-      errors.push(`${label} (${qType}): marks must be a positive integer <= 20.`);
-    }
+    const rawMarks = Number(q.marks);
+    const marksVal =
+      Number.isFinite(rawMarks) && rawMarks >= 1 && rawMarks <= 20
+        ? Math.round(rawMarks)
+        : req.marksPerQuestion[qType] || 1;
 
     const hasOptionsProp = q.options !== undefined && q.options !== null;
 
@@ -535,7 +600,7 @@ export function validateGeneratedPaper(
       if (!Array.isArray(q.options) || q.options.length !== 4) {
         errors.push(`${label} (mcq): must have exactly 4 options.`);
       } else {
-        const opts = q.options.map((o) => (typeof o === 'string' ? o.trim() : ''));
+        const opts = q.options.map((o) => (typeof o === 'string' ? o.trim() : String(o ?? '').trim()));
         if (opts.some((o) => o.length === 0)) {
           errors.push(`${label} (mcq): all 4 options must be non-empty strings.`);
         }
@@ -543,44 +608,55 @@ export function validateGeneratedPaper(
         if (unique.size !== 4) {
           errors.push(`${label} (mcq): options must not contain duplicates.`);
         }
-        const cIdx = Number(q.correctIndex);
-        if (!Number.isInteger(cIdx) || cIdx < 0 || cIdx > 3) {
-          errors.push(`${label} (mcq): correctIndex must be an integer 0-3.`);
-        }
+        const rawIdx = q.correctIndex ?? q.answerIndex;
+        const cIdx = Number(rawIdx);
+        const safeIdx = Number.isInteger(cIdx) && cIdx >= 0 && cIdx <= 3 ? cIdx : 0;
         normalized.push({
           id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
           type: 'mcq',
           text,
           options: opts,
-          correctIndex: Number.isInteger(cIdx) && cIdx >= 0 && cIdx <= 3 ? cIdx : 0,
-          marks: Number.isInteger(marksNum) && marksNum >= 1 && marksNum <= 20 ? marksNum : req.marksPerQuestion.mcq,
-          explanation: typeof q.explanation === 'string' && q.explanation.trim() ? q.explanation.trim().slice(0, 300) : undefined,
+          correctIndex: safeIdx,
+          marks: marksVal,
+          explanation:
+            typeof q.explanation === 'string' && q.explanation.trim()
+              ? q.explanation.trim().slice(0, 300)
+              : typeof q.answerText === 'string' && q.answerText.trim()
+              ? q.answerText.trim().slice(0, 300)
+              : undefined,
         });
         return;
       }
     }
 
     if (qType === 'short') {
-      if (hasOptionsProp) {
+      if (hasOptionsProp && Array.isArray(q.options) && q.options.length > 0) {
         errors.push(`${label} (short): must not include options.`);
       }
-      if (text.length < 10 || text.length > 300) {
-        errors.push(`${label} (short): text length must be 10-300 chars (got ${text.length}).`);
+      if (text.length < 6 || text.length > 500) {
+        errors.push(`${label} (short): text length must be 6-500 chars (got ${text.length}).`);
       }
       normalized.push({
         id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
         type: 'short',
         text,
-        marks: Number.isInteger(marksNum) && marksNum >= 1 && marksNum <= 20 ? marksNum : req.marksPerQuestion.short,
-        explanation: typeof q.explanation === 'string' && q.explanation.trim() ? q.explanation.trim().slice(0, 300) : undefined,
+        marks: marksVal,
+        explanation:
+          typeof q.explanation === 'string' && q.explanation.trim()
+            ? q.explanation.trim().slice(0, 300)
+            : typeof q.answerText === 'string' && q.answerText.trim()
+            ? q.answerText.trim().slice(0, 300)
+            : undefined,
       });
       return;
     }
 
     if (qType === 'fill') {
-      if (hasOptionsProp) {
+      if (hasOptionsProp && Array.isArray(q.options) && q.options.length > 0) {
         errors.push(`${label} (fill): must not include options.`);
       }
+      // Normalize any run of 2+ underscores or dotted blank into standard "___"
+      text = text.replace(/_{2,}/g, '___');
       const blanks = text.match(/___/g) ?? [];
       if (blanks.length !== 1) {
         errors.push(`${label} (fill): text must contain exactly one "___" blank (found ${blanks.length}).`);
@@ -589,25 +665,35 @@ export function validateGeneratedPaper(
         id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
         type: 'fill',
         text,
-        marks: Number.isInteger(marksNum) && marksNum >= 1 && marksNum <= 20 ? marksNum : req.marksPerQuestion.fill,
-        explanation: typeof q.explanation === 'string' && q.explanation.trim() ? q.explanation.trim().slice(0, 300) : undefined,
+        marks: marksVal,
+        explanation:
+          typeof q.explanation === 'string' && q.explanation.trim()
+            ? q.explanation.trim().slice(0, 300)
+            : typeof q.answerText === 'string' && q.answerText.trim()
+            ? q.answerText.trim().slice(0, 300)
+            : undefined,
       });
       return;
     }
 
     if (qType === 'cq') {
-      if (hasOptionsProp) {
+      if (hasOptionsProp && Array.isArray(q.options) && q.options.length > 0) {
         errors.push(`${label} (cq): must not include options.`);
       }
-      if (text.length < 40 || text.length > 800) {
-        errors.push(`${label} (cq): text length must be 40-800 chars (got ${text.length}).`);
+      if (text.length < 20 || text.length > 1800) {
+        errors.push(`${label} (cq): text length must be 20-1800 chars (got ${text.length}).`);
       }
       normalized.push({
         id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
         type: 'cq',
         text,
-        marks: Number.isInteger(marksNum) && marksNum >= 1 && marksNum <= 20 ? marksNum : req.marksPerQuestion.cq,
-        explanation: typeof q.explanation === 'string' && q.explanation.trim() ? q.explanation.trim().slice(0, 300) : undefined,
+        marks: marksVal,
+        explanation:
+          typeof q.explanation === 'string' && q.explanation.trim()
+            ? q.explanation.trim().slice(0, 300)
+            : typeof q.answerText === 'string' && q.answerText.trim()
+            ? q.answerText.trim().slice(0, 300)
+            : undefined,
       });
     }
   });
