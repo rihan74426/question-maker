@@ -231,6 +231,8 @@ export default function PaperEditorWorkspace({
 }: PaperEditorWorkspaceProps) {
   const s = STRINGS[uiLang];
   const [paneMode, setPaneMode] = useState<'split' | 'edit' | 'preview'>('split');
+  const [headerOpen, setHeaderOpen] = useState(false);
+  const [confirmDeletePaper, setConfirmDeletePaper] = useState(false);
   const [showPaperSettings, setShowPaperSettings] = useState(false);
   const [showInlineAnswers, setShowInlineAnswers] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
@@ -253,6 +255,7 @@ export default function PaperEditorWorkspace({
   const importRef = useRef<HTMLInputElement>(null);
   const leftColumnRef = useRef<HTMLElement>(null);
   const lastEditableRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const pendingSubFocusIdRef = useRef<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const voiceSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
 
@@ -314,7 +317,9 @@ export default function PaperEditorWorkspace({
 
     if (paneMode === 'preview') setPaneMode('split');
 
-    if (target.kind !== 'header') {
+    if (target.kind === 'header') {
+      setHeaderOpen(true);
+    } else {
       setFocusedQId(target.questionId);
       setCollapsedIds((prev) => {
         if (!prev.has(target.questionId)) return prev;
@@ -919,6 +924,24 @@ export default function PaperEditorWorkspace({
             <Check className="h-3 w-3" />
             {uiLang === 'bn' ? 'অটো-সেভড' : uiLang === 'ar' ? 'حفظ تلقائي' : 'Auto-saved'}
           </span>
+          {/* Mobile Edit / Preview toggle */}
+          <div className="flex items-center gap-0.5 rounded-lg bg-[#EEF1F5] p-0.5 lg:hidden">
+            {(['edit', 'preview'] as const).map((m) => {
+              const isActive = paneMode === 'preview' ? m === 'preview' : m === 'edit';
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setPaneMode(m)}
+                  className={`min-h-[34px] rounded-md px-3 py-1 text-xs font-medium ${
+                    isActive ? 'bg-white text-[#17202A] shadow-xs' : 'text-[#5B6575]'
+                  }`}
+                >
+                  {m === 'edit' ? s.edit : s.preview}
+                </button>
+              );
+            })}
+          </div>
           <div className="hidden items-center gap-0.5 rounded-lg bg-[#EEF1F5] p-0.5 lg:flex">
             {(['edit', 'split', 'preview'] as const).map((m) => (
               <button
@@ -990,7 +1013,31 @@ export default function PaperEditorWorkspace({
               / {toLocalDigits(activePaper.fullMarks, activePaper.settings.paperLang)}
             </span>
             {hasMarksMismatch && (
-              <span className="font-medium text-[#B45309]">· {s.marksMismatch}</span>
+              <>
+                <span className="font-medium text-[#B45309]">· {s.marksMismatch}</span>
+                {totalMarks > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdatePaper({
+                        ...activePaper,
+                        fullMarks: totalMarks,
+                        updatedAt: new Date().toISOString(),
+                      });
+                      flash(
+                        uiLang === 'bn'
+                          ? `পূর্ণমান ${toLocalDigits(totalMarks, activePaper.settings.paperLang)} করা হয়েছে।`
+                          : `Full marks updated to ${totalMarks}.`
+                      );
+                    }}
+                    className="rounded border border-[#D97706]/40 bg-[#FFFBEB] px-1.5 py-0.5 text-[11px] font-medium text-[#92400E] hover:opacity-90"
+                  >
+                    {uiLang === 'bn'
+                      ? `পূর্ণমান ${toLocalDigits(totalMarks, activePaper.settings.paperLang)} করুন`
+                      : `Set ${totalMarks}`}
+                  </button>
+                )}
+              </>
             )}
             <span className="text-[#94A3B8]">·</span>
             <button
@@ -1260,28 +1307,32 @@ export default function PaperEditorWorkspace({
 
             <label className="space-y-1">
               <span className="font-medium text-[#475569]">
-                Font ({activePaper.settings.fontSizePt}pt) · Margin ({activePaper.settings.marginMm}mm)
+                Font ({activePaper.settings.fontSizePt}pt)
               </span>
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="range"
-                  min={8.5}
-                  max={14}
-                  step={0.5}
-                  value={activePaper.settings.fontSizePt}
-                  onChange={(e) => updateSettings({ fontSizePt: Number(e.target.value) })}
-                  className="w-full accent-[#0F5E4D]"
-                />
-                <input
-                  type="range"
-                  min={6}
-                  max={25}
-                  step={1}
-                  value={activePaper.settings.marginMm}
-                  onChange={(e) => updateSettings({ marginMm: Number(e.target.value) })}
-                  className="w-full accent-[#0F5E4D]"
-                />
-              </div>
+              <input
+                type="range"
+                min={8.5}
+                max={14}
+                step={0.5}
+                value={activePaper.settings.fontSizePt}
+                onChange={(e) => updateSettings({ fontSizePt: Number(e.target.value) })}
+                className="mt-2 w-full accent-[#0F5E4D]"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium text-[#475569]">
+                Margin ({activePaper.settings.marginMm}mm)
+              </span>
+              <input
+                type="range"
+                min={6}
+                max={25}
+                step={1}
+                value={activePaper.settings.marginMm}
+                onChange={(e) => updateSettings({ marginMm: Number(e.target.value) })}
+                className="mt-2 w-full accent-[#0F5E4D]"
+              />
             </label>
           </div>
 
@@ -1377,14 +1428,39 @@ export default function PaperEditorWorkspace({
               Answer key page
             </label>
             {papers.length > 1 && (
-              <button
-                type="button"
-                onClick={() => onDeletePaper(activePaper.id)}
-                className="ms-auto inline-flex items-center gap-1 font-medium text-[#B91C1C] hover:underline"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete paper
-              </button>
+              confirmDeletePaper ? (
+                <div className="ms-auto inline-flex items-center gap-1.5 rounded-md border border-[#DC2626]/30 bg-[#FEF2F2] px-2 py-1 text-[11px]">
+                  <span className="font-medium text-[#991B1B]">
+                    {uiLang === 'bn' ? 'মুছে ফেলবেন?' : uiLang === 'ar' ? 'حذف الورقة؟' : 'Delete paper?'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeletePaper(false);
+                      onDeletePaper(activePaper.id);
+                    }}
+                    className="rounded bg-[#B91C1C] px-2 py-0.5 font-semibold text-white"
+                  >
+                    {uiLang === 'bn' ? 'হ্যাঁ' : uiLang === 'ar' ? 'نعم' : 'Yes'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeletePaper(false)}
+                    className="rounded border border-[#DCE1E8] bg-white px-2 py-0.5 text-[#475569]"
+                  >
+                    {uiLang === 'bn' ? 'না' : uiLang === 'ar' ? 'لا' : 'No'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeletePaper(true)}
+                  className="ms-auto inline-flex items-center gap-1 font-medium text-[#B91C1C] hover:underline"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete paper
+                </button>
+              )
             )}
           </div>
         </div>
@@ -1507,127 +1583,150 @@ export default function PaperEditorWorkspace({
               )}
             </div>
 
-            {/* Header Info Card */}
-            <div className="rounded-xl border border-[#DCE1E8] bg-white p-3.5">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <input
-                  type="text"
-                  data-origin-key="header:schoolName"
-                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'schoolName' })}
-                  value={activePaper.schoolName}
-                  onChange={(e) =>
-                    onUpdatePaper({ ...activePaper, schoolName: e.target.value })
-                  }
-                  placeholder="School / Madrasa Name"
-                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-sm font-medium focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
-                />
-                <input
-                  type="text"
-                  dir="auto"
-                  data-origin-key="header:schoolNameAlt"
-                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'schoolNameAlt' })}
-                  value={activePaper.schoolNameAlt ?? ''}
-                  onChange={(e) =>
-                    onUpdatePaper({ ...activePaper, schoolNameAlt: e.target.value })
-                  }
-                  placeholder="Arabic / Secondary Name (e.g. اسم المدرسة)"
-                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
-                />
-                <input
-                  type="text"
-                  data-origin-key="header:examTitle"
-                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'examTitle' })}
-                  value={activePaper.examTitle}
-                  onChange={(e) =>
-                    onUpdatePaper({ ...activePaper, examTitle: e.target.value })
-                  }
-                  placeholder="Exam Title (e.g. ২য় সাময়িক পরীক্ষা’২৩)"
-                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
-                />
-                <input
-                  type="text"
-                  data-origin-key="header:schoolAddress"
-                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'schoolAddress' })}
-                  value={activePaper.schoolAddress}
-                  onChange={(e) =>
-                    onUpdatePaper({ ...activePaper, schoolAddress: e.target.value })
-                  }
-                  placeholder="Address (optional)"
-                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
-                />
-                <input
-                  type="text"
-                  data-origin-key="header:className"
-                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'className' })}
-                  value={activePaper.className}
-                  onChange={(e) =>
-                    onUpdatePaper({ ...activePaper, className: e.target.value })
-                  }
-                  placeholder="Class"
-                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
-                />
-                <input
-                  type="text"
-                  data-origin-key="header:subject"
-                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'subject' })}
-                  value={activePaper.subject}
-                  onChange={(e) =>
-                    onUpdatePaper({ ...activePaper, subject: e.target.value })
-                  }
-                  placeholder="Subject"
-                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
-                />
-                <input
-                  type="text"
-                  data-origin-key="header:duration"
-                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'duration' })}
-                  value={activePaper.duration}
-                  onChange={(e) =>
-                    onUpdatePaper({ ...activePaper, duration: e.target.value })
-                  }
-                  placeholder="Time / Duration"
-                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
-                />
-                <div className="flex items-center gap-2">
+            {/* Collapsible Header Info Card */}
+            <div className="overflow-hidden rounded-xl border border-[#DCE1E8] bg-white">
+              <button
+                type="button"
+                onClick={() => setHeaderOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-start transition-colors hover:bg-[#FAFBFD]"
+              >
+                <div className="min-w-0">
+                  <span className="text-xs font-semibold text-[#17202A]">
+                    {uiLang === 'bn' ? 'শিরোনাম ও পরীক্ষার তথ্য' : uiLang === 'ar' ? 'ترويسة ومعلومات الاختبار' : 'Header & Exam Info'}
+                  </span>
+                  <span className="ms-2 truncate text-[11px] text-[#64748B]">
+                    {[activePaper.className, activePaper.subject, activePaper.examTitle]
+                      .filter(Boolean)
+                      .join(' · ') || '—'}
+                  </span>
+                </div>
+                {headerOpen ? (
+                  <ChevronDown className="h-4 w-4 shrink-0 text-[#5B6575]" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 shrink-0 text-[#5B6575]" />
+                )}
+              </button>
+              {headerOpen && (
+                <div className="grid grid-cols-1 gap-2 border-t border-[#EEF1F5] p-3.5 sm:grid-cols-2">
                   <input
-                    type="number"
-                    min={0}
-                    data-origin-key="header:fullMarks"
-                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'fullMarks' })}
-                    value={activePaper.fullMarks}
+                    type="text"
+                    data-origin-key="header:schoolName"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'schoolName' })}
+                    value={activePaper.schoolName}
                     onChange={(e) =>
-                      onUpdatePaper({
-                        ...activePaper,
-                        fullMarks: Math.max(0, Number(e.target.value) || 0),
-                      })
+                      onUpdatePaper({ ...activePaper, schoolName: e.target.value })
                     }
-                    placeholder="Full Marks"
-                    className="w-full rounded-lg border border-[#DCE1E8] px-3 py-1.5 font-mono text-xs focus:border-[#0F5E4D] focus:outline-none"
+                    placeholder="School / Madrasa Name"
+                    className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-sm font-medium focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
                   />
                   <input
                     type="text"
-                    data-origin-key="header:paperCode"
-                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'paperCode' })}
-                    value={activePaper.paperCode}
+                    dir="auto"
+                    data-origin-key="header:schoolNameAlt"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'schoolNameAlt' })}
+                    value={activePaper.schoolNameAlt ?? ''}
                     onChange={(e) =>
-                      onUpdatePaper({ ...activePaper, paperCode: e.target.value })
+                      onUpdatePaper({ ...activePaper, schoolNameAlt: e.target.value })
                     }
-                    placeholder="Set"
-                    className="w-24 rounded-lg border border-[#DCE1E8] px-2.5 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                    placeholder="Arabic / Secondary Name (e.g. اسم المدرسة)"
+                    className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
+                  />
+                  <input
+                    type="text"
+                    data-origin-key="header:examTitle"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'examTitle' })}
+                    value={activePaper.examTitle}
+                    onChange={(e) =>
+                      onUpdatePaper({ ...activePaper, examTitle: e.target.value })
+                    }
+                    placeholder="Exam Title"
+                    className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    data-origin-key="header:schoolAddress"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'schoolAddress' })}
+                    value={activePaper.schoolAddress}
+                    onChange={(e) =>
+                      onUpdatePaper({ ...activePaper, schoolAddress: e.target.value })
+                    }
+                    placeholder="Address (optional)"
+                    className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    data-origin-key="header:className"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'className' })}
+                    value={activePaper.className}
+                    onChange={(e) =>
+                      onUpdatePaper({ ...activePaper, className: e.target.value })
+                    }
+                    placeholder="Class"
+                    className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    data-origin-key="header:subject"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'subject' })}
+                    value={activePaper.subject}
+                    onChange={(e) =>
+                      onUpdatePaper({ ...activePaper, subject: e.target.value })
+                    }
+                    placeholder="Subject"
+                    className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    data-origin-key="header:duration"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'duration' })}
+                    value={activePaper.duration}
+                    onChange={(e) =>
+                      onUpdatePaper({ ...activePaper, duration: e.target.value })
+                    }
+                    placeholder="Time / Duration"
+                    className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      data-origin-key="header:fullMarks"
+                      onFocus={() => setSelectedTarget({ kind: 'header', field: 'fullMarks' })}
+                      value={activePaper.fullMarks}
+                      onChange={(e) =>
+                        onUpdatePaper({
+                          ...activePaper,
+                          fullMarks: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      placeholder="Full Marks"
+                      className="w-full rounded-lg border border-[#DCE1E8] px-3 py-1.5 font-mono text-xs focus:border-[#0F5E4D] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      data-origin-key="header:paperCode"
+                      onFocus={() => setSelectedTarget({ kind: 'header', field: 'paperCode' })}
+                      value={activePaper.paperCode}
+                      onChange={(e) =>
+                        onUpdatePaper({ ...activePaper, paperCode: e.target.value })
+                      }
+                      placeholder="Set"
+                      className="w-24 rounded-lg border border-[#DCE1E8] px-2.5 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    data-origin-key="header:instructions"
+                    onFocus={() => setSelectedTarget({ kind: 'header', field: 'instructions' })}
+                    value={activePaper.instructions}
+                    onChange={(e) =>
+                      onUpdatePaper({ ...activePaper, instructions: e.target.value })
+                    }
+                    placeholder="Instructions (optional)..."
+                    className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
                   />
                 </div>
-                <input
-                  type="text"
-                  data-origin-key="header:instructions"
-                  onFocus={() => setSelectedTarget({ kind: 'header', field: 'instructions' })}
-                  value={activePaper.instructions}
-                  onChange={(e) =>
-                    onUpdatePaper({ ...activePaper, instructions: e.target.value })
-                  }
-                  placeholder="Instructions (optional)..."
-                  className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
-                />
-              </div>
+              )}
             </div>
 
             {/* Math Symbol Bar & Arabic Harakat Bar */}
@@ -1825,6 +1924,14 @@ export default function PaperEditorWorkspace({
                         <span className="shrink-0 font-semibold text-[#17202A]">
                           {getKindLabel(q.kind, uiLang)}
                         </span>
+                        {q.kind === 'mcq' &&
+                          (typeof q.answerIndex !== 'number' ||
+                            q.answerIndex < 0 ||
+                            q.answerIndex >= (q.options?.length ?? 0)) && (
+                            <span className="shrink-0 text-[11px] font-medium text-[#92400E]">
+                              · {uiLang === 'bn' ? 'উত্তর বাছুন' : 'Pick answer'}
+                            </span>
+                          )}
                         {isCollapsed && (
                           <span className="truncate text-[#64748B]">
                             — {q.passageTitle || q.text || '(empty)'}
@@ -1967,7 +2074,7 @@ export default function PaperEditorWorkspace({
 
                         <textarea
                           rows={q.kind === 'section' || q.kind === 'grid' || q.kind === 'drawing' ? 1 : 2}
-                          dir={activePaper.settings.paperLang === 'ar' ? 'rtl' : 'ltr'}
+                          dir={(q.lang ?? activePaper.settings.paperLang) === 'ar' ? 'rtl' : 'ltr'}
                           data-origin-key={`q:${q.id}`}
                           onFocus={() =>
                             setSelectedTarget({
@@ -2074,7 +2181,7 @@ export default function PaperEditorWorkspace({
                                     />
                                     <input
                                       type="text"
-                                      dir={activePaper.settings.paperLang === 'ar' ? 'rtl' : 'ltr'}
+                                      dir={(q.lang ?? activePaper.settings.paperLang) === 'ar' ? 'rtl' : 'ltr'}
                                       value={opt}
                                       onChange={(e) => {
                                         const opts = [...(q.options ?? [])];
@@ -2236,12 +2343,28 @@ export default function PaperEditorWorkspace({
                                   </span>
                                   <input
                                     type="text"
-                                    dir="auto"
+                                    dir={(q.lang ?? activePaper.settings.paperLang) === 'ar' ? 'rtl' : 'ltr'}
+                                    ref={(el) => {
+                                      if (el && pendingSubFocusIdRef.current === item.id) {
+                                        pendingSubFocusIdRef.current = null;
+                                        el.focus();
+                                      }
+                                    }}
                                     value={item.text}
                                     onChange={(e) => {
                                       const nextItems = [...(q.subItems || [])];
                                       nextItems[sIdx] = { ...item, text: e.target.value };
                                       updateQuestion(q.id, { ...q, subItems: nextItems });
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' && !e.shiftKey) {
+                                        e.preventDefault();
+                                        const newId = createId('si');
+                                        pendingSubFocusIdRef.current = newId;
+                                        const nextItems = [...(q.subItems || [])];
+                                        nextItems.splice(sIdx + 1, 0, { id: newId, text: '' });
+                                        updateQuestion(q.id, { ...q, subItems: nextItems });
+                                      }
                                     }}
                                     placeholder={`Item ${sIdx + 1}`}
                                     className="min-w-0 flex-1 rounded border border-[#DCE1E8] bg-white px-2 py-1 text-xs"
@@ -2280,15 +2403,17 @@ export default function PaperEditorWorkspace({
                               ))}
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  const newId = createId('si');
+                                  pendingSubFocusIdRef.current = newId;
                                   updateQuestion(q.id, {
                                     ...q,
-                                    subItems: [...(q.subItems || []), { id: createId('si'), text: '' }],
-                                  })
-                                }
+                                    subItems: [...(q.subItems || []), { id: newId, text: '' }],
+                                  });
+                                }}
                                 className="inline-flex items-center gap-1 pt-1 text-[11.5px] font-medium text-[#0F5E4D] hover:underline"
                               >
-                                <Plus className="h-3 w-3" /> Add sub-item
+                                <Plus className="h-3 w-3" /> Add sub-item (or press Enter)
                               </button>
                             </div>
                           </div>
@@ -2569,54 +2694,127 @@ export default function PaperEditorWorkspace({
                         )}
 
                         {/* CQ Editor */}
-                        {q.kind === 'cq' && q.parts && (
-                          <div className="space-y-1.5">
-                            {q.parts.map((part, pIdx) => (
-                              <div key={part.id} className="flex items-center gap-1.5">
-                                <input
-                                  type="text"
-                                  value={part.label}
-                                  onChange={(e) => {
-                                    const nextParts = [...(q.parts ?? [])];
-                                    nextParts[pIdx] = { ...part, label: e.target.value };
-                                    updateQuestion(q.id, { ...q, parts: nextParts });
-                                  }}
-                                  className="w-8 rounded border border-[#DCE1E8] px-1 py-1 text-center text-xs font-semibold"
-                                />
-                                <input
-                                  type="text"
-                                  dir={activePaper.settings.paperLang === 'ar' ? 'rtl' : 'ltr'}
-                                  value={part.text}
-                                  onChange={(e) => {
-                                    const nextParts = [...(q.parts ?? [])];
-                                    nextParts[pIdx] = { ...part, text: e.target.value };
-                                    updateQuestion(q.id, { ...q, parts: nextParts });
-                                  }}
-                                  placeholder="Sub-question prompt..."
-                                  className="min-w-0 flex-1 rounded border border-[#DCE1E8] px-2 py-1 text-xs"
-                                />
-                                <input
-                                  type="number"
-                                  min={1}
-                                  value={part.marks}
-                                  onChange={(e) => {
-                                    const nextParts = [...(q.parts ?? [])];
-                                    nextParts[pIdx] = {
-                                      ...part,
-                                      marks: Math.max(1, Number(e.target.value) || 1),
-                                    };
-                                    updateQuestion(q.id, {
-                                      ...q,
-                                      parts: nextParts,
-                                      marks: nextParts.reduce((s, item) => s + item.marks, 0),
-                                    });
-                                  }}
-                                  className="w-12 rounded border border-[#DCE1E8] px-1 py-1 text-center font-mono text-xs"
-                                />
+                        {q.kind === 'cq' && q.parts && (() => {
+                          const cqLabels = getCQPartLabels(q.lang ?? activePaper.settings.paperLang);
+                          const applyCqPreset = (weights: number[]) => {
+                            const existing = q.parts ?? [];
+                            const nextParts = weights.map((m, idx) => ({
+                              id: existing[idx]?.id ?? createId('p'),
+                              label: existing[idx]?.label || cqLabels[idx] || String(idx + 1),
+                              text: existing[idx]?.text ?? '',
+                              marks: m,
+                            }));
+                            updateQuestion(q.id, {
+                              ...q,
+                              parts: nextParts,
+                              marks: nextParts.reduce((sum, item) => sum + item.marks, 0),
+                            });
+                          };
+                          return (
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="text-[#64748B]">Presets:</span>
+                                {[
+                                  { label: '1+2+3+4', weights: [1, 2, 3, 4] },
+                                  { label: 'Math 2+4+4', weights: [2, 4, 4] },
+                                  { label: 'Quran 1+4+5', weights: [1, 4, 5] },
+                                ].map((preset) => (
+                                  <button
+                                    key={preset.label}
+                                    type="button"
+                                    onClick={() => applyCqPreset(preset.weights)}
+                                    className="rounded border border-[#DCE1E8] bg-white px-2 py-0.5 font-medium text-[#17202A] hover:border-[#0F5E4D]"
+                                  >
+                                    {preset.label}
+                                  </button>
+                                ))}
                               </div>
-                            ))}
-                          </div>
-                        )}
+                              {q.parts.map((part, pIdx) => (
+                                <div key={part.id} className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={part.label}
+                                    onChange={(e) => {
+                                      const nextParts = [...(q.parts ?? [])];
+                                      nextParts[pIdx] = { ...part, label: e.target.value };
+                                      updateQuestion(q.id, { ...q, parts: nextParts });
+                                    }}
+                                    className="w-8 rounded border border-[#DCE1E8] px-1 py-1 text-center text-xs font-semibold"
+                                  />
+                                  <input
+                                    type="text"
+                                    dir={(q.lang ?? activePaper.settings.paperLang) === 'ar' ? 'rtl' : 'ltr'}
+                                    value={part.text}
+                                    onChange={(e) => {
+                                      const nextParts = [...(q.parts ?? [])];
+                                      nextParts[pIdx] = { ...part, text: e.target.value };
+                                      updateQuestion(q.id, { ...q, parts: nextParts });
+                                    }}
+                                    placeholder="Sub-question prompt..."
+                                    className="min-w-0 flex-1 rounded border border-[#DCE1E8] px-2 py-1 text-xs"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={part.marks}
+                                    onChange={(e) => {
+                                      const nextParts = [...(q.parts ?? [])];
+                                      nextParts[pIdx] = {
+                                        ...part,
+                                        marks: Math.max(1, Number(e.target.value) || 1),
+                                      };
+                                      updateQuestion(q.id, {
+                                        ...q,
+                                        parts: nextParts,
+                                        marks: nextParts.reduce((s, item) => s + item.marks, 0),
+                                      });
+                                    }}
+                                    className="w-12 rounded border border-[#DCE1E8] px-1 py-1 text-center font-mono text-xs tabular-nums"
+                                  />
+                                  {(q.parts?.length ?? 0) > 1 && (
+                                    <button
+                                      type="button"
+                                      aria-label="Remove part"
+                                      onClick={() => {
+                                        const nextParts = (q.parts ?? []).filter((_, i) => i !== pIdx);
+                                        updateQuestion(q.id, {
+                                          ...q,
+                                          parts: nextParts,
+                                          marks: nextParts.reduce((s, item) => s + item.marks, 0),
+                                        });
+                                      }}
+                                      className="rounded p-1 text-[#94A3B8] hover:text-[#B91C1C]"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextParts = [
+                                    ...(q.parts ?? []),
+                                    {
+                                      id: createId('p'),
+                                      label: cqLabels[(q.parts ?? []).length] ?? String((q.parts ?? []).length + 1),
+                                      text: '',
+                                      marks: 2,
+                                    },
+                                  ];
+                                  updateQuestion(q.id, {
+                                    ...q,
+                                    parts: nextParts,
+                                    marks: nextParts.reduce((s, item) => s + item.marks, 0),
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 pt-0.5 text-[11px] font-medium text-[#0F5E4D] hover:underline"
+                              >
+                                <Plus className="h-3 w-3" /> Add part
+                              </button>
+                            </div>
+                          );
+                        })()}
 
                         {/* Short / Fill Editor */}
                         {(q.kind === 'short' || q.kind === 'fill') && (
@@ -2708,7 +2906,11 @@ export default function PaperEditorWorkspace({
 
         {/* RIGHT: Live Printable Preview */}
         {paneMode !== 'edit' && (
-          <section className={paneMode === 'split' ? 'lg:col-span-7' : 'mx-auto w-full max-w-5xl'}>
+          <section
+            className={`${
+              paneMode === 'split' ? 'hidden lg:block lg:col-span-7' : 'mx-auto w-full max-w-5xl'
+            }`}
+          >
             <div className="no-print mb-1.5 text-[11px] text-[#64748B]">
               {uiLang === 'bn'
                 ? 'যেকোনো লাইনে ক্লিক করে ঘরে যান · ডাবল ক্লিকে এখানেই এডিট করুন'

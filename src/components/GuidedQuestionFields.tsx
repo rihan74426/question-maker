@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   DrawingShapeId,
@@ -25,6 +26,9 @@ export default function GuidedQuestionFields({
 }: GuidedQuestionFieldsProps) {
   const dir = qLang === 'ar' ? 'rtl' : 'ltr';
   const cqLabels = getCQPartLabels(qLang);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+  const pendingFocusIdRef = useRef<string | null>(null);
 
   if (q.kind === 'section') {
     return (
@@ -198,6 +202,20 @@ export default function GuidedQuestionFields({
           >
             Quran 1+4+5
           </button>
+          <input
+            type="text"
+            dir={dir}
+            value={q.choiceNote ?? ''}
+            onChange={(e) => onUpdate({ choiceNote: e.target.value })}
+            placeholder={
+              uiLang === 'bn'
+                ? 'নির্দেশনা (যেমন: যেকোন ৫টি)'
+                : uiLang === 'ar'
+                ? 'ملاحظة (مثال: اختر ٢)'
+                : 'Choice note (e.g. any 5)'
+            }
+            className="min-h-[30px] min-w-[130px] flex-1 rounded-md border border-[#DCE1E8] bg-white px-2 text-[11px] focus:border-[#0F5E4D] focus:outline-none"
+          />
         </div>
 
         <div className="space-y-1.5">
@@ -378,6 +396,74 @@ export default function GuidedQuestionFields({
         </div>
 
         <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-[#64748B]">
+              {uiLang === 'bn'
+                ? 'দ্রুত যোগ করতে Enter চাপুন'
+                : uiLang === 'ar'
+                ? 'اضغط Enter لإضافة بند جديد'
+                : 'Press Enter to add next item'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setBulkOpen((v) => !v);
+                setBulkText('');
+              }}
+              className="rounded-md border border-[#0F5E4D]/35 bg-white px-2 py-0.5 text-[11px] font-medium text-[#0F5E4D] hover:bg-[#F0FDF9]"
+            >
+              {uiLang === 'bn' ? 'একসাথে পেস্ট করুন' : uiLang === 'ar' ? 'لصق متعدد' : 'Bulk paste lines'}
+            </button>
+          </div>
+
+          {bulkOpen && (
+            <div className="space-y-1.5 rounded-md border border-[#0F5E4D]/30 bg-white p-2">
+              <textarea
+                rows={4}
+                dir={dir}
+                value={bulkText}
+                onChange={(e) => setBulkText(e.target.value)}
+                placeholder={
+                  uiLang === 'bn'
+                    ? 'প্রতি লাইনে একটি প্রশ্ন/শব্দ পেস্ট করুন — আমরা নিজেই নম্বর বসিয়ে দেব।'
+                    : uiLang === 'ar'
+                    ? 'الصق بندًا في كل سطر وسيتم ترقيمها تلقائيًا.'
+                    : 'Paste one item per line — numbering is added automatically.'
+                }
+                className="w-full rounded border border-[#DCE1E8] px-2 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkOpen(false)}
+                  className="text-[11px] text-[#64748B] hover:text-[#17202A]"
+                >
+                  {uiLang === 'bn' ? 'বাতিল' : uiLang === 'ar' ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lines = bulkText
+                      .split('\n')
+                      .map((l) => l.trim())
+                      .filter(Boolean);
+                    if (lines.length === 0) return;
+                    const items = lines.map((line) => ({
+                      id: createId('si'),
+                      text: line.replace(/^[ক-হa-zA-Z0-9১-৯٠-٩]+\s*[).।:-]\s*/, ''),
+                    }));
+                    onUpdate({ subItems: [...subItems, ...items] });
+                    setBulkText('');
+                    setBulkOpen(false);
+                  }}
+                  className="rounded bg-[#0F5E4D] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#0B473A]"
+                >
+                  {uiLang === 'bn' ? 'যোগ করুন' : uiLang === 'ar' ? 'إضافة' : 'Add lines'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {subItems.map((si, sIdx) => (
             <div key={si.id} className="flex items-center gap-1.5">
               <span className="w-6 shrink-0 text-center text-[11px] font-semibold text-[#64748B]">
@@ -386,6 +472,13 @@ export default function GuidedQuestionFields({
               <input
                 type="text"
                 dir={dir}
+                data-origin-key={`si:${q.id}:${si.id}`}
+                ref={(el) => {
+                  if (el && pendingFocusIdRef.current === si.id) {
+                    pendingFocusIdRef.current = null;
+                    el.focus();
+                  }
+                }}
                 value={si.text}
                 onChange={(e) =>
                   onUpdate({
@@ -394,8 +487,34 @@ export default function GuidedQuestionFields({
                     ),
                   })
                 }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    const newId = createId('si');
+                    pendingFocusIdRef.current = newId;
+                    const next = [...subItems];
+                    next.splice(sIdx + 1, 0, { id: newId, text: '' });
+                    onUpdate({ subItems: next });
+                  }
+                }}
                 placeholder={`Item ${sIdx + 1}`}
                 className="min-h-[36px] flex-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+              />
+              <input
+                type="number"
+                min={0}
+                value={si.marks ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onUpdate({
+                    subItems: subItems.map((item, i) =>
+                      i === sIdx ? { ...item, marks: val ? Math.max(0, Number(val) || 0) : undefined } : item
+                    ),
+                  });
+                }}
+                placeholder="mk"
+                title={uiLang === 'bn' ? 'আইটেম নম্বর (ঐচ্ছিক)' : 'Item mark (optional)'}
+                className="min-h-[36px] w-11 shrink-0 rounded-md border border-[#DCE1E8] bg-white px-1 text-center font-mono text-[11px] tabular-nums"
               />
               <button
                 type="button"
@@ -409,15 +528,17 @@ export default function GuidedQuestionFields({
           ))}
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              const newId = createId('si');
+              pendingFocusIdRef.current = newId;
               onUpdate({
-                subItems: [...subItems, { id: createId('si'), text: '' }],
-              })
-            }
+                subItems: [...subItems, { id: newId, text: '' }],
+              });
+            }}
             className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 text-[11px] font-medium text-[#17202A] hover:border-[#0F5E4D]"
           >
             <Plus className="h-3 w-3" />
-            {uiLang === 'bn' ? 'আইটেম যোগ করো' : 'Add item'}
+            {uiLang === 'bn' ? 'আইটেম যোগ করো' : uiLang === 'ar' ? 'إضافة بند' : 'Add item'}
           </button>
         </div>
       </div>
@@ -737,20 +858,36 @@ export default function GuidedQuestionFields({
     );
   }
 
-  if (q.kind === 'short') {
+  if (q.kind === 'short' || q.kind === 'fill') {
     return (
       <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-[#EEF1F5] pt-2 text-[11px] text-[#5B6575]">
-        <label className="inline-flex items-center gap-1.5">
-          {uiLang === 'bn' ? 'উত্তর লেখার লাইন (ছোট শ্রেণি):' : 'Answer lines (KG only):'}
-          <input
-            type="number"
-            min={0}
-            max={8}
-            value={q.lines ?? 0}
-            onChange={(e) => onUpdate({ lines: Math.max(0, Math.min(8, Number(e.target.value) || 0)) })}
-            className="min-h-[34px] w-14 rounded-md border border-[#DCE1E8] bg-white px-2 text-center font-mono text-xs"
-          />
-        </label>
+        <input
+          type="text"
+          dir={dir}
+          value={q.answerText ?? ''}
+          onChange={(e) => onUpdate({ answerText: e.target.value })}
+          placeholder={
+            uiLang === 'bn'
+              ? 'উত্তর / সংকেত (ঐচ্ছিক, উত্তরমালা পাতার জন্য)'
+              : uiLang === 'ar'
+              ? 'الإجابة / تلميح (اختياري لصفحة الإجابات)'
+              : 'Answer / hint (optional, for Answer Key)'
+          }
+          className="min-h-[34px] min-w-[160px] flex-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+        />
+        {q.kind === 'short' && (
+          <label className="inline-flex items-center gap-1.5">
+            {uiLang === 'bn' ? 'লেখার লাইন:' : uiLang === 'ar' ? 'الأسطر:' : 'Lines:'}
+            <input
+              type="number"
+              min={0}
+              max={8}
+              value={q.lines ?? 0}
+              onChange={(e) => onUpdate({ lines: Math.max(0, Math.min(8, Number(e.target.value) || 0)) })}
+              className="min-h-[34px] w-14 rounded-md border border-[#DCE1E8] bg-white px-2 text-center font-mono text-xs tabular-nums"
+            />
+          </label>
+        )}
       </div>
     );
   }

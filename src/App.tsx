@@ -182,6 +182,31 @@ export default function App() {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+  useEffect(() => {
+    if (route !== 'app') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (past.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+        if (future.length > 0) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const handleChangeUILang = (lang: UILang) => {
     setUILang(lang);
@@ -428,18 +453,23 @@ export default function App() {
           drawings: q.drawings ? q.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
         };
         if (cloned.kind !== 'mcq' || !cloned.options) return cloned;
+        const hasAns =
+          typeof cloned.answerIndex === 'number' &&
+          cloned.answerIndex >= 0 &&
+          cloned.answerIndex < cloned.options.length;
         const tagged = cloned.options.map((text, idx) => ({
           text,
-          isAns: idx === (cloned.answerIndex ?? 0),
+          isAns: hasAns && idx === cloned.answerIndex,
         }));
         for (let i = tagged.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
           [tagged[i], tagged[j]] = [tagged[j], tagged[i]];
         }
+        const nextAnsIdx = tagged.findIndex((t) => t.isAns);
         return {
           ...cloned,
           options: tagged.map((t) => t.text),
-          answerIndex: tagged.findIndex((t) => t.isAns),
+          answerIndex: hasAns && nextAnsIdx >= 0 ? nextAnsIdx : undefined,
         };
       }),
     };
@@ -608,6 +638,7 @@ export default function App() {
             aiSettings={aiSettings}
             builtInAi={builtInAi}
             canUndo={past.length > 0}
+            canRedo={future.length > 0}
             aiWarnings={aiWarnings}
             onDismissAIWarnings={() => setAIWarnings([])}
             onSwitchToFull={() => setWorkspaceMode('full')}
@@ -632,6 +663,7 @@ export default function App() {
               setFuture([]);
             }}
             onUndo={handleUndo}
+            onRedo={handleRedo}
             onOpenPatterns={() => setPatternsOpen(true)}
             onOpenBank={() => setBankOpen(true)}
             onOpenSettings={openSettingsWithTab}

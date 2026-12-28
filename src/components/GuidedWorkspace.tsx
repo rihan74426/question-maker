@@ -7,8 +7,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Copy,
   Download,
+  FileCode2,
   FileJson,
   FileText,
   HelpCircle,
@@ -18,6 +21,7 @@ import {
   Mic,
   MicOff,
   Printer,
+  Redo2,
   RefreshCw,
   RotateCcw,
   Settings2,
@@ -73,7 +77,7 @@ import {
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
 import { evaluatePaperQuality } from '../utils/quality';
 import { exportPaperToDocx } from '../export/docx';
-import { exportPaperToJson, parsePaperJson } from '../export/html';
+import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/html';
 import PaperPreview from './PaperPreview';
 import ZoomablePaperFrame from './ZoomablePaperFrame';
 import QuestionAIActions from './QuestionAIActions';
@@ -143,6 +147,7 @@ interface GuidedWorkspaceProps {
   aiSettings: AISettings;
   builtInAi: BuiltInAIStatus;
   canUndo: boolean;
+  canRedo: boolean;
   aiWarnings: string[];
   onDismissAIWarnings: () => void;
   onSwitchToFull: () => void;
@@ -153,6 +158,7 @@ interface GuidedWorkspaceProps {
   onDuplicateAsSetB: () => void;
   onImportPaper: (paper: QuestionPaper) => void;
   onUndo: () => void;
+  onRedo: () => void;
   onOpenPatterns: () => void;
   onOpenBank: () => void;
   onOpenSettings: (tab?: 'ai' | 'school' | 'fonts' | 'lang') => void;
@@ -456,6 +462,7 @@ export default function GuidedWorkspace({
   aiSettings,
   builtInAi,
   canUndo,
+  canRedo,
   aiWarnings,
   onDismissAIWarnings,
   onSwitchToFull,
@@ -466,6 +473,7 @@ export default function GuidedWorkspace({
   onDuplicateAsSetB,
   onImportPaper,
   onUndo,
+  onRedo,
   onOpenPatterns,
   onOpenBank,
   onOpenSettings,
@@ -537,7 +545,10 @@ export default function GuidedWorkspace({
 
   // Block 3: Review & Easy Edit
   const [symbolsOpenFor, setSymbolsOpenFor] = useState<string | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [reviewFilter, setReviewFilter] = useState<'all' | 'mcq' | 'short' | 'fill' | 'cq' | 'other'>('all');
   const lastInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const lastInputQIdRef = useRef<string | null>(null);
 
   // Block 4: Export & Workspace actions
   const [exportingDocx, setExportingDocx] = useState(false);
@@ -653,6 +664,15 @@ export default function GuidedWorkspace({
     const targetBlock: BlockId = target.kind === 'header' ? 'basics' : 'review';
     setOpenBlock(targetBlock);
     setMobilePane('build');
+    if (target.kind !== 'header') {
+      setReviewFilter('all');
+      setCollapsedIds((prev) => {
+        if (!prev.has(target.questionId)) return prev;
+        const next = new Set(prev);
+        next.delete(target.questionId);
+        return next;
+      });
+    }
 
     const key =
       target.kind === 'header'
@@ -812,7 +832,7 @@ export default function GuidedWorkspace({
     rec.onresult = (event) => {
       const transcript = event.results?.[0]?.[0]?.transcript ?? '';
       if (transcript.trim()) {
-        setTopic((prev) => (prev ? `${prev} ${transcript.trim()}` : transcript.trim()).slice(0, 200));
+        setTopic((prev) => (prev ? `${prev} ${transcript.trim()}` : transcript.trim()).slice(0, 4000));
       }
     };
     rec.onerror = () => setListening(false);
@@ -905,6 +925,65 @@ export default function GuidedWorkspace({
     next.splice(idx + 1, 0, copy);
     onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next });
     flash(uiLang === 'bn' ? 'প্রশ্নটি কপি হয়েছে' : uiLang === 'ar' ? 'تم نسخ السؤال' : 'Question duplicated');
+  };
+
+  const handleShuffleMcqOptions = () => {
+    const nextQuestions = activePaper.questions.map((q) => {
+      if (q.kind !== 'mcq' || !q.options || q.options.length < 2) return q;
+      const hasAns =
+        typeof q.answerIndex === 'number' && q.answerIndex >= 0 && q.answerIndex < q.options.length;
+      const tagged = q.options.map((text, idx) => ({ text, isAns: hasAns && idx === q.answerIndex }));
+      for (let i = tagged.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [tagged[i], tagged[j]] = [tagged[j], tagged[i]];
+      }
+      const nextAnsIdx = tagged.findIndex((t) => t.isAns);
+      return {
+        ...q,
+        options: tagged.map((t) => t.text),
+        answerIndex: hasAns && nextAnsIdx >= 0 ? nextAnsIdx : undefined,
+      };
+    });
+    onUpdatePaper({
+      ...activePaper,
+      updatedAt: new Date().toISOString(),
+      questions: nextQuestions,
+    });
+    flash(
+      uiLang === 'bn'
+        ? 'MCQ অপশনগুলো এলোমেলো করা হয়েছে'
+        : uiLang === 'ar'
+        ? 'تم خلط خيارات الاختيار من متعدد'
+        : 'MCQ options shuffled'
+    );
+  };
+
+  const toggleCollapseCard = (id: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const focusNewlyAddedQuestion = (qId: string) => {
+    setOpenBlock('review');
+    setReviewFilter('all');
+    setMobilePane('build');
+    setCollapsedIds((prev) => {
+      if (!prev.has(qId)) return prev;
+      const next = new Set(prev);
+      next.delete(qId);
+      return next;
+    });
+    window.setTimeout(() => {
+      const el = leftColumnRef.current?.querySelector<HTMLElement>(`[data-origin-key="q:${qId}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus({ preventScroll: true });
+      }
+    }, 60);
   };
 
   const addSingleQuestion = (kind: QuestionKind) => {
@@ -1038,6 +1117,7 @@ export default function GuidedWorkspace({
       updatedAt: new Date().toISOString(),
       questions: [...activePaper.questions, q],
     });
+    focusNewlyAddedQuestion(q.id);
   };
 
   const addFromTemplate = (tplId: QuestionTemplateId) => {
@@ -1047,7 +1127,7 @@ export default function GuidedWorkspace({
       updatedAt: new Date().toISOString(),
       questions: [...activePaper.questions, q],
     });
-    setOpenBlock('review');
+    focusNewlyAddedQuestion(q.id);
     flash(
       uiLang === 'bn'
         ? 'প্রশ্ন যোগ হয়েছে — নিচে এডিট করুন'
@@ -1057,20 +1137,36 @@ export default function GuidedWorkspace({
     );
   };
 
-  const handleTrackFocus = (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+  const handleTrackFocus = (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>, qId: string) => {
     lastInputRef.current = e.currentTarget;
+    lastInputQIdRef.current = qId;
   };
 
   const insertSymbol = (token: string, qId: string, currentValue: string, onApply: (v: string) => void) => {
     const el = lastInputRef.current;
-    if (el && el.dataset.qid === qId) {
-      const start = el.selectionStart ?? currentValue.length;
-      const end = el.selectionEnd ?? currentValue.length;
-      const nextVal = currentValue.slice(0, start) + token + currentValue.slice(end);
-      onApply(nextVal);
+    if (el && el.isConnected && lastInputQIdRef.current === qId) {
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? start;
+      const nextVal = el.value.slice(0, start) + token + el.value.slice(end);
+      const proto =
+        el instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) {
+        setter.call(el, nextVal);
+      } else {
+        el.value = nextVal;
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      const caret = start + token.length;
       window.requestAnimationFrame(() => {
         el.focus();
-        el.setSelectionRange(start + token.length, start + token.length);
+        try {
+          el.setSelectionRange(caret, caret);
+        } catch {
+          // ignore inputs without selection range support
+        }
       });
     } else {
       onApply(`${currentValue}${token}`);
@@ -1162,16 +1258,27 @@ export default function GuidedWorkspace({
               </button>
             </div>
 
-            {canUndo && (
-              <button
-                type="button"
-                onClick={onUndo}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
-              >
-                <Undo2 className="h-3.5 w-3.5" />
-                {t.undo}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              title={`${t.undo} (Ctrl+Z)`}
+              aria-label={t.undo}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] hover:border-[#0F5E4D] hover:text-[#0F5E4D] disabled:opacity-40"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t.undo}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              title="Redo (Ctrl+Y)"
+              aria-label="Redo"
+              className="inline-flex items-center justify-center rounded-lg border border-[#DCE1E8] bg-white p-1.5 text-[#475569] hover:border-[#0F5E4D] hover:text-[#0F5E4D] disabled:opacity-40"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
 
             {confirmClear ? (
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-2.5 py-1 text-xs">
@@ -1245,6 +1352,34 @@ export default function GuidedWorkspace({
               {t.totalMarks}: <strong className="text-[#17202A]">{toLocalDigits(totalMarks, paperLang, useLocal)}</strong>
               {activePaper.fullMarks > 0 && ` / ${toLocalDigits(activePaper.fullMarks, paperLang, useLocal)}`}
             </span>
+            {activePaper.fullMarks > 0 && totalMarks > 0 && Math.abs(totalMarks - activePaper.fullMarks) > 0.01 && (
+              <button
+                type="button"
+                onClick={() => {
+                  updatePaperField('fullMarks', totalMarks);
+                  flash(
+                    uiLang === 'bn'
+                      ? `পূর্ণমান ${toLocalDigits(totalMarks, paperLang, useLocal)} করা হয়েছে`
+                      : `Full Marks updated to ${totalMarks}`
+                  );
+                }}
+                className="rounded border border-[#D97706]/40 bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-medium text-[#92400E] hover:opacity-90"
+              >
+                {uiLang === 'bn'
+                  ? `পূর্ণমান ${toLocalDigits(totalMarks, paperLang, useLocal)} করুন`
+                  : uiLang === 'ar'
+                  ? `ضبط الدرجة ${totalMarks}`
+                  : `Match ${totalMarks}`}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0B473A]"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              {uiLang === 'bn' ? 'প্রিন্ট' : uiLang === 'ar' ? 'طباعة' : 'Print'}
+            </button>
           </div>
         </div>
       </div>
@@ -1500,6 +1635,20 @@ export default function GuidedWorkspace({
                     />
                   </div>
                 </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#EEF1F5] pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setOpenBlock('ai')}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 text-xs font-semibold text-white hover:bg-[#0B473A]"
+                  >
+                    {uiLang === 'bn'
+                      ? 'পরবর্তী: প্রশ্ন তৈরি করুন →'
+                      : uiLang === 'ar'
+                      ? 'التالي: إنشاء الأسئلة ←'
+                      : 'Next: Build Questions →'}
+                  </button>
+                </div>
               </div>
             )}
           </section>
@@ -1578,7 +1727,7 @@ export default function GuidedWorkspace({
                   <div className="flex gap-2">
                     <input
                       type="text"
-                      maxLength={200}
+                      maxLength={4000}
                       value={topic}
                       onChange={(e) => setTopic(e.target.value)}
                       placeholder={t.topicPlaceholder}
@@ -1896,6 +2045,20 @@ export default function GuidedWorkspace({
                     </div>
                   )}
                 </div>
+
+                <div className="flex items-center justify-end border-t border-[#EEF1F5] pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setOpenBlock('review')}
+                    className="text-xs font-medium text-[#0F5E4D] hover:underline"
+                  >
+                    {uiLang === 'bn'
+                      ? 'নিজে প্রশ্ন যোগ / যাচাই করুন →'
+                      : uiLang === 'ar'
+                      ? 'إضافة أو مراجعة الأسئلة يدويًا ←'
+                      : 'Add or review questions manually →'}
+                  </button>
+                </div>
               </div>
             )}
           </section>
@@ -1986,210 +2149,333 @@ export default function GuidedWorkspace({
                   <div className="rounded-lg border border-dashed border-[#CBD5E1] bg-[#FAFBFD] px-4 py-6 text-center text-xs leading-relaxed text-[#64748B]">
                     {t.emptyQuestions}
                   </div>
-                ) : (
-                  <div className="space-y-3">
-                    {activePaper.questions.map((q, idx) => {
-                      const qLang = q.lang || paperLang;
-                      const isSymbolsOpen = symbolsOpenFor === q.id;
-                      return (
-                        <div
-                          key={q.id}
-                          className="rounded-lg border border-[#E2E6EC] bg-[#FAFBFD] p-3"
-                        >
-                          <div className="mb-2 flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-[#17202A]">
-                              #{idx + 1} · {q.kind.toUpperCase()}
-                              {q.source === 'ai' && q.kind === 'mcq' && (
-                                <span className="ms-2 font-normal text-[#92400E]">
-                                  ({t.checkMcqHint})
-                                </span>
-                              )}
+                ) : (() => {
+                  const matchesFilter = (kind: QuestionKind) => {
+                    if (reviewFilter === 'all') return true;
+                    if (reviewFilter === 'other') return !['mcq', 'short', 'fill', 'cq'].includes(kind);
+                    return kind === reviewFilter;
+                  };
+                  const visibleEntries = activePaper.questions
+                    .map((q, idx) => ({ q, idx }))
+                    .filter(({ q }) => matchesFilter(q.kind));
+                  const allCollapsed =
+                    activePaper.questions.length > 0 &&
+                    activePaper.questions.every((q) => collapsedIds.has(q.id));
+                  const hasMcq = activePaper.questions.some((q) => q.kind === 'mcq');
+
+                  return (
+                    <div className="space-y-3">
+                      {activePaper.questions.length > 2 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          {activePaper.questions.length > 4 ? (
+                            <div className="inline-flex flex-wrap gap-1 rounded-lg bg-[#F1F4F9] p-0.5">
+                              {(['all', 'mcq', 'short', 'fill', 'cq', 'other'] as const).map((f) => (
+                                <button
+                                  key={f}
+                                  type="button"
+                                  onClick={() => setReviewFilter(f)}
+                                  className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                                    reviewFilter === f
+                                      ? 'bg-white text-[#17202A] shadow-xs'
+                                      : 'text-[#5B6575] hover:text-[#17202A]'
+                                  }`}
+                                >
+                                  {f === 'all'
+                                    ? uiLang === 'bn' ? 'সব' : uiLang === 'ar' ? 'الكل' : 'All'
+                                    : f === 'other'
+                                    ? uiLang === 'bn' ? 'অন্যান্য' : uiLang === 'ar' ? 'أخرى' : 'Other'
+                                    : f.toUpperCase()}
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-[#64748B]">
+                              {activePaper.questions.length} {uiLang === 'bn' ? 'টি ব্লক' : 'blocks'}
                             </span>
-                            <div className="flex items-center gap-1">
-                              {q.kind !== 'section' && q.kind !== 'cq' && q.kind !== 'passage' && (
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={50}
-                                  aria-label="Marks"
-                                  value={q.marks}
-                                  onChange={(e) =>
-                                    updateQuestion(q.id, {
-                                      marks: Math.max(0, Number(e.target.value) || 0),
-                                    })
-                                  }
-                                  className="w-12 rounded border border-[#DCE1E8] bg-white px-1.5 py-0.5 text-center font-mono text-xs tabular-nums"
-                                />
-                              )}
-                              {q.kind === 'cq' && (
-                                <span className="font-mono text-xs text-[#64748B] tabular-nums">
-                                  {calculateQuestionMarks(q)}m
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => moveQuestion(idx, -1)}
-                                disabled={idx === 0}
-                                aria-label="Move up"
-                                className="rounded p-1 text-[#64748B] hover:bg-white disabled:opacity-30"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => moveQuestion(idx, 1)}
-                                disabled={idx === activePaper.questions.length - 1}
-                                aria-label="Move down"
-                                className="rounded p-1 text-[#64748B] hover:bg-white disabled:opacity-30"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => duplicateQuestion(idx)}
-                                title={uiLang === 'bn' ? 'কপি করুন' : uiLang === 'ar' ? 'نسخ' : 'Duplicate'}
-                                aria-label="Duplicate question"
-                                className="rounded p-1 text-[#64748B] hover:bg-white hover:text-[#0F5E4D]"
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => removeQuestion(q.id)}
-                                aria-label="Delete question"
-                                className="rounded p-1 text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-
-                          <textarea
-                            rows={q.kind === 'cq' ? 3 : 2}
-                            dir={qLang === 'ar' ? 'rtl' : 'ltr'}
-                            data-qid={q.id}
-                            data-origin-key={`q:${q.id}`}
-                            onFocus={(e) => {
-                              handleTrackFocus(e);
-                              setSelectedTarget({
-                                kind: q.kind === 'section' ? 'section' : 'question',
-                                questionId: q.id,
-                              });
-                            }}
-                            value={q.text}
-                            onChange={(e) => updateQuestion(q.id, { text: e.target.value })}
-                            className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-2 text-sm leading-relaxed focus:border-[#0F5E4D] focus:outline-none"
-                          />
-
-                          {/* MCQ options with clear flagged correct answer (§5.5 Trust Guardrail) */}
-                          {q.kind === 'mcq' && q.options && (
-                            <div className="mt-2 space-y-1.5">
-                              {q.options.map((opt, optIdx) => {
-                                const isAns = typeof q.answerIndex === 'number' && q.answerIndex === optIdx;
-                                return (
-                                  <div key={optIdx} className="flex items-center gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => updateQuestion(q.id, { answerIndex: optIdx })}
-                                      title={t.checkMcqHint}
-                                      aria-pressed={isAns}
-                                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-xs font-semibold transition-colors ${
-                                        isAns
-                                          ? 'border-[#0F5E4D] bg-[#0F5E4D] text-white'
-                                          : 'border-[#DCE1E8] bg-white text-[#475569] hover:border-[#0F5E4D]'
-                                      }`}
-                                    >
-                                      {isAns ? <Check className="h-3.5 w-3.5" /> : formatOptionLabel(optIdx, qLang).replace(/[()]/g, '')}
-                                    </button>
-                                    <input
-                                      type="text"
-                                      dir={qLang === 'ar' ? 'rtl' : 'ltr'}
-                                      data-origin-key={`opt:${q.id}:${optIdx}`}
-                                      onFocus={() =>
-                                        setSelectedTarget({
-                                          kind: 'option',
-                                          questionId: q.id,
-                                          optionIndex: optIdx,
-                                        })
-                                      }
-                                      value={opt}
-                                      onChange={(e) => {
-                                        const nextOpts = [...(q.options ?? [])];
-                                        nextOpts[optIdx] = e.target.value;
-                                        updateQuestion(q.id, { options: nextOpts });
-                                      }}
-                                      className={`flex-1 rounded-md border px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none ${
-                                        isAns
-                                          ? 'border-[#0F5E4D]/50 bg-[#F0FDF9] font-medium text-[#17202A]'
-                                          : 'border-[#DCE1E8] bg-white'
-                                      }`}
-                                    />
-                                  </div>
-                                );
-                              })}
-                            </div>
                           )}
-
-                          {/* Rich inline editors for every question type (CQ parts, multi-MCQ, group, passage, table, grid, drawing, writing, short lines) */}
-                          <GuidedQuestionFields
-                            q={q}
-                            qLang={qLang}
-                            uiLang={uiLang}
-                            onUpdate={(patch) => updateQuestion(q.id, patch)}
-                          />
-
-                          {/* Contextual per-question AI actions (easier, harder, polish, explain, rewrite) */}
-                          <div className="mt-1.5 flex items-center gap-2">
-                            <QuestionAIActions
-                              question={q}
-                              qLang={qLang}
-                              uiLang={uiLang}
-                              paperPurpose={paperPurpose}
-                              aiSettings={aiSettings}
-                              onApplyPatch={(patch) => updateQuestion(q.id, patch)}
-                              onOpenAISettings={() => onOpenSettings('ai')}
-                            />
-                          </div>
-
-                          {/* Optional tucked Math / Arabic helper */}
-                          <div className="mt-2">
+                          <div className="flex items-center gap-2">
+                            {hasMcq && (
+                              <button
+                                type="button"
+                                onClick={handleShuffleMcqOptions}
+                                className="inline-flex items-center gap-1 font-medium text-[#0F5E4D] hover:underline"
+                              >
+                                <Shuffle className="h-3 w-3" />
+                                {uiLang === 'bn' ? 'শাফল MCQ' : 'Shuffle MCQ'}
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => setSymbolsOpenFor(isSymbolsOpen ? null : q.id)}
-                              className="text-[11px] font-medium text-[#5B6575] hover:text-[#0F5E4D]"
+                              onClick={() =>
+                                setCollapsedIds(
+                                  allCollapsed ? new Set() : new Set(activePaper.questions.map((q) => q.id))
+                                )
+                              }
+                              className="inline-flex items-center gap-1 font-medium text-[#0F5E4D] hover:underline"
                             >
-                              {isSymbolsOpen ? '▾ ' : '▸ '}
-                              {t.mathSymbols}
+                              {allCollapsed ? (
+                                <>
+                                  <ChevronsUpDown className="h-3.5 w-3.5" />
+                                  {uiLang === 'bn' ? 'সব খুলুন' : 'Expand all'}
+                                </>
+                              ) : (
+                                <>
+                                  <ChevronsDownUp className="h-3.5 w-3.5" />
+                                  {uiLang === 'bn' ? 'সব ছোট করুন' : 'Collapse all'}
+                                </>
+                              )}
                             </button>
-                            {isSymbolsOpen && (
-                              <div className="mt-1.5 flex flex-wrap gap-1">
-                                {(qLang === 'ar' ? ARABIC_HARAKAT : MATH_SYMBOLS.map((m) => m.label)).map(
-                                  (lbl, symIdx) => {
-                                    const token = qLang === 'ar' ? lbl : MATH_SYMBOLS[symIdx].insert;
-                                    return (
-                                      <button
-                                        key={lbl}
-                                        type="button"
-                                        onClick={() =>
-                                          insertSymbol(token, q.id, q.text, (v) =>
-                                            updateQuestion(q.id, { text: v })
-                                          )
-                                        }
-                                        className="min-h-[34px] rounded border border-[#DCE1E8] bg-white px-2.5 py-0.5 text-xs hover:border-[#0F5E4D]"
-                                      >
-                                        {lbl}
-                                      </button>
-                                    );
-                                  }
-                                )}
-                              </div>
-                            )}
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+                      )}
+
+                      {visibleEntries.map(({ q, idx }) => {
+                        const qLang = q.lang || paperLang;
+                        const isSymbolsOpen = symbolsOpenFor === q.id;
+                        const isCollapsed = collapsedIds.has(q.id);
+                        const missingMcqAnswer =
+                          q.kind === 'mcq' &&
+                          (typeof q.answerIndex !== 'number' ||
+                            q.answerIndex < 0 ||
+                            q.answerIndex >= (q.options?.length ?? 0));
+                        return (
+                          <div
+                            key={q.id}
+                            onFocusCapture={(e) => {
+                              const el = e.target;
+                              if (
+                                el instanceof HTMLTextAreaElement ||
+                                (el instanceof HTMLInputElement &&
+                                  (el.type === 'text' || el.type === 'search' || !el.type))
+                              ) {
+                                handleTrackFocus(
+                                  { currentTarget: el } as FocusEvent<HTMLInputElement | HTMLTextAreaElement>,
+                                  q.id
+                                );
+                              }
+                            }}
+                            className={`rounded-lg border p-3 ${
+                              missingMcqAnswer
+                                ? 'border-[#D97706]/50 bg-[#FFFBEB]/40'
+                                : 'border-[#E2E6EC] bg-[#FAFBFD]'
+                            }`}
+                          >
+                            <div className={`flex items-center justify-between gap-2 ${isCollapsed ? '' : 'mb-2'}`}>
+                              <button
+                                type="button"
+                                onClick={() => toggleCollapseCard(q.id)}
+                                className="flex min-w-0 flex-1 items-center gap-1.5 text-start text-xs font-semibold text-[#17202A]"
+                              >
+                                {isCollapsed ? (
+                                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+                                )}
+                                <span className="shrink-0">
+                                  #{idx + 1} · {q.kind.toUpperCase()}
+                                </span>
+                                {missingMcqAnswer && (
+                                  <span className="shrink-0 font-medium text-[#92400E]">
+                                    · {uiLang === 'bn' ? 'উত্তর বাছুন' : uiLang === 'ar' ? 'اختر الإجابة' : 'Pick answer'}
+                                  </span>
+                                )}
+                                {isCollapsed && (
+                                  <span className="truncate font-normal text-[#64748B]">
+                                    — {q.passageTitle || q.text || '(empty)'}
+                                  </span>
+                                )}
+                              </button>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {q.kind !== 'section' && q.kind !== 'cq' && q.kind !== 'passage' && (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={50}
+                                    aria-label="Marks"
+                                    value={q.marks}
+                                    onChange={(e) =>
+                                      updateQuestion(q.id, {
+                                        marks: Math.max(0, Number(e.target.value) || 0),
+                                      })
+                                    }
+                                    className="w-12 rounded border border-[#DCE1E8] bg-white px-1.5 py-0.5 text-center font-mono text-xs tabular-nums"
+                                  />
+                                )}
+                                {q.kind === 'cq' && (
+                                  <span className="font-mono text-xs text-[#64748B] tabular-nums">
+                                    {calculateQuestionMarks(q)}m
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => moveQuestion(idx, -1)}
+                                  disabled={idx === 0}
+                                  aria-label="Move up"
+                                  className="rounded p-1 text-[#64748B] hover:bg-white disabled:opacity-30"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => moveQuestion(idx, 1)}
+                                  disabled={idx === activePaper.questions.length - 1}
+                                  aria-label="Move down"
+                                  className="rounded p-1 text-[#64748B] hover:bg-white disabled:opacity-30"
+                                >
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => duplicateQuestion(idx)}
+                                  title={uiLang === 'bn' ? 'কপি করুন' : uiLang === 'ar' ? 'نسخ' : 'Duplicate'}
+                                  aria-label="Duplicate question"
+                                  className="rounded p-1 text-[#64748B] hover:bg-white hover:text-[#0F5E4D]"
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeQuestion(q.id)}
+                                  aria-label="Delete question"
+                                  className="rounded p-1 text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {!isCollapsed && (
+                              <>
+                                <textarea
+                                  rows={q.kind === 'cq' ? 3 : 2}
+                                  dir={qLang === 'ar' ? 'rtl' : 'ltr'}
+                                  data-qid={q.id}
+                                  data-origin-key={`q:${q.id}`}
+                                  onFocus={() => {
+                                    setSelectedTarget({
+                                      kind: q.kind === 'section' ? 'section' : 'question',
+                                      questionId: q.id,
+                                    });
+                                  }}
+                                  value={q.text}
+                                  onChange={(e) => updateQuestion(q.id, { text: e.target.value })}
+                                  className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-2 text-sm leading-relaxed focus:border-[#0F5E4D] focus:outline-none"
+                                />
+
+                                {/* MCQ options with clear flagged correct answer (§5.5 Trust Guardrail) */}
+                                {q.kind === 'mcq' && q.options && (
+                                  <div className="mt-2 space-y-1.5">
+                                    {q.options.map((opt, optIdx) => {
+                                      const isAns = typeof q.answerIndex === 'number' && q.answerIndex === optIdx;
+                                      return (
+                                        <div key={optIdx} className="flex items-center gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() => updateQuestion(q.id, { answerIndex: optIdx })}
+                                            title={t.checkMcqHint}
+                                            aria-pressed={isAns}
+                                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-xs font-semibold transition-colors ${
+                                              isAns
+                                                ? 'border-[#0F5E4D] bg-[#0F5E4D] text-white'
+                                                : 'border-[#DCE1E8] bg-white text-[#475569] hover:border-[#0F5E4D]'
+                                            }`}
+                                          >
+                                            {isAns ? <Check className="h-3.5 w-3.5" /> : formatOptionLabel(optIdx, qLang).replace(/[()]/g, '')}
+                                          </button>
+                                          <input
+                                            type="text"
+                                            dir={qLang === 'ar' ? 'rtl' : 'ltr'}
+                                            data-origin-key={`opt:${q.id}:${optIdx}`}
+                                            onFocus={() =>
+                                              setSelectedTarget({
+                                                kind: 'option',
+                                                questionId: q.id,
+                                                optionIndex: optIdx,
+                                              })
+                                            }
+                                            value={opt}
+                                            onChange={(e) => {
+                                              const nextOpts = [...(q.options ?? [])];
+                                              nextOpts[optIdx] = e.target.value;
+                                              updateQuestion(q.id, { options: nextOpts });
+                                            }}
+                                            className={`flex-1 rounded-md border px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none ${
+                                              isAns
+                                                ? 'border-[#0F5E4D]/50 bg-[#F0FDF9] font-medium text-[#17202A]'
+                                                : 'border-[#DCE1E8] bg-white'
+                                            }`}
+                                          />
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
+                                {/* Rich inline editors for every question type */}
+                                <GuidedQuestionFields
+                                  q={q}
+                                  qLang={qLang}
+                                  uiLang={uiLang}
+                                  onUpdate={(patch) => updateQuestion(q.id, patch)}
+                                />
+
+                                {/* Contextual per-question AI actions (hide on section/drawing) */}
+                                {q.kind !== 'section' && q.kind !== 'drawing' && (
+                                  <div className="mt-1.5 flex items-center gap-2">
+                                    <QuestionAIActions
+                                      question={q}
+                                      qLang={qLang}
+                                      uiLang={uiLang}
+                                      paperPurpose={paperPurpose}
+                                      aiSettings={aiSettings}
+                                      onApplyPatch={(patch) => updateQuestion(q.id, patch)}
+                                      onOpenAISettings={() => onOpenSettings('ai')}
+                                    />
+                                  </div>
+                                )}
+
+                                {/* Optional tucked Math / Arabic helper */}
+                                <div className="mt-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSymbolsOpenFor(isSymbolsOpen ? null : q.id)}
+                                    className="text-[11px] font-medium text-[#5B6575] hover:text-[#0F5E4D]"
+                                  >
+                                    {isSymbolsOpen ? '▾ ' : '▸ '}
+                                    {t.mathSymbols}
+                                  </button>
+                                  {isSymbolsOpen && (
+                                    <div className="mt-1.5 flex flex-wrap gap-1">
+                                      {(qLang === 'ar' ? ARABIC_HARAKAT : MATH_SYMBOLS.map((m) => m.label)).map(
+                                        (lbl, symIdx) => {
+                                          const token = qLang === 'ar' ? lbl : MATH_SYMBOLS[symIdx].insert;
+                                          return (
+                                            <button
+                                              key={lbl}
+                                              type="button"
+                                              onClick={() =>
+                                                insertSymbol(token, q.id, q.text, (v) =>
+                                                  updateQuestion(q.id, { text: v })
+                                                )
+                                              }
+                                              className="min-h-[34px] rounded border border-[#DCE1E8] bg-white px-2.5 py-0.5 text-xs hover:border-[#0F5E4D]"
+                                            >
+                                              {lbl}
+                                            </button>
+                                          );
+                                        }
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {/* Expanded question add — all 28 authentic PDF question types */}
                 <div className="border-t border-[#EEF1F5] pt-3">
@@ -2199,6 +2485,22 @@ export default function GuidedWorkspace({
                     onSelectTemplate={addFromTemplate}
                   />
                 </div>
+
+                {activePaper.questions.length > 0 && (
+                  <div className="flex items-center justify-end border-t border-[#EEF1F5] pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setOpenBlock('export')}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 text-xs font-semibold text-white hover:bg-[#0B473A]"
+                    >
+                      {uiLang === 'bn'
+                        ? 'পরবর্তী: প্রিন্ট ও ডাউনলোড →'
+                        : uiLang === 'ar'
+                        ? 'التالي: الطباعة والتنزيل ←'
+                        : 'Next: Print & Download →'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -2250,6 +2552,18 @@ export default function GuidedWorkspace({
                       <FileText className="h-4 w-4 text-[#0F5E4D]" />
                     )}
                     {t.downloadWord}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportPaperToHtml(activePaper, schoolProfile.logoDataUrl)}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#DCE1E8] bg-white px-4 text-sm font-medium text-[#17202A] hover:border-[#0F5E4D]"
+                  >
+                    <FileCode2 className="h-4 w-4 text-[#0F5E4D]" />
+                    {uiLang === 'bn'
+                      ? 'HTML ফাইল ডাউনলোড'
+                      : uiLang === 'ar'
+                      ? 'تنزيل HTML'
+                      : 'Download HTML'}
                   </button>
                   <button
                     type="button"
@@ -2539,9 +2853,19 @@ export default function GuidedWorkspace({
                 {t.previewHint}
               </span>
             </div>
-            <span className="font-mono tabular-nums">
-              {activePaper.settings.size} · {toLocalDigits(totalMarks, paperLang, useLocal)} {t.totalMarks}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono tabular-nums">
+                {activePaper.settings.size} · {toLocalDigits(totalMarks, paperLang, useLocal)} {t.totalMarks}
+              </span>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1 rounded-md bg-[#0F5E4D] px-2.5 py-1 text-[11px] font-semibold text-white lg:hidden"
+              >
+                <Printer className="h-3 w-3" />
+                {uiLang === 'bn' ? 'প্রিন্ট' : 'Print'}
+              </button>
+            </div>
           </div>
           <ZoomablePaperFrame paper={activePaper} uiLang={uiLang}>
             <PaperPreview
