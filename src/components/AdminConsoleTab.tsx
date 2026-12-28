@@ -129,12 +129,40 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
     [token]
   );
 
-  const loadStatus = useCallback(async () => {
+  const loadStatus = useCallback(async (attempt = 0) => {
     setStatusLoading(true);
-    setStatusError(null);
+    if (attempt === 0) setStatusError(null);
     try {
-      const res = await fetch('/api/admin/status');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = await fetch('/api/admin/status', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      });
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1200));
+        return loadStatus(attempt + 1);
+      }
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok) {
+        setStatusError(
+          uiLang === 'bn'
+            ? `অ্যাডমিন সার্ভার থেকে ত্রুটি এসেছে (HTTP ${res.status})। কিছুক্ষণ পর আবার চেষ্টা করুন।`
+            : uiLang === 'ar'
+              ? `أعاد خادم المشرف خطأ (HTTP ${res.status}). حاول مرة أخرى بعد قليل.`
+              : `Admin server returned an error (HTTP ${res.status}). Please retry.`
+        );
+        return;
+      }
+      if (!contentType.includes('application/json')) {
+        setStatusError(
+          uiLang === 'bn'
+            ? 'এই ঠিকানায় অ্যাডমিন API চালু নেই (সার্ভার JSON এর বদলে HTML পাঠিয়েছে)।'
+            : uiLang === 'ar'
+              ? 'واجهة المشرف غير متوفرة على هذا الرابط (تم استلام HTML بدلاً من JSON).'
+              : 'Admin API is not responding with JSON on this URL.'
+        );
+        return;
+      }
       const data = (await res.json()) as {
         needsSetup?: boolean;
         claimDisabled?: boolean;
@@ -143,15 +171,26 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
       setNeedsSetup(Boolean(data.needsSetup));
       setClaimDisabled(Boolean(data.claimDisabled));
       setEnvLocked(Boolean(data.envLocked));
+      setStatusError(null);
     } catch {
-      setStatusError('Could not reach the admin server right now.');
+      if (attempt < 1) {
+        await new Promise((r) => setTimeout(r, 1200));
+        return loadStatus(attempt + 1);
+      }
+      setStatusError(
+        uiLang === 'bn'
+          ? 'এই মুহূর্তে অ্যাডমিন সার্ভারের সাথে সংযোগ করা যাচ্ছে না। সার্ভার চালু হলে আবার চেষ্টা করুন।'
+          : uiLang === 'ar'
+            ? 'تعذر الاتصال بخادم المشرف الآن. حاول مرة أخرى.'
+            : 'Could not reach the admin server right now.'
+      );
     } finally {
       setStatusLoading(false);
     }
-  }, []);
+  }, [uiLang]);
 
   useEffect(() => {
-    loadStatus();
+    void loadStatus(0);
   }, [loadStatus]);
 
   const loadConfig = useCallback(async () => {
@@ -159,10 +198,20 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
     setModelsLoading(true);
     setModelsNotice(null);
     try {
-      const res = await fetch('/api/admin/config', { headers: { Authorization: `Bearer ${token}` } });
+      const res = await fetch('/api/admin/config', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { Authorization: `Bearer ${token}` },
+      });
       if (res.status === 401) {
         setToken('');
-        setAuthError('Session expired. Please sign in again.');
+        setAuthError(
+          uiLang === 'bn'
+            ? 'সেশনের মেয়াদ শেষ হয়েছে। আবার সাইন ইন করুন।'
+            : uiLang === 'ar'
+              ? 'انتهت الجلسة. يرجى تسجيل الدخول مرة أخرى.'
+              : 'Session expired. Please sign in again.'
+        );
         return;
       }
       const data = (await res.json()) as {
@@ -183,11 +232,19 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
         if (typeof data.xaiModel === 'string' && data.xaiModel) setXaiModel(data.xaiModel);
       }
     } catch {
-      setModelsNotice({ ok: false, msg: 'Could not load model chains.' });
+      setModelsNotice({
+        ok: false,
+        msg:
+          uiLang === 'bn'
+            ? 'মডেল তালিকা লোড করা যায়নি।'
+            : uiLang === 'ar'
+              ? 'تعذر تحميل قائمة النماذج.'
+              : 'Could not load model chains.',
+      });
     } finally {
       setModelsLoading(false);
     }
-  }, [token]);
+  }, [token, uiLang]);
 
   const loadTickets = useCallback(
     async (filter: 'all' | TicketStatus) => {
@@ -197,11 +254,19 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
       try {
         const qs = filter === 'all' ? '' : `?status=${encodeURIComponent(filter)}`;
         const res = await fetch(`/api/admin/tickets${qs}`, {
+          cache: 'no-store',
+          credentials: 'same-origin',
           headers: { Authorization: `Bearer ${token}` },
         });
         if (res.status === 401) {
           setToken('');
-          setAuthError('Session expired. Please sign in again.');
+          setAuthError(
+            uiLang === 'bn'
+              ? 'সেশনের মেয়াদ শেষ হয়েছে। আবার সাইন ইন করুন।'
+              : uiLang === 'ar'
+                ? 'انتهت الجلسة. يرجى تسجيل الدخول مرة أخرى.'
+                : 'Session expired. Please sign in again.'
+          );
           return;
         }
         const data = (await res.json()) as {
@@ -221,12 +286,20 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
           });
         }
       } catch {
-        setTicketsNotice({ ok: false, msg: 'Could not load report tickets.' });
+        setTicketsNotice({
+          ok: false,
+          msg:
+            uiLang === 'bn'
+              ? 'রিপোর্ট টিকেট লোড করা যায়নি।'
+              : uiLang === 'ar'
+                ? 'تعذر تحميل تذاكر البلاغات.'
+                : 'Could not load report tickets.',
+        });
       } finally {
         setTicketsLoading(false);
       }
     },
-    [token]
+    [token, uiLang]
   );
 
   useEffect(() => {
@@ -240,11 +313,23 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
     setAuthError(null);
     if (needsSetup) {
       if (password.length < 8) {
-        setAuthError('Use at least 8 characters for the admin password.');
+        setAuthError(
+          uiLang === 'bn'
+            ? 'অ্যাডমিন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের দিন।'
+            : uiLang === 'ar'
+              ? 'استخدم 8 أحرف على الأقل لكلمة مرور المشرف.'
+              : 'Use at least 8 characters for the admin password.'
+        );
         return;
       }
       if (password !== confirmPassword) {
-        setAuthError('Passwords do not match.');
+        setAuthError(
+          uiLang === 'bn'
+            ? 'পাসওয়ার্ড দুটি মেলেনি।'
+            : uiLang === 'ar'
+              ? 'كلمتا المرور غير متطابقتين.'
+              : 'Passwords do not match.'
+        );
         return;
       }
     }
@@ -254,20 +339,47 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
       const endpoint = needsSetup ? '/api/admin/claim' : '/api/admin/login';
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ password }),
       });
-      const data = (await res.json()) as { ok?: boolean; token?: string; error?: string };
-      if (!res.ok || !data.ok || !data.token) {
-        setAuthError(data.error || 'Could not sign in.');
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setAuthError(
+          uiLang === 'bn'
+            ? `সার্ভার সঠিক উত্তর দেয়নি (HTTP ${res.status})। আবার চেষ্টা করুন।`
+            : uiLang === 'ar'
+              ? `لم يُعد الخادم استجابة صالحة (HTTP ${res.status}). حاول مرة أخرى.`
+              : `Server returned an unexpected response (HTTP ${res.status}).`
+        );
         return;
       }
+      const data = (await res.json()) as { ok?: boolean; token?: string; error?: string };
+      if (!res.ok || !data.ok || !data.token) {
+        setAuthError(
+          data.error ||
+            (uiLang === 'bn'
+              ? 'সাইন ইন করা যায়নি।'
+              : uiLang === 'ar'
+                ? 'تعذر تسجيل الدخول.'
+                : 'Could not sign in.')
+        );
+        return;
+      }
+      setStatusError(null);
       setToken(data.token);
       setNeedsSetup(false);
       setPassword('');
       setConfirmPassword('');
     } catch {
-      setAuthError('Network error while contacting the server.');
+      setAuthError(
+        uiLang === 'bn'
+          ? 'সার্ভারের সাথে সংযোগে সমস্যা হয়েছে। আবার চেষ্টা করুন।'
+          : uiLang === 'ar'
+            ? 'خطأ في الشبكة أثناء الاتصال بالخادم.'
+            : 'Network error while contacting the server.'
+      );
     } finally {
       setAuthBusy(false);
     }
@@ -278,6 +390,8 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
       try {
         await fetch('/api/admin/logout', {
           method: 'POST',
+          cache: 'no-store',
+          credentials: 'same-origin',
           headers: { Authorization: `Bearer ${token}` },
         });
       } catch {
@@ -460,19 +574,47 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
             </div>
             <p>
               {claimDisabled
-                ? 'Admin setup is disabled in production until ADMIN_PASSCODE is configured on the server. Set ADMIN_PASSCODE in your server environment variables and restart the app.'
+                ? uiLang === 'bn'
+                  ? 'সার্ভারে ADMIN_PASSCODE সেট না করা পর্যন্ত প্রোডাকশনে অ্যাডমিন সেটআপ বন্ধ থাকে। সার্ভার এনভায়রনমেন্টে ADMIN_PASSCODE যোগ করে অ্যাপটি রিস্টার্ট করুন।'
+                  : uiLang === 'ar'
+                    ? 'إعداد المشرف معطّل في بيئة الإنتاج حتى يتم تعيين ADMIN_PASSCODE على الخادم.'
+                    : 'Admin setup is disabled in production until ADMIN_PASSCODE is configured on the server. Set ADMIN_PASSCODE in your server environment variables and restart the app.'
                 : needsSetup
-                ? 'Create an admin password (8+ characters) to protect model fallback settings and incoming report tickets. In production, always set ADMIN_PASSCODE on the server.'
+                ? uiLang === 'bn'
+                  ? 'মডেল ফলব্যাক ও শিক্ষক রিপোর্ট টিকেট সুরক্ষিত রাখতে একটি অ্যাডমিন পাসওয়ার্ড (৮+ অক্ষর) তৈরি করুন। প্রোডাকশনে সবসময় সার্ভারে ADMIN_PASSCODE সেট করুন।'
+                  : uiLang === 'ar'
+                    ? 'أنشئ كلمة مرور للمشرف (8+ أحرف) لحماية إعدادات النماذج وتذاكر البلاغات.'
+                    : 'Create an admin password (8+ characters) to protect model fallback settings and incoming report tickets. In production, always set ADMIN_PASSCODE on the server.'
                 : envLocked
-                ? 'This console is locked by the ADMIN_PASSCODE secret configured on your server. Enter that exact secret below. To change or remove it, update ADMIN_PASSCODE in your server Secrets panel.'
-                : 'Enter your admin password to manage AI fallback models and solve teacher report tickets.'}
+                ? uiLang === 'bn'
+                  ? 'এই কনসোলটি সার্ভারে সেট করা ADMIN_PASSCODE দ্বারা সুরক্ষিত। নিচে সেই পাসকোডটি দিন।'
+                  : uiLang === 'ar'
+                    ? 'لوحة التحكم محمية بواسطة ADMIN_PASSCODE المضبوط على الخادم. أدخله أدناه.'
+                    : 'This console is locked by the ADMIN_PASSCODE secret configured on your server. Enter that exact secret below. To change or remove it, update ADMIN_PASSCODE in your server Secrets panel.'
+                : uiLang === 'bn'
+                  ? 'AI ফলব্যাক মডেল ও শিক্ষকদের রিপোর্ট টিকেট পরিচালনা করতে আপনার অ্যাডমিন পাসওয়ার্ড দিন।'
+                  : uiLang === 'ar'
+                    ? 'أدخل كلمة مرور المشرف لإدارة نماذج الذكاء الاصطناعي وتذاكر بلاغات المعلمين.'
+                    : 'Enter your admin password to manage AI fallback models and solve teacher report tickets.'}
             </p>
           </div>
         </div>
 
         {claimDisabled && (
           <div className="rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#92400E]">
-            Nobody can claim Admin while <code className="font-mono">ADMIN_PASSCODE</code> is empty in production. Add it to your host environment and reload.
+            {uiLang === 'bn' ? (
+              <>
+                প্রোডাকশনে <code className="font-mono">ADMIN_PASSCODE</code> খালি থাকলে কেউ অ্যাডমিন হতে পারবে না। সার্ভারে এটি যোগ করে রিলোড করুন।
+              </>
+            ) : uiLang === 'ar' ? (
+              <>
+                لا يمكن لأحد تولي صلاحية المشرف طالما <code className="font-mono">ADMIN_PASSCODE</code> فارغ في الإنتاج.
+              </>
+            ) : (
+              <>
+                Nobody can claim Admin while <code className="font-mono">ADMIN_PASSCODE</code> is empty in production. Add it to your host environment and reload.
+              </>
+            )}
           </div>
         )}
 
@@ -481,11 +623,11 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
             <span>{statusError}</span>
             <button
               type="button"
-              onClick={() => void loadStatus()}
+              onClick={() => void loadStatus(0)}
               className="inline-flex items-center gap-1 font-semibold underline"
             >
               <RefreshCw className="h-3 w-3" />
-              Retry
+              {uiLang === 'bn' ? 'আবার চেষ্টা' : uiLang === 'ar' ? 'إعادة المحاولة' : 'Retry'}
             </button>
           </div>
         )}
@@ -494,7 +636,17 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
         <form onSubmit={handleAuthSubmit} className="space-y-3">
           <div className="space-y-1">
             <label className="block text-xs font-medium text-[#475569]">
-              {needsSetup ? 'New admin password' : 'Admin password'}
+              {needsSetup
+                ? uiLang === 'bn'
+                  ? 'নতুন অ্যাডমিন পাসওয়ার্ড'
+                  : uiLang === 'ar'
+                    ? 'كلمة مرور المشرف الجديدة'
+                    : 'New admin password'
+                : uiLang === 'bn'
+                  ? 'অ্যাডমিন পাসওয়ার্ড'
+                  : uiLang === 'ar'
+                    ? 'كلمة مرور المشرف'
+                    : 'Admin password'}
             </label>
             <div className="relative">
               <input
@@ -502,13 +654,43 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete={needsSetup ? 'new-password' : 'current-password'}
-                placeholder={needsSetup ? 'Minimum 8 characters' : envLocked ? 'Enter ADMIN_PASSCODE' : 'Enter password'}
+                placeholder={
+                  needsSetup
+                    ? uiLang === 'bn'
+                      ? 'কমপক্ষে ৮ অক্ষর'
+                      : uiLang === 'ar'
+                        ? '8 أحرف على الأقل'
+                        : 'Minimum 8 characters'
+                    : envLocked
+                      ? uiLang === 'bn'
+                        ? 'ADMIN_PASSCODE লিখুন'
+                        : uiLang === 'ar'
+                          ? 'أدخل ADMIN_PASSCODE'
+                          : 'Enter ADMIN_PASSCODE'
+                      : uiLang === 'bn'
+                        ? 'পাসওয়ার্ড লিখুন'
+                        : uiLang === 'ar'
+                          ? 'أدخل كلمة المرور'
+                          : 'Enter password'
+                }
                 className="w-full rounded-lg border border-[#DCE1E8] bg-white py-2 ps-3 pe-10 text-sm text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-label={
+                  showPassword
+                    ? uiLang === 'bn'
+                      ? 'পাসওয়ার্ড লুকান'
+                      : uiLang === 'ar'
+                        ? 'إخفاء كلمة المرور'
+                        : 'Hide password'
+                    : uiLang === 'bn'
+                      ? 'পাসওয়ার্ড দেখান'
+                      : uiLang === 'ar'
+                        ? 'إظهار كلمة المرور'
+                        : 'Show password'
+                }
                 className="absolute inset-y-0 end-0 flex w-9 items-center justify-center text-[#64748B] hover:text-[#17202A]"
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -518,13 +700,15 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
 
           {needsSetup && (
             <div className="space-y-1">
-              <label className="block text-xs font-medium text-[#475569]">Confirm password</label>
+              <label className="block text-xs font-medium text-[#475569]">
+                {uiLang === 'bn' ? 'পাসওয়ার্ড নিশ্চিত করুন' : uiLang === 'ar' ? 'تأكيد كلمة المرور' : 'Confirm password'}
+              </label>
               <input
                 type={showPassword ? 'text' : 'password'}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 autoComplete="new-password"
-                placeholder="Re-enter password"
+                placeholder={uiLang === 'bn' ? 'পাসওয়ার্ড আবার লিখুন' : uiLang === 'ar' ? 'أعد إدخال كلمة المرور' : 'Re-enter password'}
                 className="w-full rounded-lg border border-[#DCE1E8] bg-white px-3 py-2 text-sm text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
               />
             </div>
@@ -535,7 +719,19 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
               <p>{authError}</p>
               {envLocked && (
                 <p className="text-[11px] opacity-90">
-                  Tip: Check the exact value of <code className="font-mono">ADMIN_PASSCODE</code> in your host Secrets (no extra spaces).
+                  {uiLang === 'bn' ? (
+                    <>
+                      পরামর্শ: সার্ভার Secrets-এ <code className="font-mono">ADMIN_PASSCODE</code>-এর মান হুবহু মিলিয়ে দেখুন (অতিরিক্ত স্পেস ছাড়া)।
+                    </>
+                  ) : uiLang === 'ar' ? (
+                    <>
+                      ملاحظة: تحقق من قيمة <code className="font-mono">ADMIN_PASSCODE</code> في إعدادات الخادم دون مسافات إضافية.
+                    </>
+                  ) : (
+                    <>
+                      Tip: Check the exact value of <code className="font-mono">ADMIN_PASSCODE</code> in your host Secrets (no extra spaces).
+                    </>
+                  )}
                 </p>
               )}
             </div>
@@ -548,14 +744,27 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
           >
             <Shield className="h-3.5 w-3.5" />
             {authBusy
-              ? 'Verifying...'
+              ? uiLang === 'bn'
+                ? 'যাচাই হচ্ছে...'
+                : uiLang === 'ar'
+                  ? 'جارٍ التحقق...'
+                  : 'Verifying...'
               : needsSetup
-              ? 'Set Admin Password & Enter'
-              : 'Unlock Admin Console'}
+                ? uiLang === 'bn'
+                  ? 'পাসওয়ার্ড সেট করে প্রবেশ করুন'
+                  : uiLang === 'ar'
+                    ? 'تعيين كلمة المرور والدخول'
+                    : 'Set Admin Password & Enter'
+                : uiLang === 'bn'
+                  ? 'অ্যাডমিন কনসোল খুলুন'
+                  : uiLang === 'ar'
+                    ? 'فتح لوحة المشرف'
+                    : 'Unlock Admin Console'}
           </button>
 
           <p className="text-center text-[11px] text-[#64748B]">
-            Direct link: <code className="font-mono">#admin</code>
+            {uiLang === 'bn' ? 'সরাসরি লিংক: ' : uiLang === 'ar' ? 'رابط مباشر: ' : 'Direct link: '}
+            <code className="font-mono">#admin</code>
           </p>
         </form>
         )}

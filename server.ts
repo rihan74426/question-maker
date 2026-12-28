@@ -1642,20 +1642,32 @@ app.post('/api/feedback', async (req, res) => {
 });
 
 // Admin Auth & Console APIs
+app.use('/api/admin', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
+
 app.get('/api/admin/status', (req, res) => {
-  const store = readAdminStore();
-  const { envLocked, hasClaimedPassword, claimDisabled } = getAdminAuthMode(store);
-  const token = extractBearerToken(req);
-  const exp = token ? adminSessions.get(token) : undefined;
-  const authenticated = Boolean(exp && exp > Date.now());
-  res.json({
-    ok: true,
-    envLocked,
-    hasClaimedPassword,
-    needsSetup: !envLocked && !hasClaimedPassword && !claimDisabled,
-    claimDisabled,
-    authenticated,
-  });
+  try {
+    const store = readAdminStore();
+    const { envLocked, hasClaimedPassword, claimDisabled } = getAdminAuthMode(store);
+    const token = extractBearerToken(req);
+    const exp = token ? adminSessions.get(token) : undefined;
+    const authenticated = Boolean(exp && exp > Date.now());
+    res.json({
+      ok: true,
+      envLocked,
+      hasClaimedPassword,
+      needsSetup: !envLocked && !hasClaimedPassword && !claimDisabled,
+      claimDisabled,
+      authenticated,
+    });
+  } catch (err) {
+    console.error('[admin/status] error:', err);
+    res.status(500).json({ ok: false, error: 'Admin status check failed on the server.' });
+  }
 });
 
 app.post('/api/admin/claim', (req, res) => {
