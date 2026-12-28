@@ -93,8 +93,8 @@ export function validateGenerateRequest(
   }
 
   const topicRaw = typeof obj.topic === 'string' ? obj.topic.replace(/[\r\n]+/g, ' ').trim() : '';
-  if (topicRaw.length > 200) {
-    return { ok: false, error: 'topic must be at most 200 characters.' };
+  if (topicRaw.length > 4000) {
+    return { ok: false, error: 'topic must be at most 4000 characters.' };
   }
 
   const language = obj.language as PaperLang;
@@ -308,7 +308,7 @@ export function buildGeneratePrompts(req: GeneratePaperRequest): {
   }
 
   const sanitizedTopic = req.topic
-    ? req.topic.replace(/[\r\n\[\]]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200)
+    ? req.topic.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 4000)
     : '';
 
   const user = [
@@ -363,10 +363,13 @@ function repairJsonText(raw: string): string {
         out += '\\\\';
         continue;
       }
-      // Common LaTeX commands starting with valid JSON escape letters (e.g. \frac, \times, \right, \begin, \theta, \rho)
-      if (/[fbrt]/.test(next) && /^[a-zA-Z]{2,}/.test(text.slice(i + 1, i + 8))) {
-        const word = text.slice(i + 1, i + 10).match(/^[a-zA-Z]+/)?.[0] ?? '';
-        const isLatex = /^(frac|forall|begin|beta|binom|bar|boxed|times|theta|tan|text|tilde|triangle|top|right|rho|rangle|real|rightarrow|Rightarrow)$/.test(word);
+      // Common LaTeX commands starting with valid JSON escape letters (e.g. \frac, \neq, \times, \to, \right, \begin)
+      if (/[fbrtn]/.test(next) && /^[a-zA-Z]{2,}/.test(text.slice(i + 1, i + 12))) {
+        const word = text.slice(i + 1, i + 14).match(/^[a-zA-Z]+/)?.[0] ?? '';
+        const isLatex =
+          /^(frac|forall|floor|begin|beta|binom|bar|boxed|times|theta|tan|text|tilde|triangle|top|to|tau|right|rho|rangle|real|rightarrow|Rightarrow|neq|ne|nu|nabla|notin|natural|nmid|not)$/.test(
+            word
+          );
         if (isLatex) {
           out += '\\\\';
           continue;
@@ -543,8 +546,8 @@ export function validateGeneratedPaper(
   }
 
   const expectedTotal = CONTRACT_TYPES.reduce((s, t) => s + req.counts[t], 0);
-  if (rawQuestions.length === 0 || Math.abs(rawQuestions.length - expectedTotal) > 2) {
-    errors.push(`Expected about ${expectedTotal} questions (±2), received ${rawQuestions.length}.`);
+  if (rawQuestions.length === 0) {
+    errors.push(`Expected ${expectedTotal} questions, received 0.`);
   }
 
   const normalized: ContractQuestion[] = [];
@@ -652,14 +655,22 @@ export function validateGeneratedPaper(
     }
 
     if (qType === 'fill') {
-      if (hasOptionsProp && Array.isArray(q.options) && q.options.length > 0) {
-        errors.push(`${label} (fill): must not include options.`);
-      }
       // Normalize any run of 2+ underscores or dotted blank into standard "___"
-      text = text.replace(/_{2,}/g, '___');
+      text = text.replace(/_{2,}|\.{4,}/g, '___');
       const blanks = text.match(/___/g) ?? [];
-      if (blanks.length !== 1) {
-        errors.push(`${label} (fill): text must contain exactly one "___" blank (found ${blanks.length}).`);
+      if (blanks.length === 0) {
+        const endMark = req.language === 'bn' ? '।' : req.language === 'ar' ? '.' : '.';
+        text = `${text.replace(/[.:?।]\s*$/, '')} ___${endMark}`;
+      } else if (blanks.length > 1) {
+        // Keep the first blank clean and turn extra blank markers into gentle prose blanks
+        let seenFirst = false;
+        text = text.replace(/___/g, () => {
+          if (!seenFirst) {
+            seenFirst = true;
+            return '___';
+          }
+          return '(...)';
+        });
       }
       normalized.push({
         id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
@@ -677,11 +688,8 @@ export function validateGeneratedPaper(
     }
 
     if (qType === 'cq') {
-      if (hasOptionsProp && Array.isArray(q.options) && q.options.length > 0) {
-        errors.push(`${label} (cq): must not include options.`);
-      }
-      if (text.length < 20 || text.length > 1800) {
-        errors.push(`${label} (cq): text length must be 20-1800 chars (got ${text.length}).`);
+      if (text.length < 15 || text.length > 2400) {
+        errors.push(`${label} (cq): text length must be 15-2400 chars (got ${text.length}).`);
       }
       normalized.push({
         id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
@@ -698,8 +706,12 @@ export function validateGeneratedPaper(
     }
   });
 
-  if (errors.length > 0 || normalized.length === 0) {
+  if (normalized.length === 0) {
     return { ok: false, errors: errors.length > 0 ? errors : ['No valid questions emitted.'] };
+  }
+  // If we salvaged enough valid questions (at least 60% of expectedTotal and >=1), return them instead of discarding the whole paper
+  if (errors.length > 0 && normalized.length < Math.max(1, Math.ceil(expectedTotal * 0.6))) {
+    return { ok: false, errors };
   }
 
   return {

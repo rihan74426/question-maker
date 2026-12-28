@@ -74,10 +74,10 @@ export function saveActivePaperId(id: string): void {
 }
 
 export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
-  schoolName: 'আত্-তালিমুন নববী আলিম মাদ্রাসা',
-  schoolNameAlt: 'مدرسة التعليم النبوى العالم',
-  schoolAddress: 'বহদ্দারহাট, চট্টগ্রাম',
-  examTitle: '২য় সাময়িক পরীক্ষা’২৬',
+  schoolName: '',
+  schoolNameAlt: '',
+  schoolAddress: '',
+  examTitle: '২য় সাময়িক পরীক্ষা ২০২৬',
   defaultDuration: '২ ঘণ্টা ৩০ মিনিট',
   defaultInstructions: '',
   logoDataUrl: '',

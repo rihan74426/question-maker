@@ -61,7 +61,10 @@ export default function AIPanel({
   const paperPurpose = activePaper.settings.paperPurpose ?? 'question-paper';
 
   const captureError = (err: unknown, fallback: string) => {
-    setErrorNeedsKey(err instanceof FriendlyAIError && err.code === 'ai_not_configured');
+    setErrorNeedsKey(
+      err instanceof FriendlyAIError &&
+        (err.code === 'ai_not_configured' || err.code === 'daily_quota_reached')
+    );
     setError(err instanceof Error ? err.message : fallback);
   };
 

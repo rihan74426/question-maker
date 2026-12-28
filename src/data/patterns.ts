@@ -599,8 +599,8 @@ export const BUILTIN_PATTERNS: PaperPattern[] = [
   {
     id: 'coaching_mcq_30',
     group: 'coaching',
-    name: 'কোচিং সেন্টার — MCQ মডেল টেস্ট (৩০ নম্বর)',
-    nameEn: 'Coaching — MCQ Model Test (30)',
+    name: 'কোচিং সেন্টার — MCQ মডেল টেস্ট (নমুনা ৩টি প্রশ্ন)',
+    nameEn: 'Coaching — MCQ Model Test (3-question sample starter)',
     classRange: 'SSC / HSC',
     subject: 'যেকোনো বিষয়',
     paperLang: 'bn',
@@ -610,7 +610,7 @@ export const BUILTIN_PATTERNS: PaperPattern[] = [
     duration: '৩০ মিনিট',
     columns: 2,
     headerTemplate: 'minimal',
-    source: 'Bangladesh Coaching Centre OMR MCQ sheet',
+    source: 'Sample starter (3 example MCQs — add or generate the remaining 27)',
     lastChecked: '2026-12-26',
     sections: [
       { title: 'বহুনির্বাচনি অভীক্ষা (OMR শীটে উত্তর দাও)', kind: 'mcq', count: 30, marksEach: 1 },
@@ -874,11 +874,11 @@ export function buildQuestionsFromPattern(pattern: PaperPattern): PaperQuestion[
 export function createSamplePaper(): QuestionPaper {
   return {
     id: 'paper_sample_madrasa',
-    title: '৭ম শ্রেণি — সমাজ ও বিজ্ঞান (নমুনা)',
-    schoolName: 'আত্-তালিমুন নববী আলিম মাদ্রাসা',
-    schoolNameAlt: 'مدرسة التعليم النبوى العالم',
-    schoolAddress: 'বহদ্দারহাট, চট্টগ্রাম',
-    examTitle: '২য় সাময়িক পরীক্ষা’২৬',
+    title: '৭ম শ্রেণি — গণিত ও বিজ্ঞান (নমুনা)',
+    schoolName: 'আদর্শ স্কুল ও মাদ্রাসা (নমুনা)',
+    schoolNameAlt: '',
+    schoolAddress: 'ঢাকা / চট্টগ্রাম',
+    examTitle: '২য় সাময়িক পরীক্ষা ২০২৬',
     className: '৭ম শ্রেণি',
     subject: 'গণিত ও বিজ্ঞান',
     paperCode: 'ক-সেট',
@@ -1000,10 +1000,10 @@ export interface PaperLangDefaults {
 export const PAPER_LANG_DEFAULTS: Record<PaperLang, PaperLangDefaults> = {
   bn: {
     title: 'নতুন প্রশ্নপত্র',
-    schoolName: 'আত্-তালিমুন নববী আলিম মাদ্রাসা',
-    schoolNameAlt: 'مدرسة التعليم النبوى العالم',
-    schoolAddress: 'বহদ্দারহাট, চট্টগ্রাম',
-    examTitle: '২য় সাময়িক পরীক্ষা’২৬',
+    schoolName: 'আপনার প্রতিষ্ঠানের নাম',
+    schoolNameAlt: '',
+    schoolAddress: '',
+    examTitle: '২য় সাময়িক পরীক্ষা ২০২৬',
     className: '৭ম শ্রেণি',
     subject: 'গণিত ও বিজ্ঞান',
     paperCode: 'ক-সেট',
@@ -1028,7 +1028,7 @@ export const PAPER_LANG_DEFAULTS: Record<PaperLang, PaperLangDefaults> = {
   },
   ar: {
     title: 'ورقة اختبار جديدة',
-    schoolName: 'مدرسة التعليم النبوي العالم',
+    schoolName: 'اسم المدرسة / المعهد',
     schoolNameAlt: '',
     schoolAddress: '',
     examTitle: 'الامتحان الثاني 2026',
@@ -1044,8 +1044,8 @@ export const PAPER_LANG_DEFAULTS: Record<PaperLang, PaperLangDefaults> = {
 
 const EXTRA_KNOWN_DEFAULTS: Record<string, string[]> = {
   title: ['৭ম শ্রেণি — সমাজ ও বিজ্ঞান (নমুনা)'],
+  schoolName: ['আদর্শ স্কুল ও মাদ্রাসা (নমুনা)'],
   duration: ['২ ঘণ্টা ৩০ মিনিট'],
-  schoolNameAlt: ['مدرسة التعليم النبوى العالم', 'مدرسة التعليم النبوي العالم'],
 };
 
 function isDefaultOrEmpty(

@@ -99,7 +99,10 @@ function readBracedGroup(src: string, start: number): [string, number] {
 }
 
 function latexToMathComponents(rawLatex: string): MathComponent[] {
-  const s = rawLatex.trim();
+  const s = rawLatex
+    .trim()
+    .replace(/\^\s*\{\s*\\(?:circ|degree)\s*\}/g, '°')
+    .replace(/\^\s*\\(?:circ|degree)\b/g, '°');
   const out: MathComponent[] = [];
   let i = 0;
 
@@ -147,6 +150,20 @@ function latexToMathComponents(rawLatex: string): MathComponent[] {
         out.push(new MathRun(LATEX_SYMBOLS[cmd] ?? cmd.slice(1)));
         continue;
       }
+    }
+
+    if (s[i] === '^' || s[i] === '_') {
+      const op = s[i];
+      i++;
+      const [script, next] = readBracedGroup(s, i);
+      i = next;
+      const scriptComp = latexToMathComponents(script);
+      out.push(
+        op === '^'
+          ? new MathSuperScript({ children: [new MathRun('')], superScript: scriptComp })
+          : new MathSubScript({ children: [new MathRun('')], subScript: scriptComp })
+      );
+      continue;
     }
 
     let token = '';
@@ -668,7 +685,7 @@ export async function exportPaperToDocx(
     const qLang = q.lang || lang;
     const qRtl = qLang === 'ar';
     const qFontSpec = qLang === 'ar' ? arFontSpec : fontSpec;
-    const numLabel = formatQuestionNumber(qCounter - 1, paper.settings.numberingStyle);
+    const numLabel = formatQuestionNumber(qCounter - 1, paper.settings.numberingStyle, useLocal);
     const qMarks = calculateQuestionMarks(q);
     const markText = formatMarksBadge(qMarks, lang, useBrackets, useLocal);
     const subStyle =
@@ -892,7 +909,7 @@ export async function exportPaperToDocx(
                   ...(item.marks && item.marks > 0
                     ? [
                         new TextRun({
-                          text: `   ${formatMarksBadge(item.marks, lang, useBrackets)}`,
+                          text: `   ${formatMarksBadge(item.marks, lang, useBrackets, useLocal)}`,
                           size: halfPt - 2,
                           font: fontSpec,
                           color: '334155',
@@ -975,7 +992,7 @@ export async function exportPaperToDocx(
                 rtl: isRtl,
               }),
               new TextRun({
-                text: `   ${formatMarksBadge(part.marks, lang, useBrackets)}`,
+                text: `   ${formatMarksBadge(part.marks, lang, useBrackets, useLocal)}`,
                 size: halfPt - 2,
                 font: fontSpec,
                 color: '334155',
@@ -1244,18 +1261,21 @@ export async function exportPaperToDocx(
       if (q.kind === 'section' || q.kind === 'passage') continue;
       idx += 1;
       if (q.kind === 'mcq') {
-        const ansIdx = q.answerIndex ?? 0;
-        const optText = q.options?.[ansIdx] ?? '';
+        const hasAns =
+          typeof q.answerIndex === 'number' &&
+          q.answerIndex >= 0 &&
+          q.answerIndex < (q.options?.length ?? 0);
+        const ansIdx = hasAns ? q.answerIndex! : -1;
+        const optText = hasAns ? (q.options?.[ansIdx] ?? '') : '—';
         answerKeyChildren.push(
           new Paragraph({
             bidirectional: isRtl,
             spacing: { after: 40 },
             children: [
               new TextRun({
-                text: `${formatQuestionNumber(idx - 1, paper.settings.numberingStyle)} ${formatOptionLabel(
-                  ansIdx,
-                  lang
-                )} `,
+                text: `${formatQuestionNumber(idx - 1, paper.settings.numberingStyle, useLocal)} ${
+                  hasAns ? `${formatOptionLabel(ansIdx, lang)} ` : ''
+                }`,
                 bold: true,
                 size: halfPt - 1,
                 font: fontSpec,

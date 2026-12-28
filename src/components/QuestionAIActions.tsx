@@ -38,6 +38,12 @@ function buildQuestionActionPrompt(
     answerText: q.answerText,
     statements: q.statements,
     statementPrompt: q.statementPrompt,
+    subItems: q.subItems?.map((s) => ({ text: s.text, marks: s.marks })),
+    wordList: q.wordList,
+    tableHeaders: q.tableHeaders,
+    tableRows: q.tableRows,
+    passageTitle: q.passageTitle,
+    passageBody: q.passageBody,
   });
 
   const langLabel = qLang === 'bn' ? 'Bangla' : qLang === 'ar' ? 'Arabic' : 'English';
@@ -114,11 +120,37 @@ export default function QuestionAIActions({
         if (updated.statementPrompt) {
           patch.statementPrompt = updated.statementPrompt;
         }
+        if (question.kind === 'group') {
+          if (updated.subItems && updated.subItems.length > 0) {
+            patch.subItems = updated.subItems;
+          }
+          if (typeof updated.wordList === 'string' && updated.wordList.trim()) {
+            patch.wordList = updated.wordList;
+          }
+        }
+        if (question.kind === 'table') {
+          if (updated.tableHeaders && updated.tableHeaders.length > 0) {
+            patch.tableHeaders = updated.tableHeaders;
+          }
+          if (updated.tableRows && updated.tableRows.length > 0) {
+            patch.tableRows = updated.tableRows;
+          }
+        }
+        if (question.kind === 'passage') {
+          if (typeof updated.passageTitle === 'string' && updated.passageTitle.trim()) {
+            patch.passageTitle = updated.passageTitle;
+          }
+          if (typeof updated.passageBody === 'string' && updated.passageBody.trim()) {
+            patch.passageBody = updated.passageBody;
+          }
+        }
         onApplyPatch(patch);
       }
       setOpen(false);
     } catch (err) {
-      const needsKey = err instanceof FriendlyAIError && err.code === 'ai_not_configured';
+      const needsKey =
+        err instanceof FriendlyAIError &&
+        (err.code === 'ai_not_configured' || err.code === 'daily_quota_reached');
       setError({
         msg:
           err instanceof Error

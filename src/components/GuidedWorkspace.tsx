@@ -114,7 +114,7 @@ const MATH_SYMBOLS = [
   { label: '÷', insert: '$\\div$' },
   { label: '≤', insert: '$\\leq$' },
   { label: '≥', insert: '$\\geq$' },
-  { label: '°', insert: '$^\\circ$' },
+  { label: '°', insert: '°' },
 ];
 
 const ARABIC_HARAKAT = ['َ', 'ُ', 'ِ', 'ْ', 'ّ', 'ً', 'ٍ', 'ٌ', 'ٰ', 'ـ', 'ة', 'ء'];
@@ -217,6 +217,7 @@ const COPY = {
     tryAgain: 'আবার চেষ্টা করুন',
     errGenFailed: 'এই মুহূর্তে পরিষ্কার প্রশ্ন তৈরি করা যায়নি। দয়া করে আবার চেষ্টা করুন — আপনার আগের প্রশ্নপত্র বদলানো হয়নি।',
     errBusy: 'ফ্রি সহায়কটি এখন একটু ব্যস্ত। কয়েক সেকেন্ড অপেক্ষা করে আবার চেষ্টা করুন।',
+    errDailyQuota: 'আজকের বিল্ট-ইন ফ্রি AI কোটা শেষ হয়ে গেছে। আপনি চাইলে সেটিংসে নিজের ফ্রি API কী যুক্ত করতে পারেন অথবা আগামীকাল আবার চেষ্টা করুন।',
     errNoKey: 'স্বয়ংক্রিয় প্রশ্ন তৈরির সুবিধা এখনো চালু করা হয়নি। আপনি নিজে প্রশ্ন যোগ করতে পারেন অথবা সেটিংসে নিজের কী যুক্ত করতে পারেন।',
     openSettings: 'সেটিংস খুলুন',
     photoToggle: 'বইয়ের পাতার ছবি থেকে প্রশ্ন তৈরি করুন',
@@ -308,6 +309,7 @@ const COPY = {
     tryAgain: 'Try Again',
     errGenFailed: "Couldn't build a clean set of questions just now. Please tap Try Again — your existing paper was not changed.",
     errBusy: 'The free helper is busy right now. Wait a few seconds and tap Try Again.',
+    errDailyQuota: "Today's built-in free AI daily quota is used up. You can add your own free API key in Settings or try again tomorrow.",
     errNoKey: 'The built-in helper is not turned on yet. You can add questions manually below or add your own key in Settings.',
     openSettings: 'Open Settings',
     photoToggle: 'Use a Textbook Photo',
@@ -399,6 +401,7 @@ const COPY = {
     tryAgain: 'حاول مرة أخرى',
     errGenFailed: 'تعذر إعداد مجموعة أسئلة سليمة الآن. اضغط حاول مرة أخرى — لم تتغير ورقتك الحالية.',
     errBusy: 'المساعد المجاني مشغول حاليًا. انتظر ثوانٍ قليلة ثم حاول مرة أخرى.',
+    errDailyQuota: 'تم استنفاد الحصة اليومية المجانية المدمجة للذكاء الاصطناعي. يمكنك إضافة مفتاحك المجاني في الإعدادات أو المحاولة غدًا.',
     errNoKey: 'المساعد المدمج غير مفعّل بعد. يمكنك إضافة الأسئلة يدويًا أو إدخال مفتاحك في الإعدادات.',
     openSettings: 'فتح الإعدادات',
     photoToggle: 'استخدم صورة من الكتاب',
@@ -715,13 +718,23 @@ export default function GuidedWorkspace({
       if (err.code === 'ai_not_configured') {
         return { code: err.code, message: t.errNoKey, retryable: false };
       }
+      if (err.code === 'daily_quota_reached') {
+        return { code: err.code, message: t.errDailyQuota, retryable: false };
+      }
       if (err.code === 'provider_busy' || err.code === 'rate_limited') {
         return { code: err.code, message: t.errBusy, retryable: true };
       }
       if (err.code === 'generation_failed') {
         return { code: err.code, message: t.errGenFailed, retryable: true };
       }
-      return { code: err.code, message: t.errGenFailed, retryable: err.retryable };
+      return {
+        code: err.code,
+        message: err.message && err.message !== err.code ? err.message : t.errGenFailed,
+        retryable: err.retryable,
+      };
+    }
+    if (err instanceof Error && /failed to fetch|network/i.test(err.message)) {
+      return { code: 'network', message: t.errBusy, retryable: true };
     }
     return { code: 'other', message: t.errGenFailed, retryable: true };
   };
@@ -740,7 +753,7 @@ export default function GuidedWorkspace({
     const request: GeneratePaperRequest = {
       subject: effectiveSubject.slice(0, 64),
       class: effectiveClass.slice(0, 32),
-      topic: (overrideTopic ?? topic).trim().slice(0, 200) || undefined,
+      topic: (overrideTopic ?? topic).trim().slice(0, 4000) || undefined,
       language: paperLang,
       questionTypes: selectedTypes,
       difficulty,
@@ -749,6 +762,20 @@ export default function GuidedWorkspace({
       paperPurpose,
       examStyle,
     };
+
+    if (totalSelectedCount > 30) {
+      setAiError({
+        code: 'invalid_request',
+        message:
+          uiLang === 'bn'
+            ? 'একবারে সর্বোচ্চ ৩০টি প্রশ্ন তৈরি করা যায়। দয়া করে সংখ্যা কমিয়ে আবার চেষ্টা করুন।'
+            : uiLang === 'ar'
+            ? 'يمكن إنشاء ٣٠ سؤالًا كحد أقصى في المرة الواحدة. يرجى تقليل العدد.'
+            : 'You can generate up to 30 questions at a time. Please lower the total count.',
+        retryable: false,
+      });
+      return;
+    }
 
     setAiError(null);
     setAiBusy(true);
@@ -829,7 +856,7 @@ export default function GuidedWorkspace({
 
   const handleMakeFromPhotoText = () => {
     if (!extractedText.trim()) return;
-    const snippet = extractedText.replace(/\s+/g, ' ').trim().slice(0, 200);
+    const snippet = extractedText.replace(/\s+/g, ' ').trim().slice(0, 4000);
     setTopic(snippet);
     handleGenerate(snippet);
   };
@@ -1070,7 +1097,7 @@ export default function GuidedWorkspace({
     reader.onload = () => {
       try {
         const parsed = parsePaperJson(String(reader.result ?? ''));
-        onImportPaper(parsed);
+        onImportPaper({ ...parsed, id: createId('paper'), updatedAt: new Date().toISOString() });
         flash('Paper loaded');
       } catch {
         flash('Invalid JSON backup file');
@@ -1685,9 +1712,19 @@ export default function GuidedWorkspace({
                   {t.replaceExisting}
                 </label>
 
+                {totalSelectedCount > 30 && (
+                  <p className="rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+                    {uiLang === 'bn'
+                      ? `মোট ${totalSelectedCount}টি প্রশ্ন বাছাই করা হয়েছে — একবারে সর্বোচ্চ ৩০টি প্রশ্ন তৈরি করা যায়।`
+                      : uiLang === 'ar'
+                      ? `تم اختيار ${totalSelectedCount} سؤالًا — الحد الأقصى ٣٠ سؤالًا في المرة الواحدة.`
+                      : `${totalSelectedCount} questions selected — maximum is 30 per request.`}
+                  </p>
+                )}
+
                 <button
                   type="button"
-                  disabled={aiBusy || totalSelectedCount < 1}
+                  disabled={aiBusy || totalSelectedCount < 1 || totalSelectedCount > 30}
                   onClick={() => handleGenerate()}
                   className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F5E4D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0B473A] disabled:opacity-50"
                 >
@@ -1713,7 +1750,7 @@ export default function GuidedWorkspace({
                           {t.tryAgain}
                         </button>
                       )}
-                      {aiError.code === 'ai_not_configured' && (
+                      {(aiError.code === 'ai_not_configured' || aiError.code === 'daily_quota_reached') && (
                         <button
                           type="button"
                           onClick={() => onOpenSettings('ai')}
@@ -2048,7 +2085,7 @@ export default function GuidedWorkspace({
                           {q.kind === 'mcq' && q.options && (
                             <div className="mt-2 space-y-1.5">
                               {q.options.map((opt, optIdx) => {
-                                const isAns = (q.answerIndex ?? 0) === optIdx;
+                                const isAns = typeof q.answerIndex === 'number' && q.answerIndex === optIdx;
                                 return (
                                   <div key={optIdx} className="flex items-center gap-2">
                                     <button

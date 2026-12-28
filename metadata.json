@@ -1,5 +1,8 @@
 {
   "name": "Question Maker",
   "description": "A clean workspace for creating, organizing, previewing, and exporting question sets and quizzes.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

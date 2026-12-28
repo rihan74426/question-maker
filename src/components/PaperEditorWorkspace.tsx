@@ -113,7 +113,7 @@ const MATH_SYMBOLS = [
   { label: '≤', insert: '$\\leq$' },
   { label: '≥', insert: '$\\geq$' },
   { label: '≠', insert: '$\\neq$' },
-  { label: '°', insert: '$^\\circ$' },
+  { label: '°', insert: '°' },
   { label: '∠', insert: '$\\angle$' },
   { label: '△', insert: '$\\triangle$' },
   { label: '∑', insert: '$\\sum$' },
@@ -552,8 +552,9 @@ export default function PaperEditorWorkspace({
   const handleShuffleMcqOptions = () => {
     const nextQuestions = activePaper.questions.map((q) => {
       if (q.kind !== 'mcq' || !q.options || q.options.length < 2) return q;
-      const correctText = q.options[q.answerIndex ?? 0];
-      const tagged = q.options.map((text, idx) => ({ text, isAns: idx === (q.answerIndex ?? 0) }));
+      const hasAns =
+        typeof q.answerIndex === 'number' && q.answerIndex >= 0 && q.answerIndex < q.options.length;
+      const tagged = q.options.map((text, idx) => ({ text, isAns: hasAns && idx === q.answerIndex }));
       for (let i = tagged.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [tagged[i], tagged[j]] = [tagged[j], tagged[i]];
@@ -562,7 +563,7 @@ export default function PaperEditorWorkspace({
       return {
         ...q,
         options: tagged.map((t) => t.text),
-        answerIndex: nextAnsIdx >= 0 ? nextAnsIdx : q.options.indexOf(correctText),
+        answerIndex: hasAns && nextAnsIdx >= 0 ? nextAnsIdx : undefined,
       };
     });
     onUpdatePaper({
@@ -720,7 +721,10 @@ export default function PaperEditorWorkspace({
           : `Added ${res.questions.length} questions.`
       );
     } catch (err) {
-      setQuickErrorNeedsKey(err instanceof FriendlyAIError && err.code === 'ai_not_configured');
+      setQuickErrorNeedsKey(
+        err instanceof FriendlyAIError &&
+          (err.code === 'ai_not_configured' || err.code === 'daily_quota_reached')
+      );
       setQuickError(err instanceof Error ? err.message : 'Failed to generate questions.');
     } finally {
       setQuickBusy(false);
@@ -1019,7 +1023,7 @@ export default function PaperEditorWorkspace({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => exportPaperToHtml(activePaper)}
+              onClick={() => exportPaperToHtml(activePaper, schoolProfile.logoDataUrl)}
               className="inline-flex items-center gap-1 text-[#475569] hover:text-[#17202A]"
             >
               <FileCode2 className="h-3.5 w-3.5" />
@@ -1526,7 +1530,7 @@ export default function PaperEditorWorkspace({
                   onChange={(e) =>
                     onUpdatePaper({ ...activePaper, schoolNameAlt: e.target.value })
                   }
-                  placeholder="Arabic / Secondary Name (e.g. مدرسة التعليم النبوى العالم)"
+                  placeholder="Arabic / Secondary Name (e.g. اسم المدرسة)"
                   className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
                 />
                 <input
@@ -2061,7 +2065,7 @@ export default function PaperEditorWorkspace({
                                     <input
                                       type="radio"
                                       name={`ans-${q.id}`}
-                                      checked={(q.answerIndex ?? 0) === optIdx}
+                                      checked={typeof q.answerIndex === 'number' && q.answerIndex === optIdx}
                                       onChange={() =>
                                         updateQuestion(q.id, { ...q, answerIndex: optIdx })
                                       }

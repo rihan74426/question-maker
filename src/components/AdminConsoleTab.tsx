@@ -87,6 +87,7 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [claimDisabled, setClaimDisabled] = useState(false);
   const [envLocked, setEnvLocked] = useState(false);
 
   const [password, setPassword] = useState('');
@@ -103,6 +104,9 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
   const [newTextSlug, setNewTextSlug] = useState('');
   const [newVisionSlug, setNewVisionSlug] = useState('');
   const [openRouterConfigured, setOpenRouterConfigured] = useState(false);
+  const [geminiConfigured, setGeminiConfigured] = useState(false);
+  const [xaiConfigured, setXaiConfigured] = useState(false);
+  const [xaiModel, setXaiModel] = useState('grok-4.6');
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsSaving, setModelsSaving] = useState(false);
   const [modelsNotice, setModelsNotice] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -133,9 +137,11 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as {
         needsSetup?: boolean;
+        claimDisabled?: boolean;
         envLocked?: boolean;
       };
       setNeedsSetup(Boolean(data.needsSetup));
+      setClaimDisabled(Boolean(data.claimDisabled));
       setEnvLocked(Boolean(data.envLocked));
     } catch {
       setStatusError('Could not reach the admin server right now.');
@@ -164,11 +170,17 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
         textModels?: string[];
         visionModels?: string[];
         openRouterConfigured?: boolean;
+        geminiConfigured?: boolean;
+        xaiConfigured?: boolean;
+        xaiModel?: string;
       };
       if (data.ok) {
         if (Array.isArray(data.textModels)) setTextModels(data.textModels);
         if (Array.isArray(data.visionModels)) setVisionModels(data.visionModels);
         setOpenRouterConfigured(Boolean(data.openRouterConfigured));
+        setGeminiConfigured(Boolean(data.geminiConfigured));
+        setXaiConfigured(Boolean(data.xaiConfigured));
+        if (typeof data.xaiModel === 'string' && data.xaiModel) setXaiModel(data.xaiModel);
       }
     } catch {
       setModelsNotice({ ok: false, msg: 'Could not load model chains.' });
@@ -447,14 +459,22 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
                 : 'Admin Console Sign-In'}
             </div>
             <p>
-              {needsSetup
-                ? 'Create an admin password (8+ characters) to protect model fallback settings and incoming report tickets. You can also override this anytime via the ADMIN_PASSCODE server secret.'
+              {claimDisabled
+                ? 'Admin setup is disabled in production until ADMIN_PASSCODE is configured on the server. Set ADMIN_PASSCODE in your server environment variables and restart the app.'
+                : needsSetup
+                ? 'Create an admin password (8+ characters) to protect model fallback settings and incoming report tickets. In production, always set ADMIN_PASSCODE on the server.'
                 : envLocked
                 ? 'This console is locked by the ADMIN_PASSCODE secret configured on your server. Enter that exact secret below. To change or remove it, update ADMIN_PASSCODE in your server Secrets panel.'
                 : 'Enter your admin password to manage AI fallback models and solve teacher report tickets.'}
             </p>
           </div>
         </div>
+
+        {claimDisabled && (
+          <div className="rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#92400E]">
+            Nobody can claim Admin while <code className="font-mono">ADMIN_PASSCODE</code> is empty in production. Add it to your host environment and reload.
+          </div>
+        )}
 
         {statusError && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
@@ -470,6 +490,7 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
           </div>
         )}
 
+        {!claimDisabled && (
         <form onSubmit={handleAuthSubmit} className="space-y-3">
           <div className="space-y-1">
             <label className="block text-xs font-medium text-[#475569]">
@@ -537,6 +558,7 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
             Direct link: <code className="font-mono">#admin</code>
           </p>
         </form>
+        )}
       </div>
     );
   }
@@ -591,14 +613,19 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
         <div className="space-y-5">
           <div
             className={`rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed ${
-              openRouterConfigured
+              geminiConfigured || xaiConfigured || openRouterConfigured
                 ? 'border-[#0F5E4D]/30 bg-[#F0FDF9] text-[#0F5E4D]'
                 : 'border-[#D97706]/35 bg-[#FFFBEB] text-[#92400E]'
             }`}
           >
-            {openRouterConfigured
-              ? 'Server OpenRouter key is active. Requests try model #1 first and automatically fall back down the list on rate limits, timeouts, errors, or invalid JSON.'
-              : 'Server OPENROUTER_API_KEY is not set yet. You can still configure and save your fallback order here now.'}
+            <div className="font-semibold">Server AI provider fallback order:</div>
+            <div className="mt-1 flex flex-wrap gap-2 text-[11px]">
+              <span>1. Gemini (gemini-helium): <strong>{geminiConfigured ? 'Active' : 'Not set'}</strong></span>
+              <span>·</span>
+              <span>2. xAI Grok ({xaiModel}): <strong>{xaiConfigured ? 'Active' : 'Not set'}</strong></span>
+              <span>·</span>
+              <span>3. OpenRouter chain below: <strong>{openRouterConfigured ? 'Active' : 'Not set'}</strong></span>
+            </div>
           </div>
 
           {modelsLoading ? (

@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { GoogleGenAI } from '@google/genai';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,6 +29,39 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.set('trust proxy', 1);
+
+// Block dotfiles and server source/config paths before any middleware (static or Vite)
+const BLOCKED_ROOT_FILES = new Set([
+  '/server.ts',
+  '/package.json',
+  '/package-lock.json',
+  '/bun.lock',
+  '/bun.lockb',
+  '/tsconfig.json',
+  '/vite.config.ts',
+  '/metadata.json',
+]);
+app.use((req, res, next) => {
+  let decodedPath = req.path || '';
+  try {
+    decodedPath = decodeURIComponent(decodedPath);
+  } catch {
+    res.status(400).end();
+    return;
+  }
+  const normalized = path.posix.normalize(decodedPath);
+  const lower = normalized.toLowerCase();
+  const isViteDep = !isProdMode() && lower.startsWith('/node_modules/.vite/');
+  const hasDotSegment =
+    !isViteDep &&
+    lower.split('/').some((seg) => seg.length > 0 && seg.startsWith('.') && seg !== '.well-known');
+  if (hasDotSegment || BLOCKED_ROOT_FILES.has(lower) || lower.startsWith('/.data')) {
+    res.status(404).end();
+    return;
+  }
+  next();
+});
+
 // Skip global 2MB JSON parser on /api/ai/vision so its dedicated 10MB parser handles phone photos cleanly
 app.use((req, res, next) => {
   if (req.path === '/api/ai/vision') return next();
@@ -173,12 +207,23 @@ function timingSafeEqualStr(a: string, b: string): boolean {
   return crypto.timingSafeEqual(aDigest, bDigest);
 }
 
-function getAdminAuthMode(store: AdminStoreData): { envLocked: boolean; hasClaimedPassword: boolean } {
+function isProdMode(): boolean {
+  if (process.env.NODE_ENV === 'production') return true;
+  if (process.env.NODE_ENV === 'development') return false;
+  return fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'));
+}
+
+function getAdminAuthMode(store: AdminStoreData): {
+  envLocked: boolean;
+  hasClaimedPassword: boolean;
+  claimDisabled: boolean;
+} {
   const envPass = (process.env.ADMIN_PASSCODE || '').trim();
-  return {
-    envLocked: envPass.length > 0,
-    hasClaimedPassword: Boolean(store.adminPasswordHash),
-  };
+  const envLocked = envPass.length > 0;
+  const hasClaimedPassword = Boolean(store.adminPasswordHash);
+  // In production, never let an anonymous visitor claim admin when ADMIN_PASSCODE is unset
+  const claimDisabled = isProdMode() && !envLocked && !hasClaimedPassword;
+  return { envLocked, hasClaimedPassword, claimDisabled };
 }
 
 function issueAdminSession(): { token: string; expiresAt: number } {
@@ -336,52 +381,200 @@ function sanitizeOcrOutput(raw: string): string {
   return stripped;
 }
 
+const GEMINI_MODEL = 'gemini-helium';
+let cachedGeminiClient: GoogleGenAI | null = null;
+let cachedGeminiKey = '';
+
+function getGeminiApiKey(): string {
+  return (process.env.GEMINI_API_KEY || '').trim();
+}
+
+function getGeminiClient(): GoogleGenAI | null {
+  const key = getGeminiApiKey();
+  if (!key) return null;
+  if (!cachedGeminiClient || cachedGeminiKey !== key) {
+    cachedGeminiClient = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    cachedGeminiKey = key;
+  }
+  return cachedGeminiClient;
+}
+
+async function callGeminiJson(
+  systemInstruction: string,
+  userPrompt: string,
+  thinkingLevel: 'minimal' | 'low' = 'low'
+): Promise<{ content: string; modelUsed: string }> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new Error('gemini_not_configured');
+  }
+  const interaction = await ai.interactions.create({
+    model: GEMINI_MODEL,
+    system_instruction: systemInstruction,
+    input: userPrompt,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+    },
+    generation_config: {
+      thinking_level: thinkingLevel,
+    },
+    store: false,
+  });
+  const text = (interaction.output_text ?? '').trim();
+  if (!text) {
+    const err = new Error('gemini_empty_response') as Error & { status?: number };
+    err.status = 502;
+    throw err;
+  }
+  return { content: text, modelUsed: GEMINI_MODEL };
+}
+
+async function callGeminiVision(
+  mimeType: string,
+  base64Data: string,
+  prompt: string
+): Promise<{ content: string; modelUsed: string }> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new Error('gemini_not_configured');
+  }
+  const interaction = await ai.interactions.create({
+    model: GEMINI_MODEL,
+    input: [
+      {
+        type: 'image',
+        mime_type: mimeType,
+        data: base64Data,
+      },
+      {
+        type: 'text',
+        text: prompt,
+      },
+    ],
+    generation_config: {
+      thinking_level: 'low',
+    },
+    store: false,
+  });
+  return { content: (interaction.output_text ?? '').trim(), modelUsed: GEMINI_MODEL };
+}
+
 function getOpenRouterApiKey(): string {
   return (process.env.OPENROUTER_API_KEY || '').trim();
+}
+
+function getXaiApiKey(): string {
+  return (process.env.XAI_API_KEY || '').trim();
+}
+
+function getXaiModel(): string {
+  const configured = (process.env.XAI_MODEL || '').trim();
+  return configured && isValidModelSlug(configured) ? configured : 'grok-4.6';
+}
+
+async function callXaiChat(
+  messages: Array<{ role: 'system' | 'user'; content: unknown }>,
+  options: { timeoutMs?: number; maxTokens?: number; jsonMode?: boolean } = {}
+): Promise<{ content: string; modelUsed: string }> {
+  const apiKey = getXaiApiKey();
+  if (!apiKey) throw new Error('xai_not_configured');
+  const model = getXaiModel();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 25_000);
+  try {
+    const payload: Record<string, unknown> = {
+      model,
+      messages,
+      max_tokens: options.maxTokens ?? 3000,
+    };
+    if (options.jsonMode) {
+      payload.response_format = { type: 'json_object' };
+    }
+    const response = await fetch('https://api.x.ai/v1/chat/completions', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => '');
+      const snippet = errBody.slice(0, 180).replace(/\s+/g, ' ');
+      const err = new Error(`xai_http_${response.status}: ${snippet}`) as Error & { status?: number };
+      err.status = response.status;
+      throw err;
+    }
+    const data = (await response.json()) as {
+      model?: string;
+      choices?: Array<{ message?: { content?: unknown } }>;
+    };
+    const rawContent = data?.choices?.[0]?.message?.content;
+    const content = typeof rawContent === 'string' ? rawContent.trim() : '';
+    if (!content) {
+      const err = new Error('xai_empty_response') as Error & { status?: number };
+      err.status = 502;
+      throw err;
+    }
+    return { content, modelUsed: typeof data?.model === 'string' && data.model ? data.model : model };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function callOpenRouter(
   apiKey: string,
   model: string,
   messages: Array<{ role: 'system' | 'user'; content: unknown }>,
-  options: { temperature?: number; timeoutMs?: number; maxTokens?: number; fastReasoning?: boolean } = {}
+  options: {
+    temperature?: number;
+    timeoutMs?: number;
+    maxTokens?: number;
+    fastReasoning?: boolean;
+    signal?: AbortSignal;
+  } = {}
 ): Promise<{ content: string; modelUsed: string }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 24_000);
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) {
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    }
+    options.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeoutMs ?? 22_000);
   try {
-    const buildBody = (includeReasoning: boolean) => {
-      const safeMaxTokens = /lfm-3-1\.7b/i.test(model)
-        ? Math.min(options.maxTokens ?? 4096, 6144)
-        : (options.maxTokens ?? 8192);
+    const buildBody = () => {
       const payload: Record<string, unknown> = {
         model,
         messages,
-        temperature: options.temperature ?? 0.4,
-        max_tokens: safeMaxTokens,
+        max_tokens: options.maxTokens ?? 3500,
       };
-      if (includeReasoning && options.fastReasoning && /reasoning|glm-5|nemotron-3/i.test(model)) {
-        payload.reasoning = { effort: 'low' };
+      if (options.temperature !== undefined) {
+        payload.temperature = options.temperature;
       }
       return JSON.stringify(payload);
     };
 
-    const doFetch = (includeReasoning: boolean) =>
-      fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-          'X-Title': 'Question Paper Maker',
-        },
-        body: buildBody(includeReasoning),
-      });
-
-    let response = await doFetch(Boolean(options.fastReasoning));
-    // Some free models reject unknown reasoning params with 400 — retry cleanly without it
-    if (response.status === 400 && options.fastReasoning) {
-      response = await doFetch(false);
-    }
+    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        'X-Title': 'Question Paper Maker',
+      },
+      body: buildBody(),
+    });
 
     if (response.status === 429) {
       const errBody = await response.text().catch(() => '');
@@ -393,7 +586,7 @@ async function callOpenRouter(
       err.status = 429;
       err.accountWide =
         response.headers.get('x-ratelimit-remaining') === '0' && isAccountWideRateLimit(snippet);
-      markModelCooldown(model, err.accountWide ? 15_000 : 45_000);
+      markModelCooldown(model, err.accountWide ? 10_000 : 8_000);
       throw err;
     }
     if (!response.ok) {
@@ -435,43 +628,72 @@ async function callOpenRouter(
     clearModelCooldown(model);
     return { content, modelUsed: typeof data?.model === 'string' && data.model ? data.model : model };
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      markModelCooldown(model, 45_000);
+    if (timedOut) {
+      markModelCooldown(model, 35_000);
     }
     throw err;
   } finally {
     clearTimeout(timer);
+    if (options.signal) {
+      options.signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
-async function callOpenRouterWithFallback(
+function isDailyQuotaLimit(message: string): boolean {
+  return /free-models-per-day/i.test(message);
+}
+
+async function callOpenRouterSequential<T>(
   apiKey: string,
   models: string[],
   messages: Array<{ role: 'system' | 'user'; content: unknown }>,
-  options: { temperature?: number; timeoutMs?: number; maxTokens?: number; fastReasoning?: boolean; totalBudgetMs?: number } = {}
-): Promise<{ content: string; modelUsed: string; attempts: number; fallbacksUsed: number }> {
+  options: { maxTokens?: number; perModelTimeoutMs?: number; totalBudgetMs?: number },
+  accept: (raw: { content: string; modelUsed: string }) => { ok: true; value: T } | { ok: false; reason: string }
+): Promise<
+  | { ok: true; value: T; modelUsed: string; attempts: number; fallbacksUsed: number }
+  | {
+      ok: false;
+      attempts: number;
+      validationFailures: number;
+      rateLimitFailures: number;
+      dailyQuotaReached: boolean;
+      lastUpstreamStatus: number;
+    }
+> {
   const ordered = orderModelsByHealth(models);
-  let lastErr: unknown = null;
-  let attempts = 0;
   const deadline = Date.now() + (options.totalBudgetMs ?? 50_000);
+  let attempts = 0;
+  let validationFailures = 0;
+  let rateLimitFailures = 0;
+  let dailyQuotaReached = false;
+  let lastUpstreamStatus = 503;
 
   for (let i = 0; i < ordered.length; i++) {
     const remaining = deadline - Date.now();
     if (remaining < 4_000) break;
     const model = ordered[i];
     attempts += 1;
+    const timeoutMs = Math.min(options.perModelTimeoutMs ?? 20_000, remaining);
+
     try {
-      const result = await callOpenRouter(apiKey, model, messages, {
-        ...options,
-        timeoutMs: Math.min(options.timeoutMs ?? 18_000, remaining),
+      const raw = await callOpenRouter(apiKey, model, messages, {
+        maxTokens: options.maxTokens ?? 2800,
+        timeoutMs,
       });
-      return {
-        ...result,
-        attempts,
-        fallbacksUsed: i,
-      };
+      const check = accept(raw);
+      if (check.ok) {
+        return {
+          ok: true,
+          value: check.value,
+          modelUsed: raw.modelUsed,
+          attempts,
+          fallbacksUsed: i,
+        };
+      }
+      validationFailures += 1;
+      console.warn(`[ai/seq] model=${model} rejected output (${check.reason})`);
     } catch (err) {
-      lastErr = err;
       const typedErr = err as { status?: number; accountWide?: boolean } | null;
       const reason =
         err instanceof Error && err.name === 'AbortError'
@@ -479,28 +701,59 @@ async function callOpenRouterWithFallback(
           : err instanceof Error
           ? err.message
           : 'unknown';
-      console.warn(`[ai/fallback] model=${model} failed (${reason})`);
-      if (typedErr?.accountWide) {
-        break;
+      if (typedErr?.status === 429) {
+        rateLimitFailures += 1;
+        lastUpstreamStatus = 429;
+        if (isDailyQuotaLimit(reason)) {
+          dailyQuotaReached = true;
+          console.warn('[ai/seq] OpenRouter daily free quota reached; stopping fallback chain.');
+          break;
+        }
       }
+      console.warn(`[ai/seq] model=${model} failed (${reason})`);
+      if (typedErr?.accountWide) break;
     }
   }
 
-  throw lastErr ?? new Error('all_models_failed');
+  return {
+    ok: false,
+    attempts,
+    validationFailures,
+    rateLimitFailures,
+    dailyQuotaReached,
+    lastUpstreamStatus,
+  };
 }
 
 app.get('/api/health', (_req, res) => {
-  const apiKey = getOpenRouterApiKey();
+  const geminiKey = getGeminiApiKey();
+  const xaiKey = getXaiApiKey();
+  const openRouterKey = getOpenRouterApiKey();
   const { textModels, visionModels } = getActiveModelChains();
+  const primaryText = geminiKey
+    ? GEMINI_MODEL
+    : xaiKey
+    ? getXaiModel()
+    : (textModels[0] ?? DEFAULT_TEXT_FALLBACK_MODELS[0]);
+  const primaryVision = geminiKey
+    ? GEMINI_MODEL
+    : xaiKey
+    ? getXaiModel()
+    : (visionModels[0] ?? DEFAULT_VISION_FALLBACK_MODELS[0]);
+  const extraProviders = (geminiKey && xaiKey ? 1 : 0) + ((geminiKey || xaiKey) && openRouterKey ? textModels.length : 0);
+  const fallbackCount = geminiKey || xaiKey ? extraProviders : Math.max(0, textModels.length - 1);
   res.json({
     ok: true,
     smtpConfigured: Boolean(
       process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.FEEDBACK_TO_EMAIL
     ),
-    builtInAiConfigured: Boolean(apiKey),
-    builtInAiModel: textModels[0] ?? DEFAULT_TEXT_FALLBACK_MODELS[0],
-    builtInFallbackCount: Math.max(0, textModels.length - 1),
-    builtInVisionModel: visionModels[0] ?? DEFAULT_VISION_FALLBACK_MODELS[0],
+    builtInAiConfigured: Boolean(geminiKey || xaiKey || openRouterKey),
+    builtInAiModel: primaryText,
+    builtInFallbackCount: fallbackCount,
+    builtInVisionModel: primaryVision,
+    geminiConfigured: Boolean(geminiKey),
+    xaiConfigured: Boolean(xaiKey),
+    openRouterConfigured: Boolean(openRouterKey),
   });
 });
 
@@ -515,8 +768,10 @@ app.post('/api/ai/generate', async (req, res) => {
     return;
   }
 
+  const geminiKey = getGeminiApiKey();
+  const xaiKey = getXaiApiKey();
   const apiKey = getOpenRouterApiKey();
-  if (!apiKey) {
+  if (!geminiKey && !xaiKey && !apiKey) {
     res.status(503).json({
       error: 'ai_not_configured',
       retryable: false,
@@ -534,34 +789,17 @@ app.post('/api/ai/generate', async (req, res) => {
     return;
   }
 
-  const { textModels } = getActiveModelChains();
-  const orderedTextModels = orderModelsByHealth(textModels);
   const { system, user } = buildGeneratePrompts(validatedReq.value);
-
   let validationFailures = 0;
   let rateLimitFailures = 0;
   let lastUpstreamStatus = 503;
   let attempts = 0;
-  const deadline = startedAt + 50_000;
 
-  for (let i = 0; i < orderedTextModels.length; i++) {
-    const remaining = deadline - Date.now();
-    if (remaining < 4_000) break;
-    const model = orderedTextModels[i];
+  // Primary: server-side Gemini (fast, structured JSON, reliable across bn/en/ar)
+  if (geminiKey) {
     attempts += 1;
-    const perModelTimeout = Math.min(20_000, remaining);
-
     try {
-      const first = await callOpenRouter(
-        apiKey,
-        model,
-        [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-        { temperature: 0.4, timeoutMs: perModelTimeout, maxTokens: 8192, fastReasoning: true }
-      );
-
+      const first = await callGeminiJson(system, user, 'low');
       let errors: string[] = [];
       try {
         const parsed = extractJsonObjectFromText(first.content);
@@ -574,7 +812,7 @@ app.post('/api/ai/generate', async (req, res) => {
               repaired: false,
               latencyMs: Date.now() - startedAt,
               attempts,
-              fallbacksUsed: i,
+              fallbacksUsed: 0,
             },
           });
           return;
@@ -583,24 +821,78 @@ app.post('/api/ai/generate', async (req, res) => {
       } catch (parseErr) {
         errors = [parseErr instanceof Error ? `Invalid JSON: ${parseErr.message}` : 'Output was not valid JSON.'];
       }
-
       validationFailures += 1;
-      // One silent repair re-call only when plenty of budget remains
-      const repairRemaining = deadline - Date.now();
-      if (repairRemaining < 14_000) {
-        console.warn(`[ai/generate] model=${model} failed validation (${errors[0]}); skipping repair due to budget`);
-        continue;
-      }
-      const repairPrompt = buildRepairPrompt(first.content, errors);
       try {
-        const second = await callOpenRouter(
-          apiKey,
-          model,
+        const second = await callGeminiJson(system, buildRepairPrompt(first.content, errors), 'low');
+        const repairedParsed = extractJsonObjectFromText(second.content);
+        const repairedCheck = validateGeneratedPaper(repairedParsed, validatedReq.value);
+        if (repairedCheck.ok) {
+          res.json({
+            paper: repairedCheck.paper,
+            meta: {
+              model: second.modelUsed,
+              repaired: true,
+              latencyMs: Date.now() - startedAt,
+              attempts,
+              fallbacksUsed: 0,
+            },
+          });
+          return;
+        }
+        console.warn(`[ai/generate] gemini repair failed validation (${repairedCheck.errors[0]})`);
+      } catch (repairErr) {
+        console.warn('[ai/generate] gemini repair error:', repairErr instanceof Error ? repairErr.message : 'unknown');
+      }
+    } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 429) {
+        rateLimitFailures += 1;
+        lastUpstreamStatus = 429;
+      }
+      console.warn('[ai/generate] gemini failed:', err instanceof Error ? err.message : 'unknown');
+    }
+  }
+
+  // Secondary: server-side xAI Grok (when XAI_API_KEY is configured)
+  if (xaiKey) {
+    attempts += 1;
+    try {
+      const first = await callXaiChat(
+        [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        { maxTokens: 3000, jsonMode: true }
+      );
+      let errors: string[] = [];
+      try {
+        const parsed = extractJsonObjectFromText(first.content);
+        const checked = validateGeneratedPaper(parsed, validatedReq.value);
+        if (checked.ok) {
+          res.json({
+            paper: checked.paper,
+            meta: {
+              model: first.modelUsed,
+              repaired: false,
+              latencyMs: Date.now() - startedAt,
+              attempts,
+              fallbacksUsed: geminiKey ? 1 : 0,
+            },
+          });
+          return;
+        }
+        errors = checked.errors;
+      } catch (parseErr) {
+        errors = [parseErr instanceof Error ? `Invalid JSON: ${parseErr.message}` : 'Output was not valid JSON.'];
+      }
+      validationFailures += 1;
+      try {
+        const second = await callXaiChat(
           [
             { role: 'system', content: system },
-            { role: 'user', content: repairPrompt },
+            { role: 'user', content: buildRepairPrompt(first.content, errors) },
           ],
-          { temperature: 0.2, timeoutMs: Math.min(16_000, repairRemaining), maxTokens: 8192, fastReasoning: true }
+          { maxTokens: 3000, jsonMode: true }
         );
         const repairedParsed = extractJsonObjectFromText(second.content);
         const repairedCheck = validateGeneratedPaper(repairedParsed, validatedReq.value);
@@ -612,39 +904,75 @@ app.post('/api/ai/generate', async (req, res) => {
               repaired: true,
               latencyMs: Date.now() - startedAt,
               attempts,
-              fallbacksUsed: i,
+              fallbacksUsed: geminiKey ? 1 : 0,
             },
           });
           return;
         }
-        console.warn(`[ai/generate] model=${model} failed validation after repair (${repairedCheck.errors[0]}); trying next model`);
       } catch (repairErr) {
-        const typedErr = repairErr as { status?: number; accountWide?: boolean } | null;
-        if (typedErr?.status === 429) {
-          rateLimitFailures += 1;
-          lastUpstreamStatus = 429;
-        }
-        const reason =
-          repairErr instanceof Error && repairErr.name === 'AbortError'
-            ? 'timeout'
-            : repairErr instanceof Error
-            ? repairErr.message
-            : 'unknown';
-        console.warn(`[ai/generate] model=${model} repair failed (${reason}); trying next model`);
-        if (typedErr?.accountWide) break;
+        console.warn('[ai/generate] xai repair failed:', repairErr instanceof Error ? repairErr.message : 'unknown');
       }
     } catch (err) {
-      const typedErr = err as { status?: number; accountWide?: boolean } | null;
-      if (typedErr?.status === 429) {
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 429) {
         rateLimitFailures += 1;
         lastUpstreamStatus = 429;
       }
-      const isAbort = err instanceof Error && err.name === 'AbortError';
-      console.warn(
-        `[ai/generate] model=${model} failed (${isAbort ? 'timeout' : err instanceof Error ? err.message : 'unknown'}); trying next model`
-      );
-      if (typedErr?.accountWide) break;
+      console.warn('[ai/generate] xai failed:', err instanceof Error ? err.message : 'unknown');
     }
+  }
+
+  // Fallback: quota-safe sequential fallback across healthy OpenRouter free models
+  if (apiKey) {
+    const { textModels } = getActiveModelChains();
+    const seqResult = await callOpenRouterSequential(
+      apiKey,
+      textModels,
+      [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      { maxTokens: 2800, perModelTimeoutMs: 22_000, totalBudgetMs: Math.max(8_000, 50_000 - (Date.now() - startedAt)) },
+      (raw) => {
+        try {
+          const parsed = extractJsonObjectFromText(raw.content);
+          const checked = validateGeneratedPaper(parsed, validatedReq.value);
+          if (checked.ok) return { ok: true, value: checked.paper };
+          return { ok: false, reason: checked.errors[0] || 'validation failed' };
+        } catch (parseErr) {
+          return {
+            ok: false,
+            reason: parseErr instanceof Error ? `Invalid JSON: ${parseErr.message}` : 'Invalid JSON',
+          };
+        }
+      }
+    );
+
+    attempts += seqResult.attempts;
+    if (seqResult.ok) {
+      res.json({
+        paper: seqResult.value,
+        meta: {
+          model: seqResult.modelUsed,
+          repaired: false,
+          latencyMs: Date.now() - startedAt,
+          attempts,
+          fallbacksUsed: seqResult.fallbacksUsed + (geminiKey ? 1 : 0),
+        },
+      });
+      return;
+    }
+    if (seqResult.dailyQuotaReached) {
+      res.status(429).json({
+        error: 'daily_quota_reached',
+        message: 'Today’s built-in free AI daily quota is used up. You can add your own free API key in Settings or try again tomorrow.',
+        retryable: false,
+      });
+      return;
+    }
+    validationFailures += seqResult.validationFailures;
+    rateLimitFailures += seqResult.rateLimitFailures;
+    if (seqResult.rateLimitFailures > 0) lastUpstreamStatus = 429;
   }
 
   if (validationFailures > 0 && rateLimitFailures < validationFailures) {
@@ -674,8 +1002,10 @@ app.post('/api/ai/prompt', async (req, res) => {
     return;
   }
 
+  const geminiKey = getGeminiApiKey();
+  const xaiKey = getXaiApiKey();
   const apiKey = getOpenRouterApiKey();
-  if (!apiKey) {
+  if (!geminiKey && !xaiKey && !apiKey) {
     res.status(503).json({
       error: 'ai_not_configured',
       retryable: false,
@@ -733,7 +1063,7 @@ Rules:
 - Keep output concise and strictly valid JSON. Avoid duplicate questions.
 
 Teacher request:
-${instruction.replace(/[\[\]]/g, '')}`;
+${instruction}`;
 
   const sanitizeRawQuestions = (rawObj: Record<string, unknown>): { questions: Record<string, unknown>[] } | null => {
     const arr = Array.isArray(rawObj.questions)
@@ -769,29 +1099,56 @@ ${instruction.replace(/[\[\]]/g, '')}`;
     return cleaned.length > 0 ? { questions: cleaned } : null;
   };
 
-  const orderedTextModels = orderModelsByHealth(textModels);
   let attempts = 0;
   let parseFailures = 0;
   let rateLimitFailures = 0;
   let lastUpstreamStatus = 503;
-  const deadline = startedAt + 50_000;
 
-  for (let i = 0; i < orderedTextModels.length; i++) {
-    const remaining = deadline - Date.now();
-    if (remaining < 4_000) break;
-    const model = orderedTextModels[i];
+  // Primary: server-side Gemini (fast, structured JSON)
+  if (geminiKey) {
     attempts += 1;
-    const perModelTimeout = Math.min(20_000, remaining);
-
     try {
-      const result = await callOpenRouter(
-        apiKey,
-        model,
+      const result = await callGeminiJson(systemPrompt, userPrompt, 'low');
+      try {
+        const parsed = extractJsonObjectFromText(result.content) as Record<string, unknown>;
+        const sanitized = parsed && typeof parsed === 'object' ? sanitizeRawQuestions(parsed) : null;
+        if (sanitized) {
+          res.json({
+            questionsRaw: sanitized,
+            meta: {
+              model: result.modelUsed,
+              attempts,
+              fallbacksUsed: 0,
+              latencyMs: Date.now() - startedAt,
+            },
+          });
+          return;
+        }
+        parseFailures += 1;
+      } catch (parseErr) {
+        parseFailures += 1;
+        console.warn('[ai/prompt] gemini invalid JSON:', parseErr instanceof Error ? parseErr.message : 'parse error');
+      }
+    } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 429) {
+        rateLimitFailures += 1;
+        lastUpstreamStatus = 429;
+      }
+      console.warn('[ai/prompt] gemini failed:', err instanceof Error ? err.message : 'unknown');
+    }
+  }
+
+  // Secondary: server-side xAI Grok (when XAI_API_KEY is configured)
+  if (xaiKey) {
+    attempts += 1;
+    try {
+      const result = await callXaiChat(
         [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        { temperature: 0.4, timeoutMs: perModelTimeout, maxTokens: 8192, fastReasoning: true }
+        { maxTokens: 3000, jsonMode: true }
       );
       try {
         const parsed = extractJsonObjectFromText(result.content) as Record<string, unknown>;
@@ -802,31 +1159,76 @@ ${instruction.replace(/[\[\]]/g, '')}`;
             meta: {
               model: result.modelUsed,
               attempts,
-              fallbacksUsed: i,
+              fallbacksUsed: geminiKey ? 1 : 0,
               latencyMs: Date.now() - startedAt,
             },
           });
           return;
         }
         parseFailures += 1;
-        console.warn(`[ai/prompt] model=${model} returned empty/non-array questions; trying next model`);
       } catch (parseErr) {
         parseFailures += 1;
-        console.warn(
-          `[ai/prompt] model=${model} invalid JSON (${parseErr instanceof Error ? parseErr.message : 'parse error'}, len=${result.content.length}); trying next model`
-        );
+        console.warn('[ai/prompt] xai invalid JSON:', parseErr instanceof Error ? parseErr.message : 'parse error');
       }
     } catch (err) {
-      const typedErr = err as { status?: number; accountWide?: boolean } | null;
-      if (typedErr?.status === 429) {
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 429) {
         rateLimitFailures += 1;
         lastUpstreamStatus = 429;
       }
-      console.warn(
-        `[ai/prompt] model=${model} failed (${err instanceof Error && err.name === 'AbortError' ? 'timeout' : err instanceof Error ? err.message : 'unknown'}); trying next model`
-      );
-      if (typedErr?.accountWide) break;
+      console.warn('[ai/prompt] xai failed:', err instanceof Error ? err.message : 'unknown');
     }
+  }
+
+  // Fallback: quota-safe sequential fallback across healthy OpenRouter free models
+  if (apiKey) {
+    const seqResult = await callOpenRouterSequential(
+      apiKey,
+      textModels,
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      { maxTokens: 2800, perModelTimeoutMs: 22_000, totalBudgetMs: Math.max(8_000, 50_000 - (Date.now() - startedAt)) },
+      (raw) => {
+        try {
+          const parsed = extractJsonObjectFromText(raw.content) as Record<string, unknown>;
+          const sanitized = parsed && typeof parsed === 'object' ? sanitizeRawQuestions(parsed) : null;
+          if (sanitized) return { ok: true, value: sanitized };
+          return { ok: false, reason: 'empty/non-array questions' };
+        } catch (parseErr) {
+          return {
+            ok: false,
+            reason: parseErr instanceof Error ? parseErr.message : 'parse error',
+          };
+        }
+      }
+    );
+
+    attempts += seqResult.attempts;
+    if (seqResult.ok) {
+      res.json({
+        questionsRaw: seqResult.value,
+        meta: {
+          model: seqResult.modelUsed,
+          attempts,
+          fallbacksUsed: seqResult.fallbacksUsed + (geminiKey ? 1 : 0),
+          latencyMs: Date.now() - startedAt,
+        },
+      });
+      return;
+    }
+    if (seqResult.dailyQuotaReached) {
+      res.status(429).json({
+        error: 'daily_quota_reached',
+        message: 'Today’s built-in free AI daily quota is used up. You can add your own free API key in Settings or try again tomorrow.',
+        retryable: false,
+      });
+      return;
+    }
+    parseFailures += seqResult.validationFailures;
+    rateLimitFailures += seqResult.rateLimitFailures;
+    if (seqResult.rateLimitFailures > 0) lastUpstreamStatus = 429;
   }
 
   if (parseFailures > 0 && rateLimitFailures < parseFailures) {
@@ -857,8 +1259,10 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
     return;
   }
 
+  const geminiKey = getGeminiApiKey();
+  const xaiKey = getXaiApiKey();
   const apiKey = getOpenRouterApiKey();
-  if (!apiKey) {
+  if (!geminiKey && !xaiKey && !apiKey) {
     res.status(503).json({
       error: 'ai_not_configured',
       message: 'Built-in photo reader is not configured yet.',
@@ -881,8 +1285,9 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
     return;
   }
 
+  const mimeType = match[1];
   const cleanBase64 = match[2].replace(/\s+/g, '');
-  const normalizedDataUrl = `data:${match[1]};base64,${cleanBase64}`;
+  const normalizedDataUrl = `data:${mimeType};base64,${cleanBase64}`;
   const decodedBytes = Math.floor((cleanBase64.length * 3) / 4);
   if (decodedBytes > MAX_OCR_BYTES) {
     res.status(413).json({
@@ -893,48 +1298,122 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
     return;
   }
 
-  const { visionModels } = getActiveModelChains();
   const langLabel = lang === 'bn' ? 'Bangla' : lang === 'ar' ? 'Arabic' : 'English';
   const prompt = `Carefully transcribe all readable text from this textbook or question photo in ${langLabel}. Keep headings, numbers, and any math equations (using $LaTeX$). If the image has no readable text, reply with an empty string. Output plain text only — no commentary, no reasoning, and no markdown fences.`;
 
-  try {
-    const result = await callOpenRouterWithFallback(
-      apiKey,
-      visionModels,
-      [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: normalizedDataUrl } },
-          ],
+  // Primary: server-side Gemini multimodal OCR
+  if (geminiKey) {
+    try {
+      const result = await callGeminiVision(mimeType, cleanBase64, prompt);
+      const text = sanitizeOcrOutput(result.content);
+      const blurry = isBlurryOCRText(text);
+      res.json({
+        text,
+        blurry,
+        meta: {
+          model: result.modelUsed,
+          latencyMs: Date.now() - startedAt,
+          attempts: 1,
+          fallbacksUsed: 0,
         },
-      ],
-      { temperature: 0.1, timeoutMs: 15_000, maxTokens: 4096, fastReasoning: true, totalBudgetMs: 50_000 }
-    );
+      });
+      return;
+    } catch (err) {
+      console.warn('[ai/vision] gemini failed:', err instanceof Error ? err.message : 'unknown');
+    }
+  }
 
-    const text = sanitizeOcrOutput(result.content);
+  // Secondary: server-side xAI Grok vision OCR (when XAI_API_KEY is configured)
+  if (xaiKey) {
+    try {
+      const result = await callXaiChat(
+        [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: normalizedDataUrl } },
+            ],
+          },
+        ],
+        { maxTokens: 1800, timeoutMs: 25_000 }
+      );
+      const text = sanitizeOcrOutput(result.content);
+      const blurry = isBlurryOCRText(text);
+      res.json({
+        text,
+        blurry,
+        meta: {
+          model: result.modelUsed,
+          latencyMs: Date.now() - startedAt,
+          attempts: geminiKey ? 2 : 1,
+          fallbacksUsed: geminiKey ? 1 : 0,
+        },
+      });
+      return;
+    } catch (err) {
+      console.warn('[ai/vision] xai failed:', err instanceof Error ? err.message : 'unknown');
+    }
+  }
+
+  // Fallback: OpenRouter free vision models
+  if (!apiKey) {
+    res.status(503).json({
+      error: 'provider_busy',
+      message: 'The photo reader is busy right now. Please tap Try Again in a moment.',
+      retryable: true,
+    });
+    return;
+  }
+
+  const { visionModels } = getActiveModelChains();
+  const seqResult = await callOpenRouterSequential(
+    apiKey,
+    visionModels,
+    [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: normalizedDataUrl } },
+        ],
+      },
+    ],
+    { maxTokens: 1500, perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 },
+    (raw) => ({ ok: true, value: sanitizeOcrOutput(raw.content) })
+  );
+
+  if (seqResult.ok) {
+    const text = seqResult.value;
     const blurry = isBlurryOCRText(text);
-
     res.json({
       text,
       blurry,
       meta: {
-        model: result.modelUsed,
+        model: seqResult.modelUsed,
         latencyMs: Date.now() - startedAt,
-        attempts: result.attempts,
-        fallbacksUsed: result.fallbacksUsed,
+        attempts: seqResult.attempts + (geminiKey ? 1 : 0),
+        fallbacksUsed: seqResult.fallbacksUsed + (geminiKey ? 1 : 0),
       },
     });
-  } catch (err) {
-    const status = (err as { status?: number } | null)?.status;
-    console.warn('[ai/vision] All vision models failed:', err instanceof Error ? err.message : 'unknown');
-    res.status(status === 429 ? 429 : 503).json({
-      error: 'provider_busy',
-      message: 'The free photo reader is busy or slow right now. Please tap Try Again in a moment.',
-      retryable: true,
-    });
+    return;
   }
+
+  if (seqResult.dailyQuotaReached) {
+    res.status(429).json({
+      error: 'daily_quota_reached',
+      message: 'Today’s built-in free daily photo-reading quota is used up. You can add your own free API key in Settings or try again tomorrow.',
+      retryable: false,
+    });
+    return;
+  }
+
+  console.warn('[ai/vision] All vision models failed.');
+  res.status(seqResult.rateLimitFailures > 0 ? 429 : 503).json({
+    error: 'provider_busy',
+    message: 'The photo reader is busy or slow right now. Please tap Try Again in a moment.',
+    retryable: true,
+  });
 });
 
 app.post('/api/feedback', async (req, res) => {
@@ -1007,61 +1486,68 @@ app.post('/api/feedback', async (req, res) => {
       };
     }
 
-    // Persist ticket first so reports are never lost even if SMTP is unconfigured
+    // Best-effort ticket save so SMTP email still sends even on read-only hosting
     const nowIso = new Date().toISOString();
-    const store = readAdminStore();
     const ticketId = `t_${crypto.randomBytes(8).toString('hex')}`;
-    const ticketCode = `TKT-${store.nextTicketSeq}`;
-    store.nextTicketSeq += 1;
+    let ticketCode = `TKT-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+    let ticketSaved = false;
 
     const paperSettings =
       diagnostics && diagnostics.paperSettings && typeof diagnostics.paperSettings === 'object'
         ? (diagnostics.paperSettings as Record<string, unknown>)
         : null;
 
-    const newTicket: ReportTicket = {
-      id: ticketId,
-      ticketCode,
-      type,
-      message,
-      contact,
-      status: 'open',
-      adminNote: '',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      solvedAt: null,
-      smtpSent: false,
-      diagnosticsSummary: diagnostics
-        ? {
-            uiLang: typeof diagnostics.uiLang === 'string' ? diagnostics.uiLang.slice(0, 12) : undefined,
-            screen: typeof diagnostics.screen === 'string' ? diagnostics.screen.slice(0, 32) : undefined,
-            patternId: typeof diagnostics.patternId === 'string' ? diagnostics.patternId.slice(0, 80) : null,
-            paperLang:
-              paperSettings && typeof paperSettings.paperLang === 'string'
-                ? paperSettings.paperLang.slice(0, 12)
-                : undefined,
-          }
-        : undefined,
-      hasPaperSnapshot: Boolean(paperSnapshot),
-      hasScreenshot: Boolean(attachment),
-    };
+    try {
+      const store = readAdminStore();
+      ticketCode = `TKT-${store.nextTicketSeq}`;
+      store.nextTicketSeq += 1;
 
-    store.tickets.unshift(newTicket);
-    if (store.tickets.length > MAX_TICKETS) {
-      // Drop oldest solved tickets first before trimming oldest remaining tickets
-      const solvedIdx: number[] = [];
-      for (let i = store.tickets.length - 1; i >= 0 && store.tickets.length - solvedIdx.length > MAX_TICKETS; i--) {
-        if (store.tickets[i].status === 'solved') solvedIdx.push(i);
-      }
-      if (solvedIdx.length > 0) {
-        const dropSet = new Set(solvedIdx);
-        store.tickets = store.tickets.filter((_, idx) => !dropSet.has(idx));
-      }
+      const newTicket: ReportTicket = {
+        id: ticketId,
+        ticketCode,
+        type,
+        message,
+        contact,
+        status: 'open',
+        adminNote: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        solvedAt: null,
+        smtpSent: false,
+        diagnosticsSummary: diagnostics
+          ? {
+              uiLang: typeof diagnostics.uiLang === 'string' ? diagnostics.uiLang.slice(0, 12) : undefined,
+              screen: typeof diagnostics.screen === 'string' ? diagnostics.screen.slice(0, 32) : undefined,
+              patternId: typeof diagnostics.patternId === 'string' ? diagnostics.patternId.slice(0, 80) : null,
+              paperLang:
+                paperSettings && typeof paperSettings.paperLang === 'string'
+                  ? paperSettings.paperLang.slice(0, 12)
+                  : undefined,
+            }
+          : undefined,
+        hasPaperSnapshot: Boolean(paperSnapshot),
+        hasScreenshot: Boolean(attachment),
+      };
+
+      store.tickets.unshift(newTicket);
       if (store.tickets.length > MAX_TICKETS) {
-        store.tickets = store.tickets.slice(0, MAX_TICKETS);
+        const solvedIdx: number[] = [];
+        for (let i = store.tickets.length - 1; i >= 0 && store.tickets.length - solvedIdx.length > MAX_TICKETS; i--) {
+          if (store.tickets[i].status === 'solved') solvedIdx.push(i);
+        }
+        if (solvedIdx.length > 0) {
+          const dropSet = new Set(solvedIdx);
+          store.tickets = store.tickets.filter((_, idx) => !dropSet.has(idx));
+        }
+        if (store.tickets.length > MAX_TICKETS) {
+          store.tickets = store.tickets.slice(0, MAX_TICKETS);
+        }
       }
+      writeAdminStore(store);
+      ticketSaved = true;
+    } catch (storeErr) {
+      console.warn('[feedback] Could not write ticket store; continuing with SMTP email:', storeErr instanceof Error ? storeErr.message : 'unknown error');
     }
-    writeAdminStore(store);
 
     // Best-effort SMTP email notification if configured
     const smtpHost = (process.env.SMTP_HOST || '').trim();
@@ -1111,29 +1597,43 @@ app.post('/api/feedback', async (req, res) => {
         });
         smtpSent = true;
 
-        const latestStore = readAdminStore();
-        const saved = latestStore.tickets.find((t) => t.id === ticketId);
-        if (saved) {
-          saved.smtpSent = true;
-          writeAdminStore(latestStore);
+        if (ticketSaved) {
+          try {
+            const latestStore = readAdminStore();
+            const saved = latestStore.tickets.find((t) => t.id === ticketId);
+            if (saved) {
+              saved.smtpSent = true;
+              writeAdminStore(latestStore);
+            }
+          } catch {
+            // Non-fatal
+          }
         }
       } catch (mailErr) {
         const code = (mailErr as { code?: string; responseCode?: number } | null)?.code;
         const responseCode = (mailErr as { responseCode?: number } | null)?.responseCode;
         if (code === 'EAUTH' || responseCode === 535) {
-          console.warn('[feedback] SMTP authentication rejected; ticket saved to Admin Console.');
+          console.warn('[feedback] SMTP authentication rejected.');
         } else {
           console.warn(
-            '[feedback] Could not deliver email; ticket saved to Admin Console:',
+            '[feedback] Could not deliver email:',
             mailErr instanceof Error ? mailErr.message : 'unknown error'
           );
         }
       }
     }
 
-    res.json({ ok: true, sent: smtpSent, ticketSaved: true, ticketCode });
+    if (!ticketSaved && !smtpSent) {
+      res.status(500).json({
+        ok: false,
+        error: 'Could not save or email feedback right now. Please try again later or copy your message.',
+      });
+      return;
+    }
+
+    res.json({ ok: true, sent: smtpSent, ticketSaved, ticketCode });
   } catch (err) {
-    console.warn('[feedback] Could not persist ticket:', err instanceof Error ? err.message : 'unknown error');
+    console.warn('[feedback] Unexpected error:', err instanceof Error ? err.message : 'unknown error');
     res.status(500).json({
       ok: false,
       error: 'Could not save feedback right now. Please try again later or copy your message.',
@@ -1144,7 +1644,7 @@ app.post('/api/feedback', async (req, res) => {
 // Admin Auth & Console APIs
 app.get('/api/admin/status', (req, res) => {
   const store = readAdminStore();
-  const { envLocked, hasClaimedPassword } = getAdminAuthMode(store);
+  const { envLocked, hasClaimedPassword, claimDisabled } = getAdminAuthMode(store);
   const token = extractBearerToken(req);
   const exp = token ? adminSessions.get(token) : undefined;
   const authenticated = Boolean(exp && exp > Date.now());
@@ -1152,7 +1652,8 @@ app.get('/api/admin/status', (req, res) => {
     ok: true,
     envLocked,
     hasClaimedPassword,
-    needsSetup: !envLocked && !hasClaimedPassword,
+    needsSetup: !envLocked && !hasClaimedPassword && !claimDisabled,
+    claimDisabled,
     authenticated,
   });
 });
@@ -1165,7 +1666,14 @@ app.post('/api/admin/claim', (req, res) => {
   }
 
   const store = readAdminStore();
-  const { envLocked, hasClaimedPassword } = getAdminAuthMode(store);
+  const { envLocked, hasClaimedPassword, claimDisabled } = getAdminAuthMode(store);
+  if (claimDisabled) {
+    res.status(403).json({
+      ok: false,
+      error: 'Set ADMIN_PASSCODE in the server environment before opening Admin Console in production.',
+    });
+    return;
+  }
   if (envLocked || hasClaimedPassword) {
     res.status(409).json({ ok: false, error: 'Admin password is already configured.' });
     return;
@@ -1238,6 +1746,9 @@ app.get('/api/admin/config', requireAdmin, (_req, res) => {
     usingCustomTextModels: Boolean(store.textModels),
     usingCustomVisionModels: Boolean(store.visionModels),
     openRouterConfigured: Boolean(getOpenRouterApiKey()),
+    geminiConfigured: Boolean(getGeminiApiKey()),
+    xaiConfigured: Boolean(getXaiApiKey()),
+    xaiModel: getXaiModel(),
     envLocked,
   });
 });
@@ -1370,7 +1881,7 @@ app.delete('/api/admin/tickets/:id', requireAdmin, (req, res) => {
 });
 
 async function start() {
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = isProdMode();
 
   if (isProd) {
     const distDir = path.resolve(__dirname, 'dist');

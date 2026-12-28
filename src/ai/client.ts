@@ -20,7 +20,7 @@ export interface BuiltInAIStatus {
 }
 
 export class FriendlyAIError extends Error {
-  code: 'generation_failed' | 'provider_busy' | 'rate_limited' | 'ai_not_configured' | 'invalid_request' | 'other';
+  code: 'generation_failed' | 'provider_busy' | 'rate_limited' | 'daily_quota_reached' | 'ai_not_configured' | 'invalid_request' | 'other';
   retryable: boolean;
 
   constructor(
@@ -58,6 +58,85 @@ export async function fetchBuiltInAIStatus(): Promise<BuiltInAIStatus> {
   }
 }
 
+function allocateCqWeights(total: number, partCount: number, isMath: boolean): number[] {
+  if (partCount === 4) {
+    const base = [1, 2, 3, 4];
+    if (total === 10) return base;
+    let rem = total;
+    return base.map((w, idx) => {
+      const m = idx === 3 ? Math.max(1, rem) : Math.max(1, Math.round((total * w) / 10));
+      rem -= m;
+      return m;
+    });
+  }
+  if (partCount === 3) {
+    const base = isMath ? [2, 4, 4] : [1, 2, 3];
+    const sum = base.reduce((a, b) => a + b, 0);
+    if (total === sum) return base;
+    let rem = total;
+    return base.map((w, idx) => {
+      const m = idx === 2 ? Math.max(1, rem) : Math.max(1, Math.round((total * w) / sum));
+      rem -= m;
+      return m;
+    });
+  }
+  if (partCount === 2) {
+    const first = Math.max(1, Math.round(total * 0.4));
+    return [first, Math.max(1, total - first)];
+  }
+  return [Math.max(1, total)];
+}
+
+function parseEmbeddedCqParts(
+  rawText: string,
+  totalMarks: number,
+  lang: PaperLang,
+  subject: string
+): { stem: string; parts: Array<{ id: string; label: string; text: string; marks: number }> } | null {
+  const markerRe = /\((ক|খ|গ|ঘ|a|b|c|d|أ|ب|ج|د)\)\s*/g;
+  const matches = Array.from(rawText.matchAll(markerRe));
+  if (matches.length < 2) return null;
+
+  const isMath = /(গণিত|math|geometry|algebra|জ্যামিতি|বীজগণিত|الرياضيات|حساب)/i.test(subject);
+  const firstIdx = matches[0].index ?? 0;
+  const stem = rawText.slice(0, firstIdx).replace(/\s+$/, '').trim();
+  const labels = getCQPartLabels(lang);
+
+  const extracted = matches.map((m, idx) => {
+    const start = (m.index ?? 0) + m[0].length;
+    const end = idx + 1 < matches.length ? (matches[idx + 1].index ?? rawText.length) : rawText.length;
+    let partText = rawText.slice(start, end).trim();
+    let parsedMark: number | null = null;
+    const markMatch = partText.match(/\s*[\[(]([0-9০-৯]{1,2})[\])]\s*$/);
+    if (markMatch) {
+      const ascii = markMatch[1].replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+      const n = Number(ascii);
+      if (Number.isInteger(n) && n >= 1 && n <= 20) {
+        parsedMark = n;
+        partText = partText.slice(0, markMatch.index).trim();
+      }
+    }
+    return {
+      label: m[1] || labels[idx] || String(idx + 1),
+      text: partText,
+      parsedMark,
+    };
+  });
+
+  const allHaveMarks = extracted.every((p) => p.parsedMark !== null);
+  const fallbackWeights = allocateCqWeights(Math.max(extracted.length, totalMarks), extracted.length, isMath);
+
+  return {
+    stem,
+    parts: extracted.map((p, idx) => ({
+      id: createId('p'),
+      label: p.label,
+      text: p.text,
+      marks: allHaveMarks ? (p.parsedMark as number) : (fallbackWeights[idx] ?? 1),
+    })),
+  };
+}
+
 export function contractQuestionToPaperQuestion(
   cq: ContractQuestion,
   lang: PaperLang,
@@ -77,7 +156,13 @@ export function contractQuestionToPaperQuestion(
     return {
       ...base,
       options: cq.options ? [...cq.options] : ['', '', '', ''],
-      answerIndex: typeof cq.correctIndex === 'number' ? cq.correctIndex : 0,
+      answerIndex:
+        typeof cq.correctIndex === 'number' &&
+        Number.isInteger(cq.correctIndex) &&
+        cq.correctIndex >= 0 &&
+        cq.correctIndex < 4
+          ? cq.correctIndex
+          : undefined,
       mcqCols: 'auto',
     };
   }
@@ -90,33 +175,26 @@ export function contractQuestionToPaperQuestion(
   }
 
   if (cq.type === 'cq') {
-    const hasEmbeddedSubparts = /(\(ক\)|\(খ\)|\(গ\)|\(ঘ\)|\(a\)|\(b\)|\(c\)|\(d\)|\(أ\)|\(ب\))/.test(cq.text);
-    if (hasEmbeddedSubparts) {
+    const parsedSubparts = parseEmbeddedCqParts(cq.text, Math.max(2, cq.marks), lang, subject);
+    if (parsedSubparts) {
       return {
         ...base,
-        marks: cq.marks,
+        text: parsedSubparts.stem || cq.text,
+        parts: parsedSubparts.parts,
+        marks: parsedSubparts.parts.reduce((sum, p) => sum + p.marks, 0),
       };
     }
     const labels = getCQPartLabels(lang);
     const total = Math.max(2, cq.marks);
     const isMath = /(গণিত|math|geometry|algebra|জ্যামিতি|বীজগণিত|الرياضيات|حساب)/i.test(subject);
-    const weights =
-      total >= 10 ? (isMath ? [2, 4, 4] : [1, 2, 3, 4]) : total >= 4 ? [1, 2] : [1];
-    const wSum = weights.reduce((a, b) => a + b, 0);
-    let remaining = total;
-    const parts = weights.map((w, idx) => {
-      const m =
-        idx === weights.length - 1
-          ? Math.max(1, remaining)
-          : Math.max(1, Math.round((total * w) / wSum));
-      remaining -= m;
-      return {
-        id: createId('p'),
-        label: labels[idx] ?? String(idx + 1),
-        text: '',
-        marks: m,
-      };
-    });
+    const partCount = total >= 10 ? (isMath ? 3 : 4) : total >= 4 ? 2 : 1;
+    const weights = allocateCqWeights(total, partCount, isMath);
+    const parts = weights.map((m, idx) => ({
+      id: createId('p'),
+      label: labels[idx] ?? String(idx + 1),
+      text: '',
+      marks: m,
+    }));
     return {
       ...base,
       parts,
@@ -263,6 +341,7 @@ export async function generatePaperViaContract(
         data.error === 'generation_failed' ||
         data.error === 'provider_busy' ||
         data.error === 'rate_limited' ||
+        data.error === 'daily_quota_reached' ||
         data.error === 'ai_not_configured' ||
         data.error === 'invalid_request'
           ? data.error
@@ -367,6 +446,7 @@ export async function extractTextViaVision(
       const code =
         data.error === 'provider_busy' ||
         data.error === 'rate_limited' ||
+        data.error === 'daily_quota_reached' ||
         data.error === 'ai_not_configured' ||
         data.error === 'invalid_request'
           ? data.error
@@ -504,10 +584,11 @@ export function normalizeAIQuestions(
         warnings.push(`MCQ #${idx + 1} has ${opts.length} options (expected 4).`);
       }
       while (opts.length < 4) opts.push(`Option ${opts.length + 1}`);
-      const ans = Number(item.answerIndex ?? item.correctIndex);
+      const rawAns = item.answerIndex ?? item.correctIndex;
+      const ans = rawAns === undefined || rawAns === null || rawAns === '' ? NaN : Number(rawAns);
       if (!Number.isInteger(ans) || ans < 0 || ans >= opts.length) {
-        warnings.push(`MCQ #${idx + 1} was missing a valid answerIndex; defaulted to first option.`);
-        q.answerIndex = 0;
+        warnings.push(`MCQ #${idx + 1} is missing a valid correct answer — please select it before printing.`);
+        q.answerIndex = undefined;
       } else {
         q.answerIndex = ans;
       }
@@ -517,23 +598,30 @@ export function normalizeAIQuestions(
 
     if (kind === 'cq') {
       const partsRaw = Array.isArray(item.parts) ? item.parts : [];
-      q.parts =
-        partsRaw.length > 0
-          ? partsRaw.map((p, pIdx) => {
-              const part = p as Record<string, unknown>;
-              return {
-                id: createId('p'),
-                label: String(part.label || cqLabels[pIdx] || String(pIdx + 1)),
-                text: String(part.text || ''),
-                marks: Math.max(1, Number(part.marks) || 2),
-              };
-            })
-          : [
-              { id: createId('p'), label: cqLabels[0], text: '', marks: 1 },
-              { id: createId('p'), label: cqLabels[1], text: '', marks: 2 },
-              { id: createId('p'), label: cqLabels[2], text: '', marks: 3 },
-              { id: createId('p'), label: cqLabels[3], text: '', marks: 4 },
-            ];
+      if (partsRaw.length > 0) {
+        q.parts = partsRaw.map((p, pIdx) => {
+          const part = (p ?? {}) as Record<string, unknown>;
+          return {
+            id: createId('p'),
+            label: String(part.label || cqLabels[pIdx] || String(pIdx + 1)),
+            text: String(part.text || ''),
+            marks: Math.max(1, Number(part.marks) || 2),
+          };
+        });
+      } else {
+        const parsedSubparts = parseEmbeddedCqParts(q.text, Math.max(2, Number(item.marks) || 10), paperLang, '');
+        if (parsedSubparts) {
+          q.text = parsedSubparts.stem || q.text;
+          q.parts = parsedSubparts.parts;
+        } else {
+          q.parts = [
+            { id: createId('p'), label: cqLabels[0], text: '', marks: 1 },
+            { id: createId('p'), label: cqLabels[1], text: '', marks: 2 },
+            { id: createId('p'), label: cqLabels[2], text: '', marks: 3 },
+            { id: createId('p'), label: cqLabels[3], text: '', marks: 4 },
+          ];
+        }
+      }
       q.marks = q.parts.reduce((s, p) => s + p.marks, 0);
     }
 
@@ -674,6 +762,7 @@ export async function generateQuestionsJSON(
         data.error === 'generation_failed' ||
         data.error === 'provider_busy' ||
         data.error === 'rate_limited' ||
+        data.error === 'daily_quota_reached' ||
         data.error === 'ai_not_configured' ||
         data.error === 'invalid_request'
           ? data.error

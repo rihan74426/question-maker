@@ -1624,11 +1624,15 @@ export default function PaperPreview({
     if (q.kind === 'passage') return [];
     akIndex += 1;
     if (q.kind !== 'mcq') return [];
+    const hasAns =
+      typeof q.answerIndex === 'number' &&
+      q.answerIndex >= 0 &&
+      q.answerIndex < (q.options?.length ?? 0);
     return [
       {
         num: formatQuestionNumber(akIndex - 1, settings.numberingStyle, useLocal),
-        label: formatOptionLabel(q.answerIndex ?? 0, q.lang || lang),
-        text: q.options?.[q.answerIndex ?? 0] ?? '',
+        label: hasAns ? formatOptionLabel(q.answerIndex!, q.lang || lang) : '—',
+        text: hasAns ? (q.options?.[q.answerIndex!] ?? '') : '',
       },
     ];
   });

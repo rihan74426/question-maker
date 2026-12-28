@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquare, Moon, Settings, Sun } from 'lucide-react';
 import {
   AISettings,
@@ -72,9 +72,11 @@ export default function App() {
   const [customPatterns, setCustomPatterns] = useState<PaperPattern[]>(() => loadCustomPatterns());
   const [bank, setBank] = useState<BankQuestion[]>(() => loadBank());
 
-  // Undo / Redo stacks for active paper edits
+  // Undo / Redo stacks for active paper edits (coalesce typing within 1.2s)
   const [past, setPast] = useState<QuestionPaper[]>([]);
   const [future, setFuture] = useState<QuestionPaper[]>([]);
+  const lastUndoAtRef = useRef(0);
+  const lastUndoPaperIdRef = useRef('');
 
   // Modals
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -197,8 +199,18 @@ export default function App() {
 
   const handleUpdatePaper = (next: QuestionPaper, pushUndo = true) => {
     if (pushUndo && activePaper) {
-      setPast((prev) => [...prev.slice(-24), activePaper]);
-      setFuture([]);
+      const now = Date.now();
+      const sameStructure =
+        activePaper.id === lastUndoPaperIdRef.current &&
+        activePaper.questions.length === next.questions.length &&
+        activePaper.questions.every((q, i) => q.id === next.questions[i]?.id && q.kind === next.questions[i]?.kind);
+      const shouldCoalesce = sameStructure && now - lastUndoAtRef.current < 1200;
+      if (!shouldCoalesce) {
+        setPast((prev) => [...prev.slice(-59), activePaper]);
+        setFuture([]);
+      }
+      lastUndoAtRef.current = now;
+      lastUndoPaperIdRef.current = next.id;
     }
     setPapers((prev) => prev.map((p) => (p.id === next.id ? next : p)));
   };
@@ -206,6 +218,7 @@ export default function App() {
   const handleUndo = () => {
     if (past.length === 0 || !activePaper) return;
     const previous = past[past.length - 1];
+    lastUndoAtRef.current = 0;
     setPast((prev) => prev.slice(0, -1));
     setFuture((prev) => [activePaper, ...prev]);
     setPapers((prev) => prev.map((p) => (p.id === previous.id ? previous : p)));
@@ -214,8 +227,9 @@ export default function App() {
   const handleRedo = () => {
     if (future.length === 0 || !activePaper) return;
     const next = future[0];
+    lastUndoAtRef.current = 0;
     setFuture((prev) => prev.slice(1));
-    setPast((prev) => [...prev, activePaper]);
+    setPast((prev) => [...prev.slice(-59), activePaper]);
     setPapers((prev) => prev.map((p) => (p.id === next.id ? next : p)));
   };
 
@@ -607,8 +621,15 @@ export default function App() {
             onApplyPattern={handleApplyPattern}
             onDuplicateAsSetB={handleDuplicateAsSetB}
             onImportPaper={(p) => {
-              setPapers((prev) => [p, ...prev]);
-              setActivePaperId(p.id);
+              const safePaper = {
+                ...p,
+                id: papers.some((existing) => existing.id === p.id) || !p.id ? createId('paper') : p.id,
+                updatedAt: new Date().toISOString(),
+              };
+              setPapers((prev) => [safePaper, ...prev]);
+              setActivePaperId(safePaper.id);
+              setPast([]);
+              setFuture([]);
             }}
             onUndo={handleUndo}
             onOpenPatterns={() => setPatternsOpen(true)}
@@ -643,8 +664,15 @@ export default function App() {
             onDuplicateAsSetB={handleDuplicateAsSetB}
             onDeletePaper={handleDeletePaper}
             onImportPaper={(p) => {
-              setPapers((prev) => [p, ...prev]);
-              setActivePaperId(p.id);
+              const safePaper = {
+                ...p,
+                id: papers.some((existing) => existing.id === p.id) || !p.id ? createId('paper') : p.id,
+                updatedAt: new Date().toISOString(),
+              };
+              setPapers((prev) => [safePaper, ...prev]);
+              setActivePaperId(safePaper.id);
+              setPast([]);
+              setFuture([]);
             }}
             onUndo={handleUndo}
             onRedo={handleRedo}

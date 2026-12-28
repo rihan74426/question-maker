@@ -1,6 +1,7 @@
 import katex from 'katex';
-import { DrawingShapeId, PAPER_SIZES_MM, QuestionPaper } from '../types';
+import { DrawingShapeId, PAPER_SIZES_MM, PaperQuestion, QuestionKind, QuestionPaper } from '../types';
 import {
+  createId,
   formatMarksBadge,
   formatOptionLabel,
   formatQuestionNumber,
@@ -69,7 +70,7 @@ function getDrawingSvgHtml(shape: DrawingShapeId): string {
   return `<svg viewBox="0 0 160 120" class="draw-svg">${body[shape] ?? body.rectangle}</svg>`;
 }
 
-export function exportPaperToHtml(paper: QuestionPaper): void {
+export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): void {
   const lang = paper.settings.paperLang;
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
   const useBrackets = Boolean(paper.settings.marksBrackets);
@@ -108,7 +109,7 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
       qCounter += 1;
       const qLang = q.lang || lang;
       const qDir = qLang === 'ar' ? 'rtl' : 'ltr';
-      const num = formatQuestionNumber(qCounter - 1, paper.settings.numberingStyle);
+      const num = formatQuestionNumber(qCounter - 1, paper.settings.numberingStyle, useLocal);
       const qMarks = calculateQuestionMarks(q);
       const marksText = formatMarksBadge(qMarks, lang, useBrackets, useLocal);
       const subStyle =
@@ -162,7 +163,7 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
                 )}</strong> ${renderTextWithMathHtml(item.text)}</span>${
                   item.marks && item.marks > 0
                     ? `<span class="marks">${escapeHtml(
-                        formatMarksBadge(item.marks, lang, useBrackets)
+                        formatMarksBadge(item.marks, lang, useBrackets, useLocal)
                       )}</span>`
                     : ''
                 }</div>`
@@ -176,7 +177,7 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
               `<div class="cq-part"><span><strong>(${escapeHtml(
                 p.label
               )})</strong> ${renderTextWithMathHtml(p.text)}</span><span>${escapeHtml(
-                formatMarksBadge(p.marks, lang, useBrackets)
+                formatMarksBadge(p.marks, lang, useBrackets, useLocal)
               )}</span></div>`
           )
           .join('')}</div>`;
@@ -264,8 +265,16 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
     })
     .join('\n');
 
+  const safeLogoUrl =
+    paper.settings.showLogo &&
+    logoDataUrl &&
+    /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$/.test(logoDataUrl)
+      ? logoDataUrl
+      : '';
+
   const sheetInner = `
   <div class="head">
+    ${safeLogoUrl ? `<img class="school-logo" src="${safeLogoUrl}" alt="" />` : ''}
     <h1>${escapeHtml(paper.schoolName)}</h1>
     ${paper.schoolNameAlt ? `<div class="alt-name" dir="auto">${escapeHtml(paper.schoolNameAlt)}</div>` : ''}
     ${paper.schoolAddress ? `<div>${escapeHtml(paper.schoolAddress)}</div>` : ''}
@@ -279,6 +288,36 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
   </div>
   ${paper.instructions ? `<div class="inst">${escapeHtml(paper.instructions)}</div>` : ''}
   <div class="questions">${bodyHtml}</div>`;
+
+  let answerKeyHtml = '';
+  if (paper.settings.showAnswerKeyPage) {
+    let ansCounter = 0;
+    const rows: string[] = [];
+    for (const q of paper.questions) {
+      if (q.kind === 'section' || q.kind === 'passage') continue;
+      ansCounter += 1;
+      if (q.kind === 'mcq') {
+        const hasAns = typeof q.answerIndex === 'number' && q.answerIndex >= 0 && q.answerIndex < (q.options?.length ?? 0);
+        const label = formatQuestionNumber(ansCounter - 1, paper.settings.numberingStyle, useLocal);
+        const ansVal = hasAns
+          ? `${escapeHtml(formatOptionLabel(q.answerIndex!, q.lang || lang))} ${renderTextWithMathHtml(q.options?.[q.answerIndex!] ?? '')}`
+          : '—';
+        rows.push(`<div class="ans-item"><strong>${escapeHtml(label)}</strong> ${ansVal}</div>`);
+      } else if (q.answerText?.trim()) {
+        const label = formatQuestionNumber(ansCounter - 1, paper.settings.numberingStyle, useLocal);
+        rows.push(`<div class="ans-item"><strong>${escapeHtml(label)}</strong> ${renderTextWithMathHtml(q.answerText)}</div>`);
+      }
+    }
+    if (rows.length > 0) {
+      const heading =
+        lang === 'bn'
+          ? 'উত্তরমালা (শিক্ষক কপি)'
+          : lang === 'ar'
+          ? 'نموذج الإجابة (نسخة المعلم)'
+          : 'Answer Key (Teacher Copy)';
+      answerKeyHtml = `<div class="answer-key"><h2>${escapeHtml(heading)}</h2>${rows.join('')}</div>`;
+    }
+  }
 
   const colRuleCss =
     paper.settings.columnRule === false ? 'column-rule: none;' : 'column-rule: 0.5pt solid #cbd5e1;';
@@ -337,11 +376,16 @@ export function exportPaperToHtml(paper: QuestionPaper): void {
     .write-line { border-bottom: 1px solid #94a3b8; height: 22px; }
     .trace-grid { display: grid; gap: 4px; margin-top: 6px; }
     .trace-cell { border: 1px solid #1e293b; height: 38px; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 1.2em; }
+    .school-logo { display: block; max-height: 54px; max-width: 120px; margin: 0 auto 6px; object-fit: contain; }
+    .answer-key { page-break-before: always; break-before: page; margin-top: 24px; padding-top: 12px; border-top: 1.5px dashed #64748b; }
+    .answer-key h2 { text-align: center; margin: 0 0 12px; font-size: 1.2em; }
+    .ans-item { margin: 4px 0; }
     @media print { body { padding: 0; max-width: none; } ${paper.settings.columns === 2 ? `.questions { column-fill: auto !important; }` : ''} }
   </style>
 </head>
 <body>
   ${twoUp ? `<div class="two-up"><div>${sheetInner}</div><div>${sheetInner}</div></div>` : sheetInner}
+  ${answerKeyHtml}
 </body>
 </html>`;
 
@@ -358,10 +402,200 @@ export function exportPaperToJson(paper: QuestionPaper): void {
   );
 }
 
+const VALID_KINDS = new Set<QuestionKind>([
+  'section',
+  'mcq',
+  'group',
+  'cq',
+  'passage',
+  'grid',
+  'table',
+  'drawing',
+  'short',
+  'fill',
+  'writing',
+]);
+
+const VALID_SIZES = new Set(['A4', 'Legal', 'Letter', 'A5']);
+const VALID_HEADERS = new Set(['madrasa', 'classic', 'boxed', 'minimal']);
+const VALID_LANGS = new Set(['bn', 'en', 'ar']);
+const VALID_NUM_STYLES = new Set(['bn', 'en', 'bn-alpha', 'en-alpha', 'ar', 'ar-alpha', 'bullet', 'none']);
+
+function strOr(v: unknown, fallback = '', max = 4000): string {
+  return typeof v === 'string' ? v.slice(0, max) : fallback;
+}
+
+function numOr(v: unknown, fallback: number, min = 0, max = 1000): number {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
 export function parsePaperJson(raw: string): QuestionPaper {
-  const parsed = JSON.parse(raw);
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.questions)) {
+  if (raw.length > 2_000_000) {
+    throw new Error('JSON file is too large (max 2 MB).');
+  }
+  const parsed = JSON.parse(raw) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Invalid question paper JSON file.');
   }
-  return parsed as QuestionPaper;
+  const obj = parsed as Record<string, unknown>;
+  if (!Array.isArray(obj.questions)) {
+    throw new Error('Invalid question paper JSON file: missing questions array.');
+  }
+
+  const rawSettings = (obj.settings && typeof obj.settings === 'object' ? obj.settings : {}) as Record<string, unknown>;
+  const paperLang = VALID_LANGS.has(String(rawSettings.paperLang)) ? (rawSettings.paperLang as QuestionPaper['settings']['paperLang']) : 'bn';
+  const numberingStyle = VALID_NUM_STYLES.has(String(rawSettings.numberingStyle))
+    ? (rawSettings.numberingStyle as QuestionPaper['settings']['numberingStyle'])
+    : paperLang === 'bn'
+    ? 'bn'
+    : paperLang === 'ar'
+    ? 'ar'
+    : 'en';
+
+  const seenQIds = new Set<string>();
+  const questions: PaperQuestion[] = obj.questions.slice(0, 200).map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error('Invalid question entry in JSON file.');
+    }
+    const q = item as Record<string, unknown>;
+    const kind = VALID_KINDS.has(String(q.kind) as QuestionKind) ? (q.kind as QuestionKind) : null;
+    if (!kind) {
+      throw new Error('Unsupported question kind in JSON file.');
+    }
+    const rawId = strOr(q.id, '', 80);
+    const id = rawId && !seenQIds.has(rawId) ? rawId : createId(kind === 'section' ? 'sec' : kind === 'passage' ? 'psg' : 'q');
+    seenQIds.add(id);
+
+    const out: PaperQuestion = {
+      id,
+      kind,
+      text: strOr(q.text, '', 6000),
+      marks: numOr(q.marks, kind === 'section' || kind === 'passage' ? 0 : 1, 0, 100),
+    };
+
+    if (typeof q.subtitle === 'string') out.subtitle = strOr(q.subtitle, '', 400);
+    if (typeof q.choiceNote === 'string') out.choiceNote = strOr(q.choiceNote, '', 300);
+    if (typeof q.answerText === 'string') out.answerText = strOr(q.answerText, '', 4000);
+    if (typeof q.stem === 'string') out.stem = strOr(q.stem, '', 2000);
+    if (typeof q.passageTitle === 'string') out.passageTitle = strOr(q.passageTitle, '', 400);
+    if (typeof q.passageBody === 'string') out.passageBody = strOr(q.passageBody, '', 8000);
+    if (typeof q.wordList === 'string') out.wordList = strOr(q.wordList, '', 1000);
+    if (typeof q.wordListBoxed === 'boolean') out.wordListBoxed = q.wordListBoxed;
+    if (VALID_LANGS.has(String(q.lang))) out.lang = q.lang as QuestionPaper['settings']['paperLang'];
+    if (q.mcqCols === 1 || q.mcqCols === 2 || q.mcqCols === 4 || q.mcqCols === 'auto') out.mcqCols = q.mcqCols;
+    if (q.subCols === 1 || q.subCols === 2 || q.subCols === 3) out.subCols = q.subCols;
+    if (typeof q.lines === 'number') out.lines = numOr(q.lines, 0, 0, 10);
+    if (typeof q.boxCount === 'number') out.boxCount = numOr(q.boxCount, 6, 1, 12);
+    if (typeof q.boxRows === 'number') out.boxRows = numOr(q.boxRows, 2, 1, 8);
+    if (typeof q.traceText === 'string') out.traceText = strOr(q.traceText, '', 500);
+    if (Array.isArray(q.statements)) out.statements = q.statements.slice(0, 6).map((s) => strOr(s, '', 500));
+    if (typeof q.statementPrompt === 'string') out.statementPrompt = strOr(q.statementPrompt, '', 300);
+
+    if (kind === 'mcq') {
+      const opts = Array.isArray(q.options) ? q.options.slice(0, 6).map((o) => strOr(o, '', 500)) : ['', '', '', ''];
+      while (opts.length < 4) opts.push('');
+      out.options = opts;
+      if (typeof q.answerIndex === 'number' && Number.isInteger(q.answerIndex) && q.answerIndex >= 0 && q.answerIndex < opts.length) {
+        out.answerIndex = q.answerIndex;
+      }
+    }
+
+    if (Array.isArray(q.parts)) {
+      out.parts = q.parts.slice(0, 10).map((p, idx) => {
+        const po = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
+        return {
+          id: strOr(po.id, '', 80) || createId('p'),
+          label: strOr(po.label, String(idx + 1), 16),
+          text: strOr(po.text, '', 2000),
+          marks: numOr(po.marks, 1, 0, 50),
+        };
+      });
+    }
+
+    if (Array.isArray(q.subItems)) {
+      out.subItems = q.subItems.slice(0, 40).map((si) => {
+        const so = (si && typeof si === 'object' ? si : {}) as Record<string, unknown>;
+        return {
+          id: strOr(so.id, '', 80) || createId('si'),
+          text: strOr(so.text, '', 1000),
+          marks: so.marks !== undefined ? numOr(so.marks, 0, 0, 50) : undefined,
+        };
+      });
+    }
+
+    if (Array.isArray(q.tableHeaders)) out.tableHeaders = q.tableHeaders.slice(0, 12).map((h) => strOr(h, '', 200));
+    if (Array.isArray(q.tableRows)) {
+      out.tableRows = q.tableRows
+        .slice(0, 40)
+        .filter((r): r is unknown[] => Array.isArray(r))
+        .map((r) => r.slice(0, 12).map((c) => strOr(c, '', 500)));
+    }
+    if (typeof q.tableCompact === 'boolean') out.tableCompact = q.tableCompact;
+
+    if (q.gridMode === 'empty' || q.gridMode === 'fill' || q.gridMode === 'arrange' || q.gridMode === 'label-eq') {
+      out.gridMode = q.gridMode;
+    }
+    if (typeof q.gridCols === 'number') out.gridCols = numOr(q.gridCols, 5, 1, 10);
+    if (typeof q.gridRows === 'number') out.gridRows = numOr(q.gridRows, 1, 1, 8);
+    if (Array.isArray(q.gridCells)) out.gridCells = q.gridCells.slice(0, 80).map((c) => strOr(c, '', 120));
+    if (typeof q.gridArrangeText === 'string') out.gridArrangeText = strOr(q.gridArrangeText, '', 400);
+
+    if (Array.isArray(q.drawings)) {
+      out.drawings = q.drawings.slice(0, 12).map((d) => {
+        const dobj = (d && typeof d === 'object' ? d : {}) as Record<string, unknown>;
+        return {
+          id: strOr(dobj.id, '', 80) || createId('dr'),
+          shape: (strOr(dobj.shape, 'rectangle', 40) as DrawingShapeId),
+          caption: strOr(dobj.caption, '', 200),
+        };
+      });
+    }
+
+    return out;
+  });
+
+  return {
+    id: createId('paper'),
+    title: strOr(obj.title, 'Imported Question Paper', 200),
+    schoolName: strOr(obj.schoolName, '', 240),
+    schoolNameAlt: strOr(obj.schoolNameAlt, '', 240),
+    schoolAddress: strOr(obj.schoolAddress, '', 300),
+    examTitle: strOr(obj.examTitle, '', 200),
+    className: strOr(obj.className, '', 120),
+    subject: strOr(obj.subject, '', 120),
+    paperCode: strOr(obj.paperCode, '', 60),
+    duration: strOr(obj.duration, '', 80),
+    fullMarks: numOr(obj.fullMarks, 0, 0, 1000),
+    dateText: strOr(obj.dateText, '', 80),
+    instructions: strOr(obj.instructions, '', 2000),
+    patternId: typeof obj.patternId === 'string' ? strOr(obj.patternId, '', 80) : undefined,
+    updatedAt: new Date().toISOString(),
+    settings: {
+      size: (VALID_SIZES.has(String(rawSettings.size)) ? rawSettings.size : 'A4') as QuestionPaper['settings']['size'],
+      orientation: rawSettings.orientation === 'landscape' ? 'landscape' : 'portrait',
+      marginMm: numOr(rawSettings.marginMm, 12, 4, 35),
+      fontSizePt: numOr(rawSettings.fontSizePt, 10.5, 7, 18),
+      headerTemplate: (VALID_HEADERS.has(String(rawSettings.headerTemplate))
+        ? rawSettings.headerTemplate
+        : 'classic') as QuestionPaper['settings']['headerTemplate'],
+      columns: rawSettings.columns === 2 ? 2 : 1,
+      columnScope: rawSettings.columnScope === 'page' ? 'page' : 'questions',
+      columnRule: rawSettings.columnRule !== false,
+      twoUpLandscape: Boolean(rawSettings.twoUpLandscape),
+      showStudentBox: Boolean(rawSettings.showStudentBox),
+      showMarksBox: Boolean(rawSettings.showMarksBox),
+      showRollBox: Boolean(rawSettings.showRollBox),
+      showDateBox: Boolean(rawSettings.showDateBox),
+      showLogo: rawSettings.showLogo !== false,
+      showAnswerKeyPage: Boolean(rawSettings.showAnswerKeyPage),
+      marksBrackets: Boolean(rawSettings.marksBrackets),
+      paperLang,
+      numberingStyle,
+      useLocalDigits: rawSettings.useLocalDigits !== false,
+      paperPurpose: rawSettings.paperPurpose === 'write-on-sheet' ? 'write-on-sheet' : 'question-paper',
+    },
+    questions,
+  };
 }

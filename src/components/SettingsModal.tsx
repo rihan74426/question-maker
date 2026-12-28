@@ -191,7 +191,7 @@ export default function SettingsModal({
                   </span>
                 ) : (
                   <span>
-                    The built-in server helper is not configured yet. Add a server-side <code className="font-mono text-[11px]">OPENROUTER_API_KEY</code> for everyone, or paste your own personal key below.
+                    The built-in server helper is not configured yet. Configure a server-side AI provider (Gemini, xAI Grok, or OpenRouter) for everyone, or paste your own personal key below.
                   </span>
                 )}
               </div>
@@ -391,7 +391,7 @@ export default function SettingsModal({
                     onChange={(e) =>
                       onSaveSchoolProfile({ ...schoolProfile, schoolNameAlt: e.target.value })
                     }
-                    placeholder="e.g. مدرسة التعليم النبوى العالم"
+                    placeholder="e.g. اسم المدرسة / المعهد"
                     className="w-full rounded-lg border border-[#DCE1E8] px-3 py-2 text-sm focus:border-[#0F5E4D] focus:outline-none"
                   />
                 </div>
