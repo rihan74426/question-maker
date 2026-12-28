@@ -116,14 +116,14 @@ export default function PatternsModal({
             type="text"
             value={detectClass}
             onChange={(e) => setDetectClass(e.target.value)}
-            placeholder={uiLang === 'bn' ? 'শ্রেণি (যেমন: ৬ষ্ঠ, প্লে)' : 'Class (e.g. 6, Play)'}
+            placeholder={uiLang === 'bn' ? 'শ্রেণি (যেমন: ৬ষ্ঠ, প্লে)' : uiLang === 'ar' ? 'الصف (مثل: السادس)' : 'Class (e.g. 6, Play)'}
             className="w-36 rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
           />
           <input
             type="text"
             value={detectSubject}
             onChange={(e) => setDetectSubject(e.target.value)}
-            placeholder={uiLang === 'bn' ? 'বিষয় (যেমন: গণিত, আরবি)' : 'Subject (e.g. Math, Arabic)'}
+            placeholder={uiLang === 'bn' ? 'বিষয় (যেমন: গণিত, আরবি)' : uiLang === 'ar' ? 'المادة (مثل: رياضيات)' : 'Subject (e.g. Math, Arabic)'}
             className="w-40 rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
           />
           {detectedPattern && (
@@ -135,7 +135,7 @@ export default function PatternsModal({
               }}
               className="ms-auto rounded-lg bg-[#0F5E4D] px-3 py-1 text-xs font-medium text-white hover:bg-[#0B473A]"
             >
-              {uiLang === 'bn' ? 'ব্যবহার করুন: ' : 'Use: '}
+              {uiLang === 'bn' ? 'ব্যবহার করুন: ' : uiLang === 'ar' ? 'استخدم: ' : 'Use: '}
               {uiLang === 'bn' ? detectedPattern.name : detectedPattern.nameEn}
             </button>
           )}
@@ -147,7 +147,13 @@ export default function PatternsModal({
             type="text"
             value={customName}
             onChange={(e) => setCustomName(e.target.value)}
-            placeholder="Save current structure as 'Our School' pattern..."
+            placeholder={
+              uiLang === 'bn'
+                ? 'বর্তমান কাঠামোটি নিজস্ব প্যাটার্ন হিসেবে সংরক্ষণ করুন...'
+                : uiLang === 'ar'
+                  ? 'احفظ الهيكل الحالي كنموذج خاص بمدرستنا...'
+                  : "Save current structure as 'Our School' pattern..."
+            }
             className="min-w-[220px] flex-1 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
           />
           <button
@@ -156,7 +162,7 @@ export default function PatternsModal({
             className="inline-flex items-center gap-1 rounded-lg bg-[#0F5E4D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0B473A]"
           >
             <Plus className="h-3.5 w-3.5" />
-            Save pattern
+            {uiLang === 'bn' ? 'প্যাটার্ন সংরক্ষণ' : uiLang === 'ar' ? 'حفظ النموذج' : 'Save pattern'}
           </button>
         </div>
 
@@ -165,12 +171,12 @@ export default function PatternsModal({
           <div className="flex flex-wrap gap-1">
             {(
               [
-                { id: 'all', label: uiLang === 'bn' ? 'সব' : 'All' },
-                { id: 'school', label: uiLang === 'bn' ? 'প্রতিষ্ঠান / মাদ্রাসা' : 'School / Madrasa' },
-                { id: 'board', label: uiLang === 'bn' ? 'বোর্ড (NCTB)' : 'Board (NCTB)' },
-                { id: 'coaching', label: uiLang === 'bn' ? 'কোচিং সেন্টার' : 'Coaching Centre' },
-                { id: 'generic', label: uiLang === 'bn' ? 'সাধারণ' : 'Generic' },
-                { id: 'custom', label: uiLang === 'bn' ? 'নিজস্ব' : 'Custom' },
+                { id: 'all', label: uiLang === 'bn' ? 'সব' : uiLang === 'ar' ? 'الكل' : 'All' },
+                { id: 'school', label: uiLang === 'bn' ? 'প্রতিষ্ঠান / মাদ্রাসা' : uiLang === 'ar' ? 'مدرسة / معهد' : 'School / Madrasa' },
+                { id: 'board', label: uiLang === 'bn' ? 'বোর্ড (NCTB)' : uiLang === 'ar' ? 'اللوحة (NCTB)' : 'Board (NCTB)' },
+                { id: 'coaching', label: uiLang === 'bn' ? 'কোচিং সেন্টার' : uiLang === 'ar' ? 'مركز تدريب' : 'Coaching Centre' },
+                { id: 'generic', label: uiLang === 'bn' ? 'সাধারণ' : uiLang === 'ar' ? 'عام' : 'Generic' },
+                { id: 'custom', label: uiLang === 'bn' ? 'নিজস্ব' : uiLang === 'ar' ? 'مخصص' : 'Custom' },
               ] as const
             ).map((g) => (
               <button
@@ -196,14 +202,18 @@ export default function PatternsModal({
             }}
             className="text-xs font-medium text-[#0F5E4D] hover:underline"
           >
-            Send pattern correction
+            {uiLang === 'bn' ? 'প্যাটার্ন সংশোধন পাঠান' : uiLang === 'ar' ? 'إرسال تصحيح للنموذج' : 'Send pattern correction'}
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5">
           {filtered.length === 0 ? (
             <p className="py-10 text-center text-sm text-[#64748B]">
-              No patterns in this category yet.
+              {uiLang === 'bn'
+                ? 'এই বিভাগে এখনো কোনো প্যাটার্ন নেই।'
+                : uiLang === 'ar'
+                  ? 'لا توجد نماذج في هذه الفئة بعد.'
+                  : 'No patterns in this category yet.'}
             </p>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -227,7 +237,7 @@ export default function PatternsModal({
                         <button
                           type="button"
                           onClick={() => onDeleteCustomPattern(pat.id)}
-                          aria-label="Delete custom pattern"
+                          aria-label={uiLang === 'bn' ? 'নিজস্ব প্যাটার্ন মুছুন' : uiLang === 'ar' ? 'حذف النموذج المخصص' : 'Delete custom pattern'}
                           className="rounded p-1 text-[#94A3B8] hover:text-[#B91C1C]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -238,10 +248,13 @@ export default function PatternsModal({
                       {uiLang === 'bn' ? pat.name : pat.nameEn}
                     </h3>
                     <p className="mt-1 font-mono text-xs text-[#0F5E4D] tabular-nums">
-                      {pat.totalMarks} marks · {pat.duration} · {pat.columns} col
+                      {pat.totalMarks}{' '}
+                      {uiLang === 'bn' ? 'নম্বর' : uiLang === 'ar' ? 'درجة' : 'marks'} · {pat.duration} · {pat.columns}{' '}
+                      {uiLang === 'bn' ? 'কলাম' : uiLang === 'ar' ? 'عمود' : 'col'}
                     </p>
                     <p className="mt-1.5 text-[11px] text-[#64748B]">
-                      Source: {pat.source} · Checked {pat.lastChecked}
+                      {uiLang === 'bn' ? 'উৎস' : uiLang === 'ar' ? 'المصدر' : 'Source'}: {pat.source} ·{' '}
+                      {uiLang === 'bn' ? 'যাচাইকৃত' : uiLang === 'ar' ? 'آخر مراجعة' : 'Checked'} {pat.lastChecked}
                     </p>
                   </div>
 
@@ -253,7 +266,7 @@ export default function PatternsModal({
                     }}
                     className="mt-4 w-full rounded-lg border border-[#0F5E4D]/35 bg-[#F0FDF9] py-2 text-xs font-medium text-[#0F5E4D] transition-colors hover:bg-[#0F5E4D] hover:text-white"
                   >
-                    Use this pattern
+                    {uiLang === 'bn' ? 'এই প্যাটার্নটি ব্যবহার করুন' : uiLang === 'ar' ? 'استخدم هذا النموذج' : 'Use this pattern'}
                   </button>
                 </div>
                 );

@@ -248,13 +248,25 @@ export default function SettingsModal({
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-[#475569]">API Key</label>
+                  <label className="text-xs font-medium text-[#475569]">
+                    {uiLang === 'bn' ? 'API কী' : uiLang === 'ar' ? 'مفتاح API' : 'API Key'}
+                  </label>
                   <button
                     type="button"
                     onClick={() => setShowKey((v) => !v)}
                     className="text-xs font-medium text-[#0F5E4D] hover:underline"
                   >
-                    {showKey ? 'Hide' : 'Show'}
+                    {showKey
+                      ? uiLang === 'bn'
+                        ? 'লুকান'
+                        : uiLang === 'ar'
+                          ? 'إخفاء'
+                          : 'Hide'
+                      : uiLang === 'bn'
+                        ? 'দেখান'
+                        : uiLang === 'ar'
+                          ? 'إظهار'
+                          : 'Show'}
                   </button>
                 </div>
                 <input
@@ -263,14 +275,22 @@ export default function SettingsModal({
                   onChange={(e) =>
                     onSaveAISettings({ ...aiSettings, apiKey: e.target.value })
                   }
-                  placeholder="Paste your provider API key"
+                  placeholder={
+                    uiLang === 'bn'
+                      ? 'আপনার API কী পেস্ট করুন'
+                      : uiLang === 'ar'
+                        ? 'ألصق مفتاح API الخاص بك'
+                        : 'Paste your provider API key'
+                  }
                   autoComplete="off"
                   className="w-full rounded-lg border border-[#DCE1E8] bg-white px-3 py-2 font-mono text-xs text-[#17202A] focus:border-[#0F5E4D] focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-[#475569]">Model ID (editable)</label>
+                <label className="block text-xs font-medium text-[#475569]">
+                  {uiLang === 'bn' ? 'মডেল আইডি (পরিবর্তনযোগ্য)' : uiLang === 'ar' ? 'معرّف النموذج (قابل للتعديل)' : 'Model ID (editable)'}
+                </label>
                 <input
                   type="text"
                   value={aiSettings.model}
@@ -289,7 +309,17 @@ export default function SettingsModal({
                   disabled={testing || !aiSettings.apiKey.trim()}
                   className="rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#0B473A] disabled:opacity-50"
                 >
-                  {testing ? 'Testing...' : 'Test Connection'}
+                  {testing
+                    ? uiLang === 'bn'
+                      ? 'পরীক্ষা হচ্ছে...'
+                      : uiLang === 'ar'
+                        ? 'جارٍ الاختبار...'
+                        : 'Testing...'
+                    : uiLang === 'bn'
+                      ? 'সংযোগ পরীক্ষা করুন'
+                      : uiLang === 'ar'
+                        ? 'اختبار الاتصال'
+                        : 'Test Connection'}
                 </button>
                 {aiSettings.apiKey && (
                   <button
@@ -300,7 +330,7 @@ export default function SettingsModal({
                     }}
                     className="text-xs font-medium text-[#B91C1C] hover:underline"
                   >
-                    Remove saved key
+                    {uiLang === 'bn' ? 'সংরক্ষিত কী মুছুন' : uiLang === 'ar' ? 'حذف المفتاح المحفوظ' : 'Remove saved key'}
                   </button>
                 )}
               </div>
@@ -565,14 +595,30 @@ export default function SettingsModal({
                   {uiLang === 'bn' ? 'ইন্টারফেসের ভাষা' : uiLang === 'ar' ? 'لغة الواجهة' : 'Interface Language'}
                 </h3>
                 <p className="text-xs text-[#5B6575]">
-                  Defaults automatically to your region’s native language (Bangla or Arabic), or English otherwise. You can override it anytime here.
+                  {uiLang === 'bn'
+                    ? 'শুরুতে আপনার অঞ্চলের ভাষা (বাংলা বা আরবি) স্বয়ংক্রিয়ভাবে নির্বাচন হয়। যেকোনো সময় এখান থেকে পরিবর্তন করতে পারবেন।'
+                    : uiLang === 'ar'
+                      ? 'يتم تحديد لغة منطقتك تلقائياً ويمكنك تغييرها في أي وقت من هنا.'
+                      : 'Defaults automatically to your region’s native language (Bangla or Arabic), or English otherwise. You can override it anytime here.'}
                 </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {(
                     [
-                      { id: 'bn', label: 'বাংলা', sub: 'Bangla interface' },
-                      { id: 'en', label: 'English', sub: 'LTR interface' },
-                      { id: 'ar', label: 'العربية', sub: 'RTL interface' },
+                      {
+                        id: 'bn',
+                        label: 'বাংলা',
+                        sub: uiLang === 'bn' ? 'বাংলা ইন্টারফেস' : uiLang === 'ar' ? 'واجهة بنغالية' : 'Bangla interface',
+                      },
+                      {
+                        id: 'en',
+                        label: 'English',
+                        sub: uiLang === 'bn' ? 'বাম-থেকে-ডান (LTR)' : uiLang === 'ar' ? 'من اليسار لليمين' : 'LTR interface',
+                      },
+                      {
+                        id: 'ar',
+                        label: 'العربية',
+                        sub: uiLang === 'bn' ? 'ডান-থেকে-বাম (RTL)' : uiLang === 'ar' ? 'من اليمين لليسار' : 'RTL interface',
+                      },
                     ] as const
                   ).map((item) => {
                     const active = uiLang === item.id;

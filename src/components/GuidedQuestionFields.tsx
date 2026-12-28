@@ -84,7 +84,7 @@ export default function GuidedQuestionFields({
               className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[#DCE1E8] bg-white px-2 text-[11px] font-medium text-[#0F5E4D] hover:border-[#0F5E4D]"
             >
               <Plus className="h-3 w-3" />
-              {uiLang === 'bn' ? 'i/ii/iii যোগ করো' : 'Add i / ii / iii'}
+              {uiLang === 'bn' ? 'i/ii/iii যোগ করো' : uiLang === 'ar' ? 'إضافة i/ii/iii' : 'Add i / ii / iii'}
             </button>
           ) : (
             <button
@@ -92,7 +92,7 @@ export default function GuidedQuestionFields({
               onClick={() => onUpdate({ statements: [], statementPrompt: '' })}
               className="text-[11px] font-medium text-[#B91C1C] hover:underline"
             >
-              {uiLang === 'bn' ? 'সরিয়ে ফেলো' : 'Remove statements'}
+              {uiLang === 'bn' ? 'সরিয়ে ফেলো' : uiLang === 'ar' ? 'إزالة العبارات' : 'Remove statements'}
             </button>
           )}
         </div>
@@ -294,7 +294,7 @@ export default function GuidedQuestionFields({
           className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 text-[11px] font-medium text-[#17202A] hover:border-[#0F5E4D]"
         >
           <Plus className="h-3 w-3" />
-          {uiLang === 'bn' ? 'অংশ যোগ করো' : 'Add part'}
+          {uiLang === 'bn' ? 'অংশ যোগ করো' : uiLang === 'ar' ? 'إضافة جزء' : 'Add part'}
         </button>
       </div>
     );
@@ -311,6 +311,8 @@ export default function GuidedQuestionFields({
           placeholder={
             uiLang === 'bn'
               ? 'অনুচ্ছেদের শিরোনাম (ঐচ্ছিক)'
+              : uiLang === 'ar'
+              ? 'عنوان النص (اختياري)'
               : 'Passage title (optional)'
           }
           className="min-h-[38px] w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs font-medium focus:border-[#0F5E4D] focus:outline-none"
@@ -323,6 +325,8 @@ export default function GuidedQuestionFields({
           placeholder={
             uiLang === 'bn'
               ? 'মূল অনুচ্ছেদ বা উদ্দীপক এখানে লিখুন...'
+              : uiLang === 'ar'
+              ? 'الصق أو اكتب نص القراءة هنا...'
               : 'Paste or write the reading passage here...'
           }
           className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-2 text-xs leading-relaxed focus:border-[#0F5E4D] focus:outline-none"
@@ -343,11 +347,17 @@ export default function GuidedQuestionFields({
             dir={dir}
             value={q.choiceNote ?? ''}
             onChange={(e) => onUpdate({ choiceNote: e.target.value })}
-            placeholder={uiLang === 'bn' ? 'যেমন: (যেকোন ৫টি)' : 'Note e.g. (any 5)'}
+            placeholder={
+              uiLang === 'bn'
+                ? 'যেমন: (যেকোন ৫টি)'
+                : uiLang === 'ar'
+                ? 'ملاحظة مثلاً: (خمسة فقط)'
+                : 'Note e.g. (any 5)'
+            }
             className="min-h-[36px] rounded-md border border-[#DCE1E8] bg-white px-2.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
           />
           <select
-            aria-label="Sub-item numbering"
+            aria-label={uiLang === 'bn' ? 'উপ-ক্রমিক ধরন' : uiLang === 'ar' ? 'نمط الترقيم الفرعي' : 'Sub-item numbering'}
             value={subStyle}
             onChange={(e) => onUpdate({ subStyle: e.target.value as SubItemStyle })}
             className="min-h-[36px] rounded-md border border-[#DCE1E8] bg-white px-2 text-xs focus:border-[#0F5E4D] focus:outline-none"
@@ -360,14 +370,14 @@ export default function GuidedQuestionFields({
             <option value="ar-num">(١) (٢) (٣)</option>
           </select>
           <select
-            aria-label="Columns"
+            aria-label={uiLang === 'bn' ? 'কলাম সংখ্যা' : uiLang === 'ar' ? 'عدد الأعمدة' : 'Columns'}
             value={q.subCols ?? 1}
             onChange={(e) => onUpdate({ subCols: Number(e.target.value) as 1 | 2 | 3 })}
             className="min-h-[36px] rounded-md border border-[#DCE1E8] bg-white px-2 text-xs focus:border-[#0F5E4D] focus:outline-none"
           >
-            <option value={1}>1 col</option>
-            <option value={2}>2 cols</option>
-            <option value={3}>3 cols</option>
+            <option value={1}>{uiLang === 'bn' ? '১ কলাম' : uiLang === 'ar' ? 'عمود ١' : '1 col'}</option>
+            <option value={2}>{uiLang === 'bn' ? '২ কলাম' : uiLang === 'ar' ? 'عمودان' : '2 cols'}</option>
+            <option value={3}>{uiLang === 'bn' ? '৩ কলাম' : uiLang === 'ar' ? '٣ أعمدة' : '3 cols'}</option>
           </select>
         </div>
 
@@ -380,6 +390,8 @@ export default function GuidedQuestionFields({
             placeholder={
               uiLang === 'bn'
                 ? 'শব্দ তালিকা (কমা দিয়ে আলাদা করুন, ঐচ্ছিক)'
+                : uiLang === 'ar'
+                ? 'قائمة كلمات (مفصولة بفاصلة، اختياري)'
                 : 'Word list / Word bank (comma-separated, optional)'
             }
             className="min-h-[36px] w-full rounded-md border border-[#DCE1E8] bg-white px-2.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
@@ -391,7 +403,11 @@ export default function GuidedQuestionFields({
               onChange={(e) => onUpdate({ wordListBoxed: e.target.checked })}
               className="accent-[#0F5E4D]"
             />
-            {uiLang === 'bn' ? 'শব্দগুলো বক্সে দেখাও (Word Box)' : 'Show word list inside a box'}
+            {uiLang === 'bn'
+              ? 'শব্দগুলো বক্সে দেখাও (Word Box)'
+              : uiLang === 'ar'
+              ? 'عرض قائمة الكلمات داخل إطار'
+              : 'Show word list inside a box'}
           </label>
         </div>
 

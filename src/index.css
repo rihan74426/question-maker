@@ -125,6 +125,23 @@
     transform: none !important;
   }
 
+  .print-show {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-flat {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    gap: 0 !important;
+  }
+
   .print-only-container {
     display: block !important;
     margin: 0 !important;
@@ -136,6 +153,7 @@
   }
 
   .paper-sheet {
+    box-sizing: border-box !important;
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
@@ -461,7 +479,40 @@
     background-color: #ffffff !important;
     color: #1e293b !important;
     border: 1px solid #cbd5e1 !important;
-    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
+  }
+  .preview-hover-bar {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(2px);
+    transition: opacity 130ms ease, transform 130ms ease;
+  }
+  .preview-hover-host:hover > .preview-hover-bar,
+  .preview-hover-host:focus-within > .preview-hover-bar,
+  .preview-selected > .preview-hover-bar,
+  .preview-hover-bar:hover {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
+  .preview-margin-guide {
+    border: 1px dashed rgba(15, 94, 77, 0.16);
+    pointer-events: none;
+  }
+  html[data-theme="dark"] .preview-margin-guide {
+    border-color: rgba(158, 63, 78, 0.22);
+  }
+  .clean-print-view .preview-editable {
+    outline: none !important;
+    background: transparent !important;
+    cursor: default !important;
+  }
+  .clean-print-view .preview-quick-bar,
+  .clean-print-view .preview-drag-handle,
+  .clean-print-view .preview-hover-bar,
+  .clean-print-view .preview-margin-guide,
+  .clean-print-view .preview-page-break-guide {
+    display: none !important;
   }
   html[data-theme="dark"] .preview-quick-bar {
     border-color: #9e3f4e !important;
@@ -540,7 +591,10 @@
     display: none !important;
   }
   .preview-quick-bar,
-  .preview-drag-handle {
+  .preview-hover-bar,
+  .preview-drag-handle,
+  .preview-margin-guide,
+  .preview-page-break-guide {
     display: none !important;
   }
 }

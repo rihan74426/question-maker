@@ -59,6 +59,7 @@ import { ContractQuestionType } from './ai/contract';
 import TourOverlay from './components/TourOverlay';
 import LegalPage from './components/LegalPage';
 import FundamentalsWizard, { FundamentalsResult } from './components/FundamentalsWizard';
+import FloatingTextToolbar from './components/FloatingTextToolbar';
 
 export default function App() {
   const [route, setRoute] = useState<ActiveRoute>('landing');
@@ -581,12 +582,47 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
+            <div
+              role="group"
+              aria-label={uiLang === 'bn' ? 'ভাষা পরিবর্তন' : uiLang === 'ar' ? 'تغيير اللغة' : 'Interface language'}
+              className="inline-flex items-center rounded-xs border border-[#DCE1E8] bg-[#F8FAFC] p-0.5 text-[11px] font-medium"
+            >
+              {(
+                [
+                  { id: 'bn', label: 'বাং' },
+                  { id: 'en', label: 'EN' },
+                  { id: 'ar', label: 'ع' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleChangeUILang(opt.id)}
+                  aria-pressed={uiLang === opt.id}
+                  className={`rounded-xs px-1.5 py-1 transition-colors ${
+                    uiLang === opt.id
+                      ? 'bg-[#0F5E4D] font-semibold text-white'
+                      : 'text-[#475569] hover:text-[#17202A]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to soothing dark mode'}
-              title={theme === 'dark' ? 'Light mode' : 'Soothing dark mode'}
+              aria-label={
+                theme === 'dark'
+                  ? uiLang === 'bn' ? 'হালকা মোডে যান' : uiLang === 'ar' ? 'الوضع الفاتح' : 'Switch to light mode'
+                  : uiLang === 'bn' ? 'ডার্ক মোডে যান' : uiLang === 'ar' ? 'الوضع الداكن' : 'Switch to soothing dark mode'
+              }
+              title={
+                theme === 'dark'
+                  ? uiLang === 'bn' ? 'হালকা মোড' : uiLang === 'ar' ? 'الوضع الفاتح' : 'Light mode'
+                  : uiLang === 'bn' ? 'আরামদায়ক ডার্ক' : uiLang === 'ar' ? 'الوضع الداكن الدافئ' : 'Soothing dark mode'
+              }
               className="qpm-nav-icon-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xs text-[#475569] hover:text-[#0F5E4D]"
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -856,6 +892,7 @@ export default function App() {
           }}
         />
       )}
+      {route === 'app' && <FloatingTextToolbar uiLang={uiLang} />}
     </div>
   );
 }

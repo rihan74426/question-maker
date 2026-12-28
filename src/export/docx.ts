@@ -19,9 +19,11 @@ import {
   TableRow,
   TabStopType,
   TextRun,
+  UnderlineType,
   WidthType,
 } from 'docx';
 import { PAPER_SIZES_MM, PaperQuestion, QuestionPaper, WordFontSettings } from '../types';
+import { parseInlineFormat } from '../utils/inlineFormat';
 import {
   formatMarksBadge,
   formatOptionLabel,
@@ -253,17 +255,20 @@ function textWithEquationsToChildren(
         })
       );
     } else {
-      children.push(
-        new TextRun({
-          text: part,
-          size: sizeHalfPt,
-          font: fontSpec,
-          bold: opts.bold,
-          italics: opts.italics,
-          color: opts.color,
-          rightToLeft: opts.rtl,
-        })
-      );
+      for (const sp of parseInlineFormat(part)) {
+        children.push(
+          new TextRun({
+            text: sp.value,
+            size: sizeHalfPt,
+            font: fontSpec,
+            bold: opts.bold || sp.kind === 'bold' || undefined,
+            italics: opts.italics || sp.kind === 'italic' || undefined,
+            underline: sp.kind === 'underline' ? { type: UnderlineType.SINGLE } : undefined,
+            color: opts.color,
+            rightToLeft: opts.rtl,
+          })
+        );
+      }
     }
   }
   return children;

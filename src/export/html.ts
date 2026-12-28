@@ -15,6 +15,7 @@ import {
   downloadBlob,
   safeFilename,
 } from '../utils/storage';
+import { parseInlineFormat } from '../utils/inlineFormat';
 
 const ROMAN_LOWER = ['i', 'ii', 'iii', 'iv', 'v', 'vi'];
 
@@ -47,7 +48,15 @@ function renderTextWithMathHtml(input: string): string {
           strict: 'ignore',
         });
       }
-      return escapeHtml(part);
+      return parseInlineFormat(part)
+        .map((sp) => {
+          const safe = escapeHtml(sp.value);
+          if (sp.kind === 'bold') return `<strong>${safe}</strong>`;
+          if (sp.kind === 'italic') return `<em>${safe}</em>`;
+          if (sp.kind === 'underline') return `<u>${safe}</u>`;
+          return safe;
+        })
+        .join('');
     })
     .join('');
 }

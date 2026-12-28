@@ -72,12 +72,19 @@ export default function TourOverlay({ open, uiLang, onFinish }: TourOverlayProps
   const list = STEPS[uiLang];
   const current = list[step];
 
+  const labels =
+    uiLang === 'bn'
+      ? { skip: 'বাদ দিন', back: 'পিছনে', next: 'পরবর্তী', done: 'শুরু করুন', close: 'বন্ধ করুন', aria: 'দ্রুত নির্দেশিকা' }
+      : uiLang === 'ar'
+      ? { skip: 'تخطي', back: 'رجوع', next: 'التالي', done: 'ابدأ التعديل', close: 'إغلاق', aria: 'جولة سريعة' }
+      : { skip: 'Skip', back: 'Back', next: 'Next', done: 'Start editing', close: 'Close tour', aria: 'Quick tour' };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
-      aria-label="Quick tour"
+      aria-label={labels.aria}
     >
       <div className="w-full max-w-md rounded-xl border border-[#DCE1E8] bg-white p-6 shadow-xl">
         <div className="flex items-start justify-between gap-3">
@@ -87,7 +94,7 @@ export default function TourOverlay({ open, uiLang, onFinish }: TourOverlayProps
           <button
             type="button"
             onClick={onFinish}
-            aria-label="Close tour"
+            aria-label={labels.close}
             className="rounded-lg p-1 text-[#64748B] hover:bg-[#F1F4F9]"
           >
             <X className="h-4 w-4" />
@@ -103,7 +110,7 @@ export default function TourOverlay({ open, uiLang, onFinish }: TourOverlayProps
             onClick={onFinish}
             className="text-xs font-medium text-[#64748B] hover:text-[#17202A]"
           >
-            Skip
+            {labels.skip}
           </button>
           <div className="flex items-center gap-2">
             {step > 0 && (
@@ -112,7 +119,7 @@ export default function TourOverlay({ open, uiLang, onFinish }: TourOverlayProps
                 onClick={() => setStep((s) => s - 1)}
                 className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs font-medium text-[#334155]"
               >
-                Back
+                {labels.back}
               </button>
             )}
             {step < list.length - 1 ? (
@@ -121,7 +128,7 @@ export default function TourOverlay({ open, uiLang, onFinish }: TourOverlayProps
                 onClick={() => setStep((s) => s + 1)}
                 className="rounded-lg bg-[#0F5E4D] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#0B473A]"
               >
-                Next
+                {labels.next}
               </button>
             ) : (
               <button
@@ -129,7 +136,7 @@ export default function TourOverlay({ open, uiLang, onFinish }: TourOverlayProps
                 onClick={onFinish}
                 className="rounded-lg bg-[#0F5E4D] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#0B473A]"
               >
-                Start editing
+                {labels.done}
               </button>
             )}
           </div>

@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Bold,
   Check,
   GripVertical,
+  Italic,
   ListChecks,
   Minus,
   Pencil,
   Plus,
   Trash2,
+  Underline,
   X,
 } from 'lucide-react';
 import {
@@ -276,13 +279,43 @@ export default function PaperPreview({
     });
   };
 
+  const toggleQuestionTextFormat = (questionId: string, marker: '**' | '*' | '__') => {
+    if (!onInlineUpdatePaper) return;
+    onInlineUpdatePaper({
+      ...paper,
+      updatedAt: new Date().toISOString(),
+      questions: paper.questions.map((q) => {
+        if (q.id !== questionId || !q.text.trim()) return q;
+        const trimmed = q.text.trim();
+        const isWrapped =
+          trimmed.startsWith(marker) &&
+          trimmed.endsWith(marker) &&
+          trimmed.length > marker.length * 2;
+        const nextText = isWrapped
+          ? trimmed.slice(marker.length, trimmed.length - marker.length)
+          : `${marker}${trimmed}${marker}`;
+        return { ...q, text: nextText };
+      }),
+    });
+  };
+
+  const tEdit = lang === 'bn' ? 'এডিট' : lang === 'ar' ? 'تعديل' : 'Edit';
+  const tSave = lang === 'bn' ? 'সেভ' : lang === 'ar' ? 'حفظ' : 'Save';
+  const tCancel = lang === 'bn' ? 'বাতিল' : lang === 'ar' ? 'إلغاء' : 'Cancel';
+  const tClickHint =
+    lang === 'bn'
+      ? 'ক্লিক করে ফোকাস · ডাবল ক্লিকে এখানেই এডিট'
+      : lang === 'ar'
+      ? 'انقر للتركيز · انقر مرتين للتعديل هنا'
+      : 'Click to focus · Double-click to edit here';
+
   const headerInteractiveProps = (field: PreviewHeaderField, rawValue: string) => {
     if (!interactive) return {};
     const target: PreviewTarget = { kind: 'header', field };
     const selected = sameTarget(selectedTarget, target);
     return {
       className: `preview-editable ${selected ? 'preview-selected' : ''} relative inline-block`,
-      title: lang === 'bn' ? 'ক্লিক করে ফোকাস · ডাবল ক্লিকে এখানেই এডিট' : 'Click to focus · Double-click to edit here',
+      title: tClickHint,
       onClick: (e: React.MouseEvent) => {
         e.stopPropagation();
         onSelectTarget?.(target);
@@ -330,7 +363,7 @@ export default function PaperPreview({
           <button
             type="button"
             onClick={commitInlineEdit}
-            aria-label="Save"
+            aria-label={tSave}
             className="rounded bg-[#0F5E4D] p-1 text-white hover:bg-[#0B473A]"
           >
             <Check className="h-3 w-3" />
@@ -338,7 +371,7 @@ export default function PaperPreview({
           <button
             type="button"
             onClick={cancelInlineEdit}
-            aria-label="Cancel"
+            aria-label={tCancel}
             className="rounded border border-[#CBD5E1] bg-white p-1 text-[#475569] hover:bg-[#F8FAFC]"
           >
             <X className="h-3 w-3" />
@@ -359,12 +392,12 @@ export default function PaperPreview({
               e.stopPropagation();
               startInlineEdit(target, rawValue);
             }}
-            aria-label="Edit here"
-            title="Edit right here"
+            aria-label={tEdit}
+            title={tEdit}
             className="no-print preview-quick-bar absolute -top-6 start-0 z-20 inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-sans text-[10px] font-semibold leading-none"
           >
             <Pencil className="h-2.5 w-2.5" />
-            {lang === 'bn' ? 'এডিট' : lang === 'ar' ? 'تعديل' : 'Edit'}
+            {tEdit}
           </button>
         )}
       </span>
@@ -897,7 +930,7 @@ export default function PaperPreview({
               : undefined
           }
           className={`paper-q-item relative mb-3 text-[1em] leading-relaxed ${qFontClass} ${
-            interactive ? 'preview-editable px-1 py-0.5' : ''
+            interactive ? 'preview-editable preview-hover-host px-1 py-0.5' : ''
           } ${isQSelected ? 'preview-selected' : ''} ${getDragClasses(q.id)}`}
         >
           {canDrag && !isQEditing && (
@@ -915,27 +948,56 @@ export default function PaperPreview({
               <GripVertical className="h-3.5 w-3.5" />
             </span>
           )}
-          {/* Floating screen-only quick action bar on selected question */}
-          {isQSelected && canEdit && !isQEditing && (
+          {/* Word-style floating mini toolbar on hover or selection */}
+          {canEdit && !isQEditing && (
             <div
-              className="no-print preview-quick-bar absolute -top-7 end-0 z-20 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-sans text-[10.5px] font-medium"
+              className="no-print preview-quick-bar preview-hover-bar absolute -top-7 end-0 z-30 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-sans text-[10.5px] font-medium"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 onClick={() => startInlineEdit(qTarget, q.text)}
                 className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[#F1F5F9]"
-                title="Edit wording right on the paper"
+                title={tEdit}
               >
                 <Pencil className="h-2.5 w-2.5" />
-                {lang === 'bn' ? 'এডিট' : lang === 'ar' ? 'تعديل' : 'Edit'}
+                {tEdit}
               </button>
+              <div className="mx-0.5 inline-flex items-center border-x border-[#CBD5E1] px-0.5">
+                <button
+                  type="button"
+                  onClick={() => toggleQuestionTextFormat(q.id, '**')}
+                  title={lang === 'bn' ? 'মোটা (Bold)' : lang === 'ar' ? 'عريض' : 'Bold'}
+                  aria-label="Bold"
+                  className="rounded p-0.5 hover:bg-[#F1F5F9]"
+                >
+                  <Bold className="h-2.5 w-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleQuestionTextFormat(q.id, '*')}
+                  title={lang === 'bn' ? 'বাঁকা (Italic)' : lang === 'ar' ? 'مائل' : 'Italic'}
+                  aria-label="Italic"
+                  className="rounded p-0.5 hover:bg-[#F1F5F9]"
+                >
+                  <Italic className="h-2.5 w-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleQuestionTextFormat(q.id, '__')}
+                  title={lang === 'bn' ? 'নিচে দাগ' : lang === 'ar' ? 'تسطير' : 'Underline'}
+                  aria-label="Underline"
+                  className="rounded p-0.5 hover:bg-[#F1F5F9]"
+                >
+                  <Underline className="h-2.5 w-2.5" />
+                </button>
+              </div>
               {q.kind !== 'cq' && (
-                <div className="mx-0.5 inline-flex items-center border-x border-[#CBD5E1] px-0.5">
+                <div className="me-0.5 inline-flex items-center border-e border-[#CBD5E1] pe-0.5">
                   <button
                     type="button"
                     onClick={() => adjustQuestionMarks(q.id, -1)}
-                    aria-label="Decrease marks"
+                    aria-label={lang === 'bn' ? 'নম্বর কমান' : lang === 'ar' ? 'إنقاص الدرجة' : 'Decrease marks'}
                     className="rounded p-0.5 hover:bg-[#F1F5F9]"
                   >
                     <Minus className="h-2.5 w-2.5" />
@@ -944,7 +1006,7 @@ export default function PaperPreview({
                   <button
                     type="button"
                     onClick={() => adjustQuestionMarks(q.id, 1)}
-                    aria-label="Increase marks"
+                    aria-label={lang === 'bn' ? 'নম্বর বাড়ান' : lang === 'ar' ? 'زيادة الدرجة' : 'Increase marks'}
                     className="rounded p-0.5 hover:bg-[#F1F5F9]"
                   >
                     <Plus className="h-2.5 w-2.5" />
@@ -957,7 +1019,7 @@ export default function PaperPreview({
                     type="button"
                     disabled={qIdx <= 0}
                     onClick={() => onInlineMoveQuestion(q.id, -1)}
-                    aria-label="Move up"
+                    aria-label={lang === 'bn' ? 'উপরে নিন' : lang === 'ar' ? 'تحريك لأعلى' : 'Move up'}
                     className="rounded p-0.5 hover:bg-[#F1F5F9] disabled:opacity-30"
                   >
                     <ArrowUp className="h-3 w-3" />
@@ -966,7 +1028,7 @@ export default function PaperPreview({
                     type="button"
                     disabled={qIdx < 0 || qIdx >= paper.questions.length - 1}
                     onClick={() => onInlineMoveQuestion(q.id, 1)}
-                    aria-label="Move down"
+                    aria-label={lang === 'bn' ? 'নিচে নিন' : lang === 'ar' ? 'تحريك لأسفل' : 'Move down'}
                     className="rounded p-0.5 hover:bg-[#F1F5F9] disabled:opacity-30"
                   >
                     <ArrowDown className="h-3 w-3" />
@@ -977,7 +1039,7 @@ export default function PaperPreview({
                 <button
                   type="button"
                   onClick={() => onInlineDeleteQuestion(q.id)}
-                  aria-label="Delete question"
+                  aria-label={lang === 'bn' ? 'মুছে ফেলুন' : lang === 'ar' ? 'حذف' : 'Delete question'}
                   className="rounded p-0.5 text-[#B91C1C] hover:bg-[#FEF2F2]"
                 >
                   <Trash2 className="h-3 w-3" />
@@ -1650,11 +1712,11 @@ export default function PaperPreview({
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
           onClick={interactive ? () => onSelectTarget?.(null) : undefined}
-          className={`paper-sheet mx-auto ${fontClass}`}
+          className={`paper-sheet mx-auto box-border ${fontClass}`}
           style={{
-            width: compactScale ? '100%' : '285mm',
+            width: compactScale ? '100%' : '297mm',
             maxWidth: compactScale ? '100%' : 'none',
-            minHeight: compactScale ? undefined : '198mm',
+            minHeight: compactScale ? undefined : '210mm',
             padding: compactScale ? '14px' : '6mm',
             fontSize: `${Math.max(8.5, settings.fontSizePt - 1)}pt`,
           }}

@@ -44,11 +44,27 @@ export default function FeedbackModal({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      setStatus({ ok: false, msg: 'Use a PNG, JPEG, or WebP screenshot.' });
+      setStatus({
+        ok: false,
+        msg:
+          uiLang === 'bn'
+            ? 'PNG, JPEG বা WebP স্ক্রিনশট ব্যবহার করুন।'
+            : uiLang === 'ar'
+              ? 'استخدم لقطة شاشة بصيغة PNG أو JPEG أو WebP.'
+              : 'Use a PNG, JPEG, or WebP screenshot.',
+      });
       return;
     }
     if (file.size > 1_200_000) {
-      setStatus({ ok: false, msg: 'Screenshot must be under 1.2 MB.' });
+      setStatus({
+        ok: false,
+        msg:
+          uiLang === 'bn'
+            ? 'স্ক্রিনশটটি ১.২ MB-এর ছোট হতে হবে।'
+            : uiLang === 'ar'
+              ? 'يجب أن يكون حجم لقطة الشاشة أقل من 1.2 ميجابايت.'
+              : 'Screenshot must be under 1.2 MB.',
+      });
       return;
     }
     const reader = new FileReader();
@@ -92,8 +108,16 @@ export default function FeedbackModal({
         const codeText =
           typeof data.ticketCode === 'string' && data.ticketCode ? ` (${data.ticketCode})` : '';
         const msg = data.sent
-          ? `Thank you! Your report${codeText} was sent by email and saved for the admin.`
-          : `Thank you! Your report${codeText} was saved as a ticket for admin review.`;
+          ? uiLang === 'bn'
+            ? `ধন্যবাদ! আপনার বার্তা${codeText} ইমেইলে পাঠানো হয়েছে এবং অ্যাডমিনের জন্য সংরক্ষিত হয়েছে।`
+            : uiLang === 'ar'
+              ? `شكراً لك! تم إرسال بلاغك${codeText} بالبريد الإلكتروني وحفظه للمسؤول.`
+              : `Thank you! Your report${codeText} was sent by email and saved for the admin.`
+          : uiLang === 'bn'
+            ? `ধন্যবাদ! আপনার বার্তা${codeText} অ্যাডমিনের পর্যালোচনার জন্য সংরক্ষিত হয়েছে।`
+            : uiLang === 'ar'
+              ? `شكراً لك! تم حفظ بلاغك${codeText} كتذكرة لمراجعة المسؤول.`
+              : `Thank you! Your report${codeText} was saved as a ticket for admin review.`;
         setStatus({ ok: true, msg });
         setMessage('');
         setScreenshot('');
@@ -102,13 +126,24 @@ export default function FeedbackModal({
         setStatus({
           ok: false,
           smtpMissing: Boolean(data.smtpMissing),
-          msg: data.error || 'Could not submit feedback.',
+          msg:
+            data.error ||
+            (uiLang === 'bn'
+              ? 'মতামত পাঠানো যায়নি।'
+              : uiLang === 'ar'
+                ? 'تعذر إرسال الملاحظات.'
+                : 'Could not submit feedback.'),
         });
       }
     } catch {
       setStatus({
         ok: false,
-        msg: 'Network error while reaching /api/feedback. You can copy your report below.',
+        msg:
+          uiLang === 'bn'
+            ? 'নেটওয়ার্ক সমস্যা। নিচের বাটন থেকে বার্তাটি কপি করে রাখতে পারেন।'
+            : uiLang === 'ar'
+              ? 'خطأ في الشبكة. يمكنك نسخ البلاغ من الأسفل.'
+              : 'Network error while reaching /api/feedback. You can copy your report below.',
       });
     } finally {
       setSubmitting(false);
@@ -141,7 +176,7 @@ export default function FeedbackModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={uiLang === 'bn' ? 'বন্ধ করুন' : uiLang === 'ar' ? 'إغلاق' : 'Close'}
             className="rounded-lg p-1.5 text-[#5B6575] hover:bg-[#F1F4F9]"
           >
             <X className="h-4 w-4" />
@@ -161,22 +196,36 @@ export default function FeedbackModal({
           />
 
           <div className="space-y-1">
-            <label className="block text-xs font-medium text-[#475569]">Type</label>
+            <label className="block text-xs font-medium text-[#475569]">
+              {uiLang === 'bn' ? 'ধরন' : uiLang === 'ar' ? 'النوع' : 'Type'}
+            </label>
             <select
               value={type}
               onChange={(e) => setType(e.target.value as typeof type)}
               className="w-full rounded-lg border border-[#DCE1E8] bg-white px-3 py-2 text-sm focus:border-[#0F5E4D] focus:outline-none"
             >
-              <option value="bug">Bug / Error</option>
-              <option value="idea">Feature Idea</option>
-              <option value="wrong-content">Wrong Question or Answer</option>
-              <option value="pattern">Pattern Correction</option>
-              <option value="other">Other</option>
+              <option value="bug">
+                {uiLang === 'bn' ? 'ত্রুটি / সমস্যা' : uiLang === 'ar' ? 'عطل / خطأ' : 'Bug / Error'}
+              </option>
+              <option value="idea">
+                {uiLang === 'bn' ? 'নতুন প্রস্তাব' : uiLang === 'ar' ? 'فكرة ميزة' : 'Feature Idea'}
+              </option>
+              <option value="wrong-content">
+                {uiLang === 'bn' ? 'ভুল প্রশ্ন বা উত্তর' : uiLang === 'ar' ? 'سؤال أو إجابة خاطئة' : 'Wrong Question or Answer'}
+              </option>
+              <option value="pattern">
+                {uiLang === 'bn' ? 'প্যাটার্ন সংশোধন' : uiLang === 'ar' ? 'تصحيح نموذج' : 'Pattern Correction'}
+              </option>
+              <option value="other">
+                {uiLang === 'bn' ? 'অন্যান্য' : uiLang === 'ar' ? 'أخرى' : 'Other'}
+              </option>
             </select>
           </div>
 
           <div className="space-y-1">
-            <label className="block text-xs font-medium text-[#475569]">Message *</label>
+            <label className="block text-xs font-medium text-[#475569]">
+              {uiLang === 'bn' ? 'বার্তা *' : uiLang === 'ar' ? 'الرسالة *' : 'Message *'}
+            </label>
             <textarea
               required
               minLength={5}
@@ -184,14 +233,24 @@ export default function FeedbackModal({
               rows={4}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              placeholder="Describe the issue, idea, or pattern correction..."
+              placeholder={
+                uiLang === 'bn'
+                  ? 'সমস্যা, মতামত বা প্যাটার্ন সংশোধনের কথা লিখুন...'
+                  : uiLang === 'ar'
+                  ? 'صف المشكلة أو الفكرة أو تعديل النموذج...'
+                  : 'Describe the issue, idea, or pattern correction...'
+              }
               className="w-full resize-y rounded-lg border border-[#DCE1E8] px-3 py-2 text-sm focus:border-[#0F5E4D] focus:outline-none"
             />
           </div>
 
           <div className="space-y-1">
             <label className="block text-xs font-medium text-[#475569]">
-              Contact (email or phone, optional)
+              {uiLang === 'bn'
+                ? 'যোগাযোগ (ইমেইল বা ফোন, ঐচ্ছিক)'
+                : uiLang === 'ar'
+                ? 'التواصل (بريد إلكتروني أو هاتف، اختياري)'
+                : 'Contact (email or phone, optional)'}
             </label>
             <input
               type="text"
@@ -216,7 +275,9 @@ export default function FeedbackModal({
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 text-xs font-medium text-[#17202A] hover:bg-[#F7F8FA]"
             >
               <Upload className="h-3.5 w-3.5" />
-              {screenshot ? 'Change screenshot' : 'Attach screenshot'}
+              {screenshot
+                ? uiLang === 'bn' ? 'স্ক্রিনশট বদলান' : uiLang === 'ar' ? 'تغيير الصورة' : 'Change screenshot'
+                : uiLang === 'bn' ? 'স্ক্রিনশট যুক্ত করুন' : uiLang === 'ar' ? 'إرفاق لقطة شاشة' : 'Attach screenshot'}
             </button>
             {screenshot && (
               <button
@@ -224,7 +285,7 @@ export default function FeedbackModal({
                 onClick={() => setScreenshot('')}
                 className="text-xs text-[#B91C1C] hover:underline"
               >
-                Remove
+                {uiLang === 'bn' ? 'মুছুন' : uiLang === 'ar' ? 'إزالة' : 'Remove'}
               </button>
             )}
           </div>
@@ -237,7 +298,13 @@ export default function FeedbackModal({
                 onChange={(e) => setIncludePaper(e.target.checked)}
                 className="mt-0.5 accent-[#0F5E4D]"
               />
-              <span>Include my current question paper (otherwise only screen size, browser, and paper settings are attached).</span>
+              <span>
+                {uiLang === 'bn'
+                  ? 'আমার বর্তমান প্রশ্নপত্রটিও সাথে পাঠান (তা না হলে শুধু স্ক্রিনের আকার ও সেটিংস যাবে)।'
+                  : uiLang === 'ar'
+                  ? 'إرفاق ورقة الأسئلة الحالية (وإلا سيُرسل حجم الشاشة والإعدادات فقط).'
+                  : 'Include my current question paper (otherwise only screen size, browser, and paper settings are attached).'}
+              </span>
             </label>
 
             <label className="flex cursor-pointer items-start gap-2">
@@ -248,7 +315,13 @@ export default function FeedbackModal({
                 onChange={(e) => setConsent(e.target.checked)}
                 className="mt-0.5 accent-[#0F5E4D]"
               />
-              <span>I agree to share this feedback and basic device diagnostics to help improve the app.</span>
+              <span>
+                {uiLang === 'bn'
+                  ? 'অ্যাপটি উন্নত করতে এই মতামত ও সাধারণ ডিভাইস তথ্য পাঠাতে সম্মত আছি।'
+                  : uiLang === 'ar'
+                  ? 'أوافق على مشاركة هذه الملاحظة ومعلومات الجهاز الأساسية لتحسين التطبيق.'
+                  : 'I agree to share this feedback and basic device diagnostics to help improve the app.'}
+              </span>
             </label>
           </div>
 
@@ -268,7 +341,9 @@ export default function FeedbackModal({
                   className="mt-2 inline-flex items-center gap-1 font-medium underline"
                 >
                   <Copy className="h-3 w-3" />
-                  {copied ? 'Copied report text' : 'Copy report text'}
+                  {copied
+                    ? uiLang === 'bn' ? 'কপি হয়েছে' : uiLang === 'ar' ? 'تم النسخ' : 'Copied report text'
+                    : uiLang === 'bn' ? 'রিপোর্ট কপি করুন' : uiLang === 'ar' ? 'نسخ نص البلاغ' : 'Copy report text'}
                 </button>
               )}
             </div>
@@ -281,7 +356,7 @@ export default function FeedbackModal({
             onClick={onClose}
             className="rounded-lg border border-[#DCE1E8] bg-white px-3.5 py-2 text-xs font-medium text-[#334155] hover:bg-[#F1F4F9]"
           >
-            Cancel
+            {uiLang === 'bn' ? 'বাতিল' : uiLang === 'ar' ? 'إلغاء' : 'Cancel'}
           </button>
           <button
             type="submit"
@@ -289,7 +364,9 @@ export default function FeedbackModal({
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-medium text-white hover:bg-[#0B473A] disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
-            {submitting ? 'Sending...' : 'Send feedback'}
+            {submitting
+              ? uiLang === 'bn' ? 'পাঠানো হচ্ছে...' : uiLang === 'ar' ? 'جاري الإرسال...' : 'Sending...'
+              : uiLang === 'bn' ? 'মতামত পাঠান' : uiLang === 'ar' ? 'إرسال الملاحظة' : 'Send feedback'}
           </button>
         </div>
       </form>

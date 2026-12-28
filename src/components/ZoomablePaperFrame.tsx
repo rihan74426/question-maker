@@ -1,6 +1,7 @@
 import { ReactNode, TouchEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minus, Plus } from 'lucide-react';
+import { Eye, EyeOff, Maximize2, Minus, Plus } from 'lucide-react';
 import { PAPER_SIZES_MM, QuestionPaper, UILang } from '../types';
+import { toLocalDigits } from '../utils/numbering';
 
 const MM_TO_PX = 96 / 25.4;
 const MIN_ZOOM = 0.25;
@@ -9,13 +10,15 @@ const MAX_ZOOM = 2.0;
 export function getPaperSheetDimensionsMm(paper: QuestionPaper): {
   widthMm: number;
   heightMm: number;
+  marginMm: number;
   label: string;
 } {
   if (paper.settings.twoUpLandscape) {
     return {
-      widthMm: 285,
-      heightMm: 198,
-      label: '2-up A4 (285 × 198 mm)',
+      widthMm: 297,
+      heightMm: 210,
+      marginMm: 6,
+      label: '2-up A4 (297×210mm)',
     };
   }
   const raw = PAPER_SIZES_MM[paper.settings.size];
@@ -25,6 +28,7 @@ export function getPaperSheetDimensionsMm(paper: QuestionPaper): {
   return {
     widthMm,
     heightMm,
+    marginMm: paper.settings.marginMm,
     label: `${paper.settings.size}${isLandscape ? ' L' : ''} · ${widthMm}×${heightMm}mm`,
   };
 }
@@ -53,11 +57,13 @@ export default function ZoomablePaperFrame({
   const dims = useMemo(() => getPaperSheetDimensionsMm(paper), [paper]);
   const sheetWidthPx = dims.widthMm * MM_TO_PX;
   const sheetMinHeightPx = dims.heightMm * MM_TO_PX;
+  const marginPx = dims.marginMm * MM_TO_PX;
 
   const [viewportWidth, setViewportWidth] = useState<number>(640);
   const [contentHeightPx, setContentHeightPx] = useState<number>(sheetMinHeightPx);
   const [mode, setMode] = useState<'fit' | 'manual'>('fit');
   const [manualZoom, setManualZoom] = useState<number>(1);
+  const [cleanPrintView, setCleanPrintView] = useState(false);
 
   const fitScale = useMemo(() => {
     const pad = viewportWidth < 640 ? 16 : 28;
@@ -68,6 +74,7 @@ export default function ZoomablePaperFrame({
   const activeScale = mode === 'fit' ? fitScale : manualZoom;
   const percent = Math.round(activeScale * 100);
 
+  // Measure the main paper sheet height (excluding optional answer key page gap) for accurate page count
   useLayoutEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -95,6 +102,22 @@ export default function ZoomablePaperFrame({
     ro.observe(el);
     return () => ro.disconnect();
   }, [sheetMinHeightPx, paper, dims.widthMm]);
+
+  // Estimate page breaks using exact sheet height (contentHeightPx includes optional answer key page)
+  const extraPageTolerancePx = 14;
+  const estimatedPages = Math.max(
+    1,
+    Math.ceil((contentHeightPx - extraPageTolerancePx) / sheetMinHeightPx)
+  );
+  const pageBreakPositions = useMemo(() => {
+    const marks: number[] = [];
+    if (estimatedPages <= 1) return marks;
+    for (let p = 1; p < estimatedPages; p++) {
+      const y = p * sheetMinHeightPx;
+      if (y < contentHeightPx - 24) marks.push(y);
+    }
+    return marks;
+  }, [estimatedPages, sheetMinHeightPx, contentHeightPx]);
 
   const stepZoom = useCallback(
     (delta: number) => {
@@ -148,6 +171,14 @@ export default function ZoomablePaperFrame({
 
   const scaledWidth = Math.ceil(sheetWidthPx * activeScale);
   const scaledHeight = Math.ceil(contentHeightPx * activeScale);
+  const useLocal = uiLang === 'bn';
+  const pageCountLabel =
+    uiLang === 'bn'
+      ? `${toLocalDigits(estimatedPages, 'bn', true)} পৃষ্ঠা`
+      : uiLang === 'ar'
+      ? `${estimatedPages} ${estimatedPages === 1 ? 'صفحة' : 'صفحات'}`
+      : `${estimatedPages} ${estimatedPages === 1 ? 'page' : 'pages'}`;
+
   const colsLabel =
     paper.settings.columns === 2
       ? uiLang === 'bn'
@@ -161,18 +192,33 @@ export default function ZoomablePaperFrame({
       ? 'عمود ١'
       : '1 col';
 
+  const zoomOutLabel = uiLang === 'bn' ? 'ছোট করুন' : uiLang === 'ar' ? 'تصغير' : 'Zoom out';
+  const zoomInLabel = uiLang === 'bn' ? 'বড় করুন' : uiLang === 'ar' ? 'تكبير' : 'Zoom in';
+  const fitLabel = uiLang === 'bn' ? 'ফিট' : uiLang === 'ar' ? 'ملاءمة' : 'Fit';
+  const fitTitle = uiLang === 'bn' ? 'স্ক্রিনে ফিট করুন' : uiLang === 'ar' ? 'ملاءمة عرض الصفحة' : 'Fit page width';
+  const printViewLabel =
+    uiLang === 'bn' ? 'প্রিন্ট রূপ' : uiLang === 'ar' ? 'عرض الطباعة' : 'Print view';
+
   return (
     <div className="qpm-zoom-stage overflow-hidden rounded-xl border border-[#DCE1E8] bg-[#E8ECF2]">
-      {/* Compact zoom & paper-spec toolbar */}
+      {/* Compact zoom, page-count & print-view toolbar */}
       <div className="no-print qpm-zoom-toolbar flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE1E8] bg-white px-2.5 py-1.5 text-[11px] text-[#475569] sm:px-3">
         <div className="flex min-w-0 items-center gap-1.5 truncate font-mono tabular-nums">
           <span className="truncate font-semibold text-[#17202A]">{dims.label}</span>
           <span className="text-[#94A3B8]">·</span>
           <span>{colsLabel}</span>
+          <span className="text-[#94A3B8]">·</span>
+          <span
+            className={`font-sans font-semibold ${
+              estimatedPages > 1 ? 'text-[#92400E]' : 'text-[#0F5E4D]'
+            }`}
+          >
+            {pageCountLabel}
+          </span>
           {!paper.settings.twoUpLandscape && (
             <>
               <span className="hidden text-[#94A3B8] sm:inline">·</span>
-              <span className="hidden sm:inline">{paper.settings.marginMm}mm</span>
+              <span className="hidden sm:inline">{toLocalDigits(paper.settings.marginMm, useLocal ? 'bn' : 'en', useLocal)}mm</span>
             </>
           )}
         </div>
@@ -180,8 +226,28 @@ export default function ZoomablePaperFrame({
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
+            onClick={() => setCleanPrintView((v) => !v)}
+            title={
+              uiLang === 'bn'
+                ? 'এডিট চিহ্ন ছাড়া হুবহু প্রিন্ট রূপ দেখুন'
+                : uiLang === 'ar'
+                ? 'معاينة الطباعة الصافية بدون علامات التحرير'
+                : 'Preview exact printed sheet without edit hints'
+            }
+            aria-pressed={cleanPrintView}
+            className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+              cleanPrintView
+                ? 'border-[#0F5E4D] bg-[#0F5E4D] text-white'
+                : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] hover:border-[#0F5E4D] hover:text-[#0F5E4D]'
+            }`}
+          >
+            {cleanPrintView ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+            <span className="hidden sm:inline">{printViewLabel}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => stepZoom(-0.15)}
-            aria-label={uiLang === 'bn' ? 'ছোট করুন' : 'Zoom out'}
+            aria-label={zoomOutLabel}
             className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
           >
             <Minus className="h-3.5 w-3.5" />
@@ -189,7 +255,7 @@ export default function ZoomablePaperFrame({
           <button
             type="button"
             onClick={resetFit}
-            title={uiLang === 'bn' ? 'স্ক্রিনে ফিট করুন' : 'Fit page width'}
+            title={fitTitle}
             className="min-w-[44px] rounded-md border border-[#DCE1E8] bg-white px-1.5 py-1 text-center font-mono text-[11px] font-medium text-[#17202A] tabular-nums hover:border-[#0F5E4D]"
           >
             {percent}%
@@ -197,7 +263,7 @@ export default function ZoomablePaperFrame({
           <button
             type="button"
             onClick={() => stepZoom(0.15)}
-            aria-label={uiLang === 'bn' ? 'বড় করুন' : 'Zoom in'}
+            aria-label={zoomInLabel}
             className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -212,7 +278,7 @@ export default function ZoomablePaperFrame({
             }`}
           >
             <Maximize2 className="h-3 w-3" />
-            {uiLang === 'bn' ? 'ফিট' : 'Fit'}
+            {fitLabel}
           </button>
           <button
             type="button"
@@ -246,7 +312,7 @@ export default function ZoomablePaperFrame({
         >
           <div
             ref={contentRef}
-            className="qpm-zoom-canvas"
+            className={`qpm-zoom-canvas relative ${cleanPrintView ? 'clean-print-view' : ''}`}
             style={{
               width: `${sheetWidthPx}px`,
               transform: `scale(${activeScale})`,
@@ -254,6 +320,40 @@ export default function ZoomablePaperFrame({
             }}
           >
             {children}
+
+            {/* Screen-only faint margin frame matching exact @page margin */}
+            {!cleanPrintView && !paper.settings.twoUpLandscape && (
+              <div
+                aria-hidden="true"
+                className="no-print preview-margin-guide pointer-events-none absolute z-10"
+                style={{
+                  top: `${marginPx}px`,
+                  left: `${marginPx}px`,
+                  width: `${sheetWidthPx - marginPx * 2}px`,
+                  height: `${sheetMinHeightPx - marginPx * 2}px`,
+                }}
+              />
+            )}
+
+            {/* Screen-only dashed page-break guides showing where each printed page splits */}
+            {!cleanPrintView &&
+              pageBreakPositions.map((topPx, idx) => (
+                <div
+                  key={idx}
+                  aria-hidden="true"
+                  className="no-print preview-page-break-guide pointer-events-none absolute inset-x-0 z-20 flex items-center justify-center"
+                  style={{ top: `${topPx}px` }}
+                >
+                  <div className="w-full border-t-2 border-dashed border-[#D97706]/70" />
+                  <span className="absolute rounded-full border border-[#D97706]/50 bg-[#FFFBEB] px-2.5 py-0.5 font-sans text-[10px] font-semibold text-[#92400E] shadow-xs">
+                    {uiLang === 'bn'
+                      ? `পৃষ্ঠা ${toLocalDigits(idx + 1, 'bn', true)} শেষ · পৃষ্ঠা ${toLocalDigits(idx + 2, 'bn', true)}`
+                      : uiLang === 'ar'
+                      ? `نهاية صفحة ${idx + 1} · صفحة ${idx + 2}`
+                      : `Page ${idx + 1} ends · Page ${idx + 2}`}
+                  </span>
+                </div>
+              ))}
           </div>
         </div>
       </div>

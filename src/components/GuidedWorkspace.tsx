@@ -1194,9 +1194,21 @@ export default function GuidedWorkspace({
       try {
         const parsed = parsePaperJson(String(reader.result ?? ''));
         onImportPaper({ ...parsed, id: createId('paper'), updatedAt: new Date().toISOString() });
-        flash('Paper loaded');
+        flash(
+          uiLang === 'bn'
+            ? 'প্রশ্নপত্র লোড হয়েছে'
+            : uiLang === 'ar'
+            ? 'تم تحميل الورقة'
+            : 'Paper loaded'
+        );
       } catch {
-        flash('Invalid JSON backup file');
+        flash(
+          uiLang === 'bn'
+            ? 'JSON ব্যাকআপ ফাইলটি সঠিক নয়'
+            : uiLang === 'ar'
+            ? 'ملف النسخة الاحتياطية غير صالح'
+            : 'Invalid JSON backup file'
+        );
       }
     };
     reader.readAsText(file);
@@ -1360,6 +1372,8 @@ export default function GuidedWorkspace({
                   flash(
                     uiLang === 'bn'
                       ? `পূর্ণমান ${toLocalDigits(totalMarks, paperLang, useLocal)} করা হয়েছে`
+                      : uiLang === 'ar'
+                      ? `تم ضبط الدرجة الكاملة إلى ${totalMarks}`
                       : `Full Marks updated to ${totalMarks}`
                   );
                 }}
@@ -1393,7 +1407,7 @@ export default function GuidedWorkspace({
       )}
 
       {/* Main Split Grid: Calm Guided Left (~45%), Sticky White Live Paper Right (~55%) */}
-      <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-6 px-4 py-5 sm:px-6 lg:grid-cols-12 lg:px-8">
+      <div className="print-flat mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-6 px-4 py-5 sm:px-6 lg:grid-cols-12 lg:px-8">
         {/* LEFT COLUMN: 4 Click-to-Learn Blocks + Collapsed Advanced Drawer */}
         <div
           ref={leftColumnRef}
@@ -1401,6 +1415,54 @@ export default function GuidedWorkspace({
             mobilePane === 'preview' ? 'hidden lg:block' : 'block'
           }`}
         >
+          {/* Compact 4-step progress strip for quick orientation & jumping */}
+          <div className="grid grid-cols-4 gap-1 rounded-xl border border-[#DCE1E8] bg-white p-1 text-[11px]">
+            {(
+              [
+                { id: 'basics', bn: '১. তথ্য', en: '1. Basics', ar: '١. الأساسيات' },
+                { id: 'ai', bn: '২. তৈরি', en: '2. Build', ar: '٢. الأسئلة' },
+                { id: 'review', bn: '৩. দেখুন', en: '3. Review', ar: '٣. مراجعة' },
+                { id: 'export', bn: '৪. প্রিন্ট', en: '4. Print', ar: '٤. طباعة' },
+              ] as const
+            ).map((step) => {
+              const active = openBlock === step.id;
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  onClick={() => handleClickBlock(step.id)}
+                  className={`rounded-lg px-2 py-1.5 text-center font-medium transition-colors ${
+                    active
+                      ? 'bg-[#0F5E4D] font-semibold text-white'
+                      : 'text-[#5B6575] hover:bg-[#F8FAFC] hover:text-[#17202A]'
+                  }`}
+                >
+                  {step[uiLang]}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Mobile marks mismatch quick fix */}
+          {activePaper.fullMarks > 0 && totalMarks > 0 && Math.abs(totalMarks - activePaper.fullMarks) > 0.01 && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[#D97706]/35 bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E] lg:hidden">
+              <span className="font-mono tabular-nums">
+                {t.totalMarks}: {toLocalDigits(totalMarks, paperLang, useLocal)} / {toLocalDigits(activePaper.fullMarks, paperLang, useLocal)}
+              </span>
+              <button
+                type="button"
+                onClick={() => updatePaperField('fullMarks', totalMarks)}
+                className="shrink-0 rounded border border-[#D97706]/40 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#92400E]"
+              >
+                {uiLang === 'bn'
+                  ? `পূর্ণমান ${toLocalDigits(totalMarks, paperLang, useLocal)} করুন`
+                  : uiLang === 'ar'
+                  ? `ضبط الدرجة ${totalMarks}`
+                  : `Match ${totalMarks}`}
+              </button>
+            </div>
+          )}
+
           {/* Quiet AI verification banner */}
           {(activePaper.aiGenerated || aiWarnings.length > 0) && (
             <div className="flex items-start justify-between gap-3 rounded-xl border border-[#D97706]/35 bg-[#FFFBEB] px-3.5 py-2.5 text-xs leading-relaxed text-[#92400E]">
@@ -1411,7 +1473,7 @@ export default function GuidedWorkspace({
                   onClick={onDismissAIWarnings}
                   className="shrink-0 font-semibold underline"
                 >
-                  OK
+                  {uiLang === 'bn' ? 'ঠিক আছে' : uiLang === 'ar' ? 'حسنًا' : 'OK'}
                 </button>
               )}
             </div>
@@ -2190,7 +2252,8 @@ export default function GuidedWorkspace({
                             </div>
                           ) : (
                             <span className="text-[#64748B]">
-                              {activePaper.questions.length} {uiLang === 'bn' ? 'টি ব্লক' : 'blocks'}
+                              {activePaper.questions.length}{' '}
+                              {uiLang === 'bn' ? 'টি ব্লক' : uiLang === 'ar' ? 'عناصر' : 'blocks'}
                             </span>
                           )}
                           <div className="flex items-center gap-2">
@@ -2201,7 +2264,7 @@ export default function GuidedWorkspace({
                                 className="inline-flex items-center gap-1 font-medium text-[#0F5E4D] hover:underline"
                               >
                                 <Shuffle className="h-3 w-3" />
-                                {uiLang === 'bn' ? 'শাফল MCQ' : 'Shuffle MCQ'}
+                                {uiLang === 'bn' ? 'শাফল MCQ' : uiLang === 'ar' ? 'خلط الخيارات' : 'Shuffle MCQ'}
                               </button>
                             )}
                             <button
@@ -2216,12 +2279,12 @@ export default function GuidedWorkspace({
                               {allCollapsed ? (
                                 <>
                                   <ChevronsUpDown className="h-3.5 w-3.5" />
-                                  {uiLang === 'bn' ? 'সব খুলুন' : 'Expand all'}
+                                  {uiLang === 'bn' ? 'সব খুলুন' : uiLang === 'ar' ? 'توسيع الكل' : 'Expand all'}
                                 </>
                               ) : (
                                 <>
                                   <ChevronsDownUp className="h-3.5 w-3.5" />
-                                  {uiLang === 'bn' ? 'সব ছোট করুন' : 'Collapse all'}
+                                  {uiLang === 'bn' ? 'সব ছোট করুন' : uiLang === 'ar' ? 'طي الكل' : 'Collapse all'}
                                 </>
                               )}
                             </button>
@@ -2569,7 +2632,13 @@ export default function GuidedWorkspace({
                     type="button"
                     onClick={() => {
                       onDuplicateAsSetB();
-                      flash('Set B created with shuffled options');
+                      flash(
+                        uiLang === 'bn'
+                          ? 'শাফল করা অপশনসহ সেট খ তৈরি হয়েছে'
+                          : uiLang === 'ar'
+                          ? 'تم إنشاء نموذج ب بترتيب خيارات مختلف'
+                          : 'Set B created with shuffled options'
+                      );
                     }}
                     className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#DCE1E8] bg-[#FAFBFD] px-4 text-sm font-medium text-[#17202A] hover:border-[#0F5E4D]"
                   >
@@ -2609,7 +2678,19 @@ export default function GuidedWorkspace({
                 </button>
                 {showIosGuide && (
                   <p className="rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs leading-relaxed text-[#475569]">
-                    On iPhone Safari: tap <strong>Print</strong>, pinch out on the paper preview to open it full screen, then tap the Share icon and choose <strong>Save to Files</strong>.
+                    {uiLang === 'bn' ? (
+                      <>
+                        আইফোন সাফারিতে: <strong>প্রিন্ট</strong> ট্যাপ করুন, প্রিভিউ ছবিতে দুই আঙুলে জুম করে পুরো পাতা খুলুন, তারপর Share আইকনে চাপ দিয়ে <strong>Save to Files</strong> বাছুন।
+                      </>
+                    ) : uiLang === 'ar' ? (
+                      <>
+                        على Safari في iPhone: اضغط <strong>طباعة</strong>، كبّر المعاينة بإصبعين، ثم اضغط مشاركة واختر <strong>حفظ في الملفات</strong>.
+                      </>
+                    ) : (
+                      <>
+                        On iPhone Safari: tap <strong>Print</strong>, pinch out on the paper preview to open it full screen, then tap the Share icon and choose <strong>Save to Files</strong>.
+                      </>
+                    )}
                   </p>
                 )}
               </div>
@@ -2642,7 +2723,9 @@ export default function GuidedWorkspace({
                 {/* Layout */}
                 <div className="grid grid-cols-2 gap-3">
                   <label className="space-y-1">
-                    <span className="font-medium text-[#475569]">Paper size</span>
+                    <span className="font-medium text-[#475569]">
+                      {uiLang === 'bn' ? 'কাগজের আকার' : uiLang === 'ar' ? 'حجم الورقة' : 'Paper size'}
+                    </span>
                     <select
                       value={activePaper.settings.size}
                       onChange={(e) => updateSettings({ size: e.target.value as PaperSize })}
@@ -2656,7 +2739,9 @@ export default function GuidedWorkspace({
                     </select>
                   </label>
                   <label className="space-y-1">
-                    <span className="font-medium text-[#475569]">Orientation</span>
+                    <span className="font-medium text-[#475569]">
+                      {uiLang === 'bn' ? 'কাগজের দিক' : uiLang === 'ar' ? 'الاتجاه' : 'Orientation'}
+                    </span>
                     <select
                       value={activePaper.settings.orientation || 'portrait'}
                       onChange={(e) =>
@@ -2664,12 +2749,18 @@ export default function GuidedWorkspace({
                       }
                       className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5"
                     >
-                      <option value="portrait">Portrait</option>
-                      <option value="landscape">Landscape</option>
+                      <option value="portrait">
+                        {uiLang === 'bn' ? 'লম্বালম্বি (Portrait)' : uiLang === 'ar' ? 'عمودي' : 'Portrait'}
+                      </option>
+                      <option value="landscape">
+                        {uiLang === 'bn' ? 'আড়াআড়ি (Landscape)' : uiLang === 'ar' ? 'أفقي' : 'Landscape'}
+                      </option>
                     </select>
                   </label>
                   <label className="space-y-1">
-                    <span className="font-medium text-[#475569]">Columns</span>
+                    <span className="font-medium text-[#475569]">
+                      {uiLang === 'bn' ? 'কলাম' : uiLang === 'ar' ? 'الأعمدة' : 'Columns'}
+                    </span>
                     <select
                       value={activePaper.settings.columns}
                       onChange={(e) =>
@@ -2677,12 +2768,18 @@ export default function GuidedWorkspace({
                       }
                       className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5"
                     >
-                      <option value={1}>1 column</option>
-                      <option value={2}>2 columns</option>
+                      <option value={1}>
+                        {uiLang === 'bn' ? '১ কলাম' : uiLang === 'ar' ? 'عمود واحد' : '1 column'}
+                      </option>
+                      <option value={2}>
+                        {uiLang === 'bn' ? '২ কলাম' : uiLang === 'ar' ? 'عمودان' : '2 columns'}
+                      </option>
                     </select>
                   </label>
                   <label className="space-y-1">
-                    <span className="font-medium text-[#475569]">Header style</span>
+                    <span className="font-medium text-[#475569]">
+                      {uiLang === 'bn' ? 'শিরোনামের ধরন' : uiLang === 'ar' ? 'نمط الترويسة' : 'Header style'}
+                    </span>
                     <select
                       value={activePaper.settings.headerTemplate}
                       onChange={(e) =>
@@ -2690,14 +2787,24 @@ export default function GuidedWorkspace({
                       }
                       className="w-full rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5"
                     >
-                      <option value="madrasa">Madrasa Centered</option>
-                      <option value="classic">Classic</option>
-                      <option value="boxed">Boxed</option>
-                      <option value="minimal">Minimal</option>
+                      <option value="madrasa">
+                        {uiLang === 'bn' ? 'মাদ্রাসা (মাঝখানে)' : uiLang === 'ar' ? 'مدرسة (وسط)' : 'Madrasa Centered'}
+                      </option>
+                      <option value="classic">
+                        {uiLang === 'bn' ? 'ক্লাসিক' : uiLang === 'ar' ? 'كلاسيكي' : 'Classic'}
+                      </option>
+                      <option value="boxed">
+                        {uiLang === 'bn' ? 'বক্স করা' : uiLang === 'ar' ? 'مؤطّر' : 'Boxed'}
+                      </option>
+                      <option value="minimal">
+                        {uiLang === 'bn' ? 'সাধারণ' : uiLang === 'ar' ? 'بسيط' : 'Minimal'}
+                      </option>
                     </select>
                   </label>
                   <label className="space-y-1">
-                    <span className="font-medium text-[#475569]">Font size (pt)</span>
+                    <span className="font-medium text-[#475569]">
+                      {uiLang === 'bn' ? 'ফন্টের আকার (pt)' : uiLang === 'ar' ? 'حجم الخط (pt)' : 'Font size (pt)'}
+                    </span>
                     <input
                       type="number"
                       min={8}
@@ -2713,7 +2820,9 @@ export default function GuidedWorkspace({
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="font-medium text-[#475569]">Margin (mm)</span>
+                    <span className="font-medium text-[#475569]">
+                      {uiLang === 'bn' ? 'মার্জিন (mm)' : uiLang === 'ar' ? 'الهوامش (mm)' : 'Margin (mm)'}
+                    </span>
                     <input
                       type="number"
                       min={6}
@@ -2749,7 +2858,11 @@ export default function GuidedWorkspace({
                       onChange={(e) => updateSettings({ columnRule: e.target.checked })}
                       className="accent-[#0F5E4D]"
                     />
-                    Show vertical divider line between 2 columns
+                    {uiLang === 'bn'
+                      ? '২ কলামের মাঝে দাগ দেখাও'
+                      : uiLang === 'ar'
+                      ? 'إظهار خط فاصل بين العمودين'
+                      : 'Show vertical divider line between 2 columns'}
                   </label>
                   <label className="flex cursor-pointer items-center gap-2.5 text-[#334155]">
                     <input
@@ -2758,7 +2871,11 @@ export default function GuidedWorkspace({
                       onChange={(e) => updateSettings({ restartNumbering: e.target.checked })}
                       className="accent-[#0F5E4D]"
                     />
-                    Restart numbering at each section
+                    {uiLang === 'bn'
+                      ? 'প্রতি বিভাগে নম্বর ১ থেকে শুরু করো'
+                      : uiLang === 'ar'
+                      ? 'إعادة الترقيم في كل قسم'
+                      : 'Restart numbering at each section'}
                   </label>
                 </div>
 
@@ -2781,7 +2898,7 @@ export default function GuidedWorkspace({
                       onClick={onCreateNewPaper}
                       className="rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 font-medium hover:border-[#0F5E4D]"
                     >
-                      + New
+                      + {uiLang === 'bn' ? 'নতুন' : uiLang === 'ar' ? 'جديد' : 'New'}
                     </button>
                   </div>
 
@@ -2792,7 +2909,7 @@ export default function GuidedWorkspace({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 font-medium hover:border-[#0F5E4D]"
                     >
                       <BookOpen className="h-3.5 w-3.5" />
-                      Patterns
+                      {uiLang === 'bn' ? 'প্যাটার্ন' : uiLang === 'ar' ? 'النماذج' : 'Patterns'}
                     </button>
                     <button
                       type="button"
@@ -2800,7 +2917,7 @@ export default function GuidedWorkspace({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 font-medium hover:border-[#0F5E4D]"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      Question Bank
+                      {uiLang === 'bn' ? 'প্রশ্ন ব্যাংক' : uiLang === 'ar' ? 'بنك الأسئلة' : 'Question Bank'}
                     </button>
                     <button
                       type="button"
@@ -2808,7 +2925,7 @@ export default function GuidedWorkspace({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 font-medium hover:border-[#0F5E4D]"
                     >
                       <FileJson className="h-3.5 w-3.5" />
-                      Backup JSON
+                      {uiLang === 'bn' ? 'JSON ব্যাকআপ' : uiLang === 'ar' ? 'نسخة JSON' : 'Backup JSON'}
                     </button>
                     <input
                       ref={importRef}
@@ -2823,7 +2940,7 @@ export default function GuidedWorkspace({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 font-medium hover:border-[#0F5E4D]"
                     >
                       <Upload className="h-3.5 w-3.5" />
-                      Load JSON
+                      {uiLang === 'bn' ? 'JSON খুলুন' : uiLang === 'ar' ? 'فتح JSON' : 'Load JSON'}
                     </button>
                     <button
                       type="button"
@@ -2831,7 +2948,11 @@ export default function GuidedWorkspace({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3 py-1.5 font-medium hover:border-[#0F5E4D]"
                     >
                       <Settings2 className="h-3.5 w-3.5" />
-                      AI &amp; Fonts Settings
+                      {uiLang === 'bn'
+                        ? 'AI ও ফন্ট সেটিংস'
+                        : uiLang === 'ar'
+                        ? 'إعدادات AI والخطوط'
+                        : 'AI & Fonts Settings'}
                     </button>
                   </div>
                 </div>
@@ -2842,7 +2963,7 @@ export default function GuidedWorkspace({
 
         {/* RIGHT COLUMN: Sticky Live White Printable Paper Preview */}
         <div
-          className={`lg:col-span-7 lg:sticky lg:top-[4.75rem] ${
+          className={`print-show lg:col-span-7 lg:sticky lg:top-[4.75rem] ${
             mobilePane === 'build' ? 'hidden lg:block' : 'block'
           }`}
         >
@@ -2863,7 +2984,7 @@ export default function GuidedWorkspace({
                 className="inline-flex items-center gap-1 rounded-md bg-[#0F5E4D] px-2.5 py-1 text-[11px] font-semibold text-white lg:hidden"
               >
                 <Printer className="h-3 w-3" />
-                {uiLang === 'bn' ? 'প্রিন্ট' : 'Print'}
+                {uiLang === 'bn' ? 'প্রিন্ট' : uiLang === 'ar' ? 'طباعة' : 'Print'}
               </button>
             </div>
           </div>

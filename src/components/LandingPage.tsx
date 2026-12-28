@@ -204,40 +204,95 @@ export default function LandingPage({
     }
   };
 
-  const capabilities = [
-    {
-      num: '01.',
-      icon: Languages,
-      title: 'বাংলা · English · العربية',
-      desc: 'Full container-level RTL Arabic layout, local or Western digits toggle, harakat toolbar, and mixed-script math isolation.',
-    },
-    {
-      num: '02.',
-      icon: BookOpen,
-      title: '11 Authentic Formats',
-      desc: 'MCQ auto-fit grids, NCTB creative (CQ) parts, multi-statement stems, passages, matching tables, box grids, and SVG drawing shapes.',
-    },
-    {
-      num: '03.',
-      icon: Printer,
-      title: 'Sequential Column PDF',
-      desc: 'Two-column papers fill the first column to the page end before moving across, with A4/A5/B5/Legal and 2-up half-sheet printing.',
-    },
-    {
-      num: '04.',
-      icon: FileText,
-      title: 'Editable Word (.docx)',
-      desc: 'Exports your school logo, native OMML Word equations, right-aligned marks, hanging indents, and script-specific fonts.',
-    },
-  ];
+  const capabilities =
+    uiLang === 'bn'
+      ? [
+          {
+            num: '০১.',
+            icon: Languages,
+            title: 'বাংলা · English · العربية',
+            desc: 'আরবিতে সম্পূর্ণ RTL লেআউট, স্থানীয় বা ইংরেজি সংখ্যা বাছাই, হরকত টুলবার এবং মিশ্র ভাষার গণিত সমর্থন।',
+          },
+          {
+            num: '০২.',
+            icon: BookOpen,
+            title: '১১টি আসল প্রশ্ন ফরম্যাট',
+            desc: 'MCQ গ্রিড, NCTB সৃজনশীল (CQ), বহুপদী উদ্দীপক, অনুচ্ছেদ, মিলকরণ ছক, বক্স গ্রিড ও আঁকার ছবি।',
+          },
+          {
+            num: '০৩.',
+            icon: Printer,
+            title: 'নির্ভুল কলাম PDF প্রিন্ট',
+            desc: 'দুই কলামের পেপারে প্রথম কলাম পূর্ণ হয়ে দ্বিতীয় কলাম শুরু হয়; A4/A5/B5/Legal ও ২-আপ প্রিন্ট।',
+          },
+          {
+            num: '০৪.',
+            icon: FileText,
+            title: 'এডিটযোগ্য Word (.docx)',
+            desc: 'প্রতিষ্ঠানের লোগো, আসল Word সমীকরণ, ডানদিকে সাজানো নম্বর ও ভাষার উপযোগী ফন্টসহ ডাউনলোড।',
+          },
+        ]
+      : uiLang === 'ar'
+      ? [
+          {
+            num: '٠١.',
+            icon: Languages,
+            title: 'বাংলা · English · العربية',
+            desc: 'دعم كامل للاتجاه من اليمين لليسار (RTL) مع اختيار الأرقام وشريط التشكيل وعزل معادلات الرياضيات.',
+          },
+          {
+            num: '٠٢.',
+            icon: BookOpen,
+            title: '١١ نمط سؤال حقيقي',
+            desc: 'اختيار من متعدد، أسئلة مقالية مركبة (CQ)، نصوص قراءة، جداول مطابقة، شبكات مربعات ورسوم.',
+          },
+          {
+            num: '٠٣.',
+            icon: Printer,
+            title: 'طباعة PDF دقيقة بعمودين',
+            desc: 'يُملأ العمود الأول بالكامل قبل الانتقال للثاني، مع أحجام A4/A5/B5/Legal وطباعة نسختين بالصفحة.',
+          },
+          {
+            num: '٠٤.',
+            icon: FileText,
+            title: 'تصدير Word (.docx) قابل للتعديل',
+            desc: 'تصدير الشعار ومعادلات Word الأصلية والدرجات المحاذاة والخطوط المخصصة لكل لغة.',
+          },
+        ]
+      : [
+          {
+            num: '01.',
+            icon: Languages,
+            title: 'বাংলা · English · العربية',
+            desc: 'Full container-level RTL Arabic layout, local or Western digits toggle, harakat toolbar, and mixed-script math isolation.',
+          },
+          {
+            num: '02.',
+            icon: BookOpen,
+            title: '11 Authentic Formats',
+            desc: 'MCQ auto-fit grids, NCTB creative (CQ) parts, multi-statement stems, passages, matching tables, box grids, and SVG drawing shapes.',
+          },
+          {
+            num: '03.',
+            icon: Printer,
+            title: 'Sequential Column PDF',
+            desc: 'Two-column papers fill the first column to the page end before moving across, with A4/A5/B5/Legal and 2-up half-sheet printing.',
+          },
+          {
+            num: '04.',
+            icon: FileText,
+            title: 'Editable Word (.docx)',
+            desc: 'Exports your school logo, native OMML Word equations, right-aligned marks, hanging indents, and script-specific fonts.',
+          },
+        ];
 
   const nativeItems = [
     { icon: Languages, label: 'বাংলা · EN · العربية' },
-    { icon: GraduationCap, label: 'NCTB Board' },
-    { icon: BookOpen, label: 'Madrasa' },
-    { icon: ListChecks, label: 'Coaching MCQ / CQ' },
-    { icon: Sigma, label: 'KaTeX Math' },
-    { icon: Printer, label: 'Vector PDF' },
+    { icon: GraduationCap, label: uiLang === 'bn' ? 'NCTB বোর্ড' : uiLang === 'ar' ? 'المنهج الوطني' : 'NCTB Board' },
+    { icon: BookOpen, label: uiLang === 'bn' ? 'মাদ্রাসা' : uiLang === 'ar' ? 'المدارس الدينية' : 'Madrasa' },
+    { icon: ListChecks, label: uiLang === 'bn' ? 'কোচিং MCQ / CQ' : uiLang === 'ar' ? 'اختبارات MCQ / CQ' : 'Coaching MCQ / CQ' },
+    { icon: Sigma, label: uiLang === 'bn' ? 'KaTeX গণিত' : uiLang === 'ar' ? 'معادلات KaTeX' : 'KaTeX Math' },
+    { icon: Printer, label: uiLang === 'bn' ? 'ভেক্টর PDF' : uiLang === 'ar' ? 'طباعة PDF' : 'Vector PDF' },
     { icon: FileCode2, label: 'Word .docx' },
   ];
 
@@ -589,21 +644,51 @@ export default function LandingPage({
             <div className="mt-8 grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
               <div className="space-y-5 lg:col-span-5">
                 <div className="border-t border-[#E2E6EC] pt-4">
-                  <p className="text-xs font-medium text-[#0F5E4D]">01. Separate Answer Script Standard</p>
+                  <p className="text-xs font-medium text-[#0F5E4D]">
+                    {uiLang === 'bn'
+                      ? '০১. আলাদা উত্তরপত্র মানদণ্ড'
+                      : uiLang === 'ar'
+                      ? '٠١. معيار ورقة الإجابة المنفصلة'
+                      : '01. Separate Answer Script Standard'}
+                  </p>
                   <p className="mt-1 text-sm leading-relaxed text-[#475569]">
-                    Higher-class exam papers stay crisp question-only sheets. Blank writing lines and Name/Roll boxes turn on only for Kindergarten worksheets.
+                    {uiLang === 'bn'
+                      ? 'উচ্চতর শ্রেণির প্রশ্নপত্রে শুধু প্রশ্ন থাকে। ফাঁকা লেখার লাইন ও নাম-রোল বক্স শুধু কিন্ডারগার্টেন ওয়ার্কশিটে চালু হয়।'
+                      : uiLang === 'ar'
+                      ? 'تبقى أوراق الصفوف العليا للأسئلة فقط، بينما تظهر أسطر الكتابة وخانات الاسم لرياض الأطفال فقط.'
+                      : 'Higher-class exam papers stay crisp question-only sheets. Blank writing lines and Name/Roll boxes turn on only for Kindergarten worksheets.'}
                   </p>
                 </div>
                 <div className="border-t border-[#E2E6EC] pt-4">
-                  <p className="text-xs font-medium text-[#0F5E4D]">02. Direct Canvas Editing & Drag</p>
+                  <p className="text-xs font-medium text-[#0F5E4D]">
+                    {uiLang === 'bn'
+                      ? '০২. সরাসরি কাগজে এডিট ও ড্র্যাগ'
+                      : uiLang === 'ar'
+                      ? '٠٢. تحرير وسحب مباشر على الورقة'
+                      : '02. Direct Canvas Editing & Drag'}
+                  </p>
                   <p className="mt-1 text-sm leading-relaxed text-[#475569]">
-                    Click any line to focus its editor field, double-click to edit right on the paper, or drag questions and sections directly into place.
+                    {uiLang === 'bn'
+                      ? 'যেকোনো লাইনে ক্লিক করে ঘরে যান, ডাবল ক্লিকে সরাসরি কাগজেই এডিট করুন, অথবা মাউস/টাচ দিয়ে টেনে সাজান।'
+                      : uiLang === 'ar'
+                      ? 'انقر على أي سطر للتركيز على حقله، أو انقر مرتين للتعديل مباشرة، أو اسحب الأسئلة لترتيبها.'
+                      : 'Click any line to focus its editor field, double-click to edit right on the paper, or drag questions and sections directly into place.'}
                   </p>
                 </div>
                 <div className="border-t border-[#E2E6EC] pt-4">
-                  <p className="text-xs font-medium text-[#0F5E4D]">03. Built-in Setup Wizard</p>
+                  <p className="text-xs font-medium text-[#0F5E4D]">
+                    {uiLang === 'bn'
+                      ? '০৩. সহজ সেটআপ উইজার্ড'
+                      : uiLang === 'ar'
+                      ? '٠٣. معالج إعداد مبسّط'
+                      : '03. Built-in Setup Wizard'}
+                  </p>
                   <p className="mt-1 text-sm leading-relaxed text-[#475569]">
-                    New papers guide non-technical teachers through language, paper type, class, exam title, and marks distribution — with Skip on every step.
+                    {uiLang === 'bn'
+                      ? 'নতুন প্রশ্নপত্রের ভাষা, শ্রেণি, ধরন ও নম্বর বণ্টন ধাপে ধাপে ঠিক করে নিন — প্রতিটি ধাপে বাদ দেওয়ার সুবিধা আছে।'
+                      : uiLang === 'ar'
+                      ? 'يرشدك خطوة بخطوة لاختيار اللغة ونوع الورقة والصف وتوزيع الدرجات مع إمكانية التخطي.'
+                      : 'New papers guide non-technical teachers through language, paper type, class, exam title, and marks distribution — with Skip on every step.'}
                   </p>
                 </div>
               </div>
@@ -778,7 +863,11 @@ export default function LandingPage({
                 </span>
                 <div className="mt-4 flex w-full items-center justify-between border-t border-[#E2E6EC] pt-3">
                   <span className="font-mono text-xs font-medium text-[#0F5E4D] tabular-nums">
-                    {pat.totalMarks} marks · {pat.sections.length} sections
+                    {uiLang === 'bn'
+                      ? `${pat.totalMarks} নম্বর · ${pat.sections.length} বিভাগ`
+                      : uiLang === 'ar'
+                      ? `${pat.totalMarks} درجة · ${pat.sections.length} أقسام`
+                      : `${pat.totalMarks} marks · ${pat.sections.length} sections`}
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-[#64748B] transition-transform group-hover:translate-x-1 group-hover:text-[#0F5E4D]" />
                 </div>
@@ -822,7 +911,14 @@ export default function LandingPage({
           <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-4 px-4 py-7 text-xs text-[#5B6575] sm:px-6 lg:px-8">
             <div className="flex items-center gap-2">
               <FileSpreadsheet className="h-4 w-4 text-[#0F5E4D]" />
-              <span>{s.brand} · Private local-first editor</span>
+              <span>
+                {s.brand} ·{' '}
+                {uiLang === 'bn'
+                  ? 'নিরাপদ লোকাল এডিটর'
+                  : uiLang === 'ar'
+                  ? 'محرر محلي خاص'
+                  : 'Private local-first editor'}
+              </span>
             </div>
             <div className="flex flex-wrap items-center gap-5">
               <button type="button" onClick={() => onOpenLegal('privacy')} className="hover:text-[#17202A]">

@@ -1458,7 +1458,7 @@ export default function PaperEditorWorkspace({
                   className="ms-auto inline-flex items-center gap-1 font-medium text-[#B91C1C] hover:underline"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Delete paper
+                  {uiLang === 'bn' ? 'প্রশ্নপত্র মুছুন' : uiLang === 'ar' ? 'حذف الورقة' : 'Delete paper'}
                 </button>
               )
             )}
@@ -1468,7 +1468,7 @@ export default function PaperEditorWorkspace({
 
       {/* Main Split Grid */}
       <div
-        className={`grid grid-cols-1 gap-5 ${
+        className={`print-flat grid grid-cols-1 gap-5 ${
           paneMode === 'split' ? 'lg:grid-cols-12' : 'lg:grid-cols-1'
         }`}
       >
@@ -1513,13 +1513,17 @@ export default function PaperEditorWorkspace({
                     ) : (
                       <Sparkles className="h-3.5 w-3.5" />
                     )}
-                    {uiLang === 'bn' ? 'প্রশ্ন বানাও' : 'Make'}
+                    {uiLang === 'bn' ? 'প্রশ্ন বানাও' : uiLang === 'ar' ? 'إنشاء' : 'Make'}
                   </button>
                   {voiceSupported && (
                     <button
                       type="button"
                       onClick={toggleVoiceInput}
-                      title={listening ? 'Stop voice input' : 'Voice input'}
+                      title={
+                        listening
+                          ? uiLang === 'bn' ? 'ভয়েস বন্ধ করুন' : uiLang === 'ar' ? 'إيقاف الصوت' : 'Stop voice input'
+                          : uiLang === 'bn' ? 'মুখে বলুন' : uiLang === 'ar' ? 'إدخال صوتي' : 'Voice input'
+                      }
                       aria-label={listening ? 'Stop voice input' : 'Voice input'}
                       className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium ${
                         listening
@@ -1528,7 +1532,9 @@ export default function PaperEditorWorkspace({
                       }`}
                     >
                       {listening ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
-                      {listening ? 'Stop' : 'Mic'}
+                      {listening
+                        ? uiLang === 'bn' ? 'থামুন' : uiLang === 'ar' ? 'إيقاف' : 'Stop'
+                        : uiLang === 'bn' ? 'ভয়েস' : uiLang === 'ar' ? 'صوت' : 'Mic'}
                     </button>
                   )}
                 </div>
@@ -1555,7 +1561,7 @@ export default function PaperEditorWorkspace({
                     className="ms-auto inline-flex items-center gap-1 text-[11px] font-medium text-[#B45309] hover:underline"
                   >
                     <Undo2 className="h-3 w-3" />
-                    Undo
+                    {uiLang === 'bn' ? 'পিছনে' : uiLang === 'ar' ? 'تراجع' : 'Undo'}
                   </button>
                 )}
               </div>
@@ -1569,7 +1575,7 @@ export default function PaperEditorWorkspace({
                       onClick={onOpenAISettings}
                       className="font-semibold underline"
                     >
-                      {uiLang === 'bn' ? 'AI সেটিংস খুলুন' : 'Open AI Settings'}
+                      {uiLang === 'bn' ? 'AI সেটিংস খুলুন' : uiLang === 'ar' ? 'فتح إعدادات AI' : 'Open AI Settings'}
                     </button>
                   )}
                 </div>
@@ -1578,6 +1584,8 @@ export default function PaperEditorWorkspace({
                 <p className="mt-1.5 text-[11px] text-[#0F5E4D]/90">
                   {uiLang === 'bn'
                     ? 'ফ্রি হেল্পার চালু আছে — কোনো API Key লাগবে না।'
+                    : uiLang === 'ar'
+                    ? 'المساعد المجاني مفعّل — لا حاجة لمفتاح API.'
                     : 'Free built-in helper active — no API key needed.'}
                 </p>
               )}
@@ -1616,7 +1624,9 @@ export default function PaperEditorWorkspace({
                     onChange={(e) =>
                       onUpdatePaper({ ...activePaper, schoolName: e.target.value })
                     }
-                    placeholder="School / Madrasa Name"
+                    placeholder={
+                      uiLang === 'bn' ? 'প্রতিষ্ঠানের নাম' : uiLang === 'ar' ? 'اسم المدرسة / المعهد' : 'School / Madrasa Name'
+                    }
                     className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-sm font-medium focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
                   />
                   <input
@@ -1628,7 +1638,13 @@ export default function PaperEditorWorkspace({
                     onChange={(e) =>
                       onUpdatePaper({ ...activePaper, schoolNameAlt: e.target.value })
                     }
-                    placeholder="Arabic / Secondary Name (e.g. اسم المدرسة)"
+                    placeholder={
+                      uiLang === 'bn'
+                        ? 'আরবি / বিকল্প নাম (ঐচ্ছিক)'
+                        : uiLang === 'ar'
+                        ? 'اسم ثانوي / عربي (اختياري)'
+                        : 'Arabic / Secondary Name (optional)'
+                    }
                     className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
                   />
                   <input
@@ -1639,7 +1655,9 @@ export default function PaperEditorWorkspace({
                     onChange={(e) =>
                       onUpdatePaper({ ...activePaper, examTitle: e.target.value })
                     }
-                    placeholder="Exam Title"
+                    placeholder={
+                      uiLang === 'bn' ? 'পরীক্ষার নাম' : uiLang === 'ar' ? 'عنوان الاختبار' : 'Exam Title'
+                    }
                     className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
                   />
                   <input
@@ -1650,7 +1668,9 @@ export default function PaperEditorWorkspace({
                     onChange={(e) =>
                       onUpdatePaper({ ...activePaper, schoolAddress: e.target.value })
                     }
-                    placeholder="Address (optional)"
+                    placeholder={
+                      uiLang === 'bn' ? 'ঠিকানা (ঐচ্ছিক)' : uiLang === 'ar' ? 'العنوان (اختياري)' : 'Address (optional)'
+                    }
                     className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
                   />
                   <input
@@ -1661,7 +1681,7 @@ export default function PaperEditorWorkspace({
                     onChange={(e) =>
                       onUpdatePaper({ ...activePaper, className: e.target.value })
                     }
-                    placeholder="Class"
+                    placeholder={uiLang === 'bn' ? 'শ্রেণি' : uiLang === 'ar' ? 'الصف' : 'Class'}
                     className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
                   />
                   <input
@@ -1672,7 +1692,7 @@ export default function PaperEditorWorkspace({
                     onChange={(e) =>
                       onUpdatePaper({ ...activePaper, subject: e.target.value })
                     }
-                    placeholder="Subject"
+                    placeholder={uiLang === 'bn' ? 'বিষয়' : uiLang === 'ar' ? 'المادة' : 'Subject'}
                     className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
                   />
                   <input
@@ -1683,7 +1703,7 @@ export default function PaperEditorWorkspace({
                     onChange={(e) =>
                       onUpdatePaper({ ...activePaper, duration: e.target.value })
                     }
-                    placeholder="Time / Duration"
+                    placeholder={uiLang === 'bn' ? 'সময়' : uiLang === 'ar' ? 'الوقت / المدة' : 'Time / Duration'}
                     className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
                   />
                   <div className="flex items-center gap-2">
@@ -1699,7 +1719,7 @@ export default function PaperEditorWorkspace({
                           fullMarks: Math.max(0, Number(e.target.value) || 0),
                         })
                       }
-                      placeholder="Full Marks"
+                      placeholder={uiLang === 'bn' ? 'পূর্ণমান' : uiLang === 'ar' ? 'الدرجة الكاملة' : 'Full Marks'}
                       className="w-full rounded-lg border border-[#DCE1E8] px-3 py-1.5 font-mono text-xs focus:border-[#0F5E4D] focus:outline-none"
                     />
                     <input
@@ -1710,7 +1730,7 @@ export default function PaperEditorWorkspace({
                       onChange={(e) =>
                         onUpdatePaper({ ...activePaper, paperCode: e.target.value })
                       }
-                      placeholder="Set"
+                      placeholder={uiLang === 'bn' ? 'সেট' : uiLang === 'ar' ? 'النموذج' : 'Set'}
                       className="w-24 rounded-lg border border-[#DCE1E8] px-2.5 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
                     />
                   </div>
@@ -1722,7 +1742,9 @@ export default function PaperEditorWorkspace({
                     onChange={(e) =>
                       onUpdatePaper({ ...activePaper, instructions: e.target.value })
                     }
-                    placeholder="Instructions (optional)..."
+                    placeholder={
+                      uiLang === 'bn' ? 'সাধারণ নির্দেশনা (ঐচ্ছিক)...' : uiLang === 'ar' ? 'تعليمات عامة (اختياري)...' : 'Instructions (optional)...'
+                    }
                     className="rounded-lg border border-[#DCE1E8] px-3 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
                   />
                 </div>
@@ -1796,7 +1818,8 @@ export default function PaperEditorWorkspace({
               {activePaper.questions.length > 1 && (
                 <div className="flex items-center justify-between text-[11px] text-[#64748B]">
                   <span>
-                    {activePaper.questions.length} blocks
+                    {activePaper.questions.length}{' '}
+                    {uiLang === 'bn' ? 'টি ব্লক' : uiLang === 'ar' ? 'عناصر' : 'blocks'}
                   </span>
                   <button
                     type="button"
@@ -1806,12 +1829,12 @@ export default function PaperEditorWorkspace({
                     {allCollapsed ? (
                       <>
                         <ChevronsUpDown className="h-3.5 w-3.5" />
-                        Expand all
+                        {uiLang === 'bn' ? 'সব খুলুন' : uiLang === 'ar' ? 'توسيع الكل' : 'Expand all'}
                       </>
                     ) : (
                       <>
                         <ChevronsDownUp className="h-3.5 w-3.5" />
-                        Collapse all
+                        {uiLang === 'bn' ? 'সব ছোট করুন' : uiLang === 'ar' ? 'طي الكل' : 'Collapse all'}
                       </>
                     )}
                   </button>
@@ -1929,7 +1952,7 @@ export default function PaperEditorWorkspace({
                             q.answerIndex < 0 ||
                             q.answerIndex >= (q.options?.length ?? 0)) && (
                             <span className="shrink-0 text-[11px] font-medium text-[#92400E]">
-                              · {uiLang === 'bn' ? 'উত্তর বাছুন' : 'Pick answer'}
+                              · {uiLang === 'bn' ? 'উত্তর বাছুন' : uiLang === 'ar' ? 'اختر الإجابة' : 'Pick answer'}
                             </span>
                           )}
                         {isCollapsed && (
@@ -2006,7 +2029,13 @@ export default function PaperEditorWorkspace({
                             type="button"
                             onClick={() => {
                               onSaveQuestionToBank(q);
-                              flash('Saved to question bank.');
+                              flash(
+                                uiLang === 'bn'
+                                  ? 'প্রশ্ন ব্যাংকে সংরক্ষিত হয়েছে।'
+                                  : uiLang === 'ar'
+                                  ? 'تم الحفظ في بنك الأسئلة.'
+                                  : 'Saved to question bank.'
+                              );
                             }}
                             title={s.saveToBank}
                             aria-label={s.saveToBank}
@@ -2904,42 +2933,44 @@ export default function PaperEditorWorkspace({
           </section>
         )}
 
-        {/* RIGHT: Live Printable Preview */}
-        {paneMode !== 'edit' && (
-          <section
-            className={`${
-              paneMode === 'split' ? 'hidden lg:block lg:col-span-7' : 'mx-auto w-full max-w-5xl'
-            }`}
-          >
-            <div className="no-print mb-1.5 text-[11px] text-[#64748B]">
-              {uiLang === 'bn'
-                ? 'যেকোনো লাইনে ক্লিক করে ঘরে যান · ডাবল ক্লিকে এখানেই এডিট করুন'
-                : uiLang === 'ar'
-                ? 'اضغط على أي سطر للانتقال إلى حقله · أو انقر مرتين للتعديل هنا'
-                : 'Click any line to jump to its field · Double-click to edit right here'}
-            </div>
-            <div className="lg:sticky lg:top-20">
-              <ZoomablePaperFrame paper={activePaper} uiLang={uiLang}>
-                <PaperPreview
-                  paper={activePaper}
-                  schoolProfile={schoolProfile}
-                  showInlineAnswers={showInlineAnswers}
-                  includeAnswerKeyPage={activePaper.settings.showAnswerKeyPage}
-                  compactScale={false}
-                  interactive
-                  selectedTarget={selectedTarget}
-                  onSelectTarget={focusOriginField}
-                  onInlineUpdatePaper={(next) => onUpdatePaper(next, true)}
-                  onInlineMoveQuestion={handleInlineMoveQuestion}
-                  onInlineReorderQuestion={handleInlineReorderQuestion}
-                  onInlineDeleteQuestion={deleteQuestion}
-                  onInlineAddQuestion={addQuestion}
-                  onOpenSetupWizard={onOpenSetupWizard}
-                />
-              </ZoomablePaperFrame>
-            </div>
-          </section>
-        )}
+        {/* RIGHT: Live Printable Preview (always mounted for printing) */}
+        <section
+          className={`print-show ${
+            paneMode === 'edit'
+              ? 'hidden'
+              : paneMode === 'split'
+              ? 'hidden lg:block lg:col-span-7'
+              : 'mx-auto w-full max-w-5xl'
+          }`}
+        >
+          <div className="no-print mb-1.5 text-[11px] text-[#64748B]">
+            {uiLang === 'bn'
+              ? 'যেকোনো লাইনে ক্লিক করে ঘরে যান · ডাবল ক্লিকে এখানেই এডিট করুন'
+              : uiLang === 'ar'
+              ? 'اضغط على أي سطر للانتقال إلى حقله · أو انقر مرتين للتعديل هنا'
+              : 'Click any line to jump to its field · Double-click to edit right here'}
+          </div>
+          <div className="lg:sticky lg:top-20">
+            <ZoomablePaperFrame paper={activePaper} uiLang={uiLang}>
+              <PaperPreview
+                paper={activePaper}
+                schoolProfile={schoolProfile}
+                showInlineAnswers={showInlineAnswers}
+                includeAnswerKeyPage={activePaper.settings.showAnswerKeyPage}
+                compactScale={false}
+                interactive
+                selectedTarget={selectedTarget}
+                onSelectTarget={focusOriginField}
+                onInlineUpdatePaper={(next) => onUpdatePaper(next, true)}
+                onInlineMoveQuestion={handleInlineMoveQuestion}
+                onInlineReorderQuestion={handleInlineReorderQuestion}
+                onInlineDeleteQuestion={deleteQuestion}
+                onInlineAddQuestion={addQuestion}
+                onOpenSetupWizard={onOpenSetupWizard}
+              />
+            </ZoomablePaperFrame>
+          </div>
+        </section>
       </div>
     </div>
   );

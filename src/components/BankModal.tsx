@@ -67,7 +67,13 @@ export default function BankModal({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search saved questions..."
+              placeholder={
+                uiLang === 'bn'
+                  ? 'সংরক্ষিত প্রশ্ন খুঁজুন...'
+                  : uiLang === 'ar'
+                  ? 'ابحث في الأسئلة المحفوظة...'
+                  : 'Search saved questions...'
+              }
               className="w-full rounded-lg border border-[#DCE1E8] bg-white py-1.5 pr-3 pl-8 text-xs focus:border-[#0F5E4D] focus:outline-none"
             />
           </div>
@@ -76,10 +82,10 @@ export default function BankModal({
             onChange={(e) => setLangFilter(e.target.value as typeof langFilter)}
             className="rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs"
           >
-            <option value="all">All languages</option>
-            <option value="bn">Bangla</option>
+            <option value="all">{uiLang === 'bn' ? 'সব ভাষা' : uiLang === 'ar' ? 'جميع اللغات' : 'All languages'}</option>
+            <option value="bn">বাংলা</option>
             <option value="en">English</option>
-            <option value="ar">Arabic</option>
+            <option value="ar">العربية</option>
           </select>
         </div>
 
@@ -87,7 +93,15 @@ export default function BankModal({
           {filtered.length === 0 ? (
             <p className="py-12 text-center text-sm text-[#64748B]">
               {items.length === 0
-                ? 'Your question bank is empty. Click the bookmark icon on any question to reuse it later.'
+                ? uiLang === 'bn'
+                  ? 'আপনার প্রশ্ন ব্যাংক এখনো খালি। যেকোনো প্রশ্নের বুকমার্ক আইকনে চাপ দিয়ে এখানে সংরক্ষণ করুন।'
+                  : uiLang === 'ar'
+                  ? 'بنك الأسئلة فارغ. اضغط على أيقونة الحفظ في أي سؤال لإعادة استخدامه لاحقًا.'
+                  : 'Your question bank is empty. Click the bookmark icon on any question to reuse it later.'
+                : uiLang === 'bn'
+                ? 'মিলে যাওয়া কোনো সংরক্ষিত প্রশ্ন পাওয়া যায়নি।'
+                : uiLang === 'ar'
+                ? 'لم يتم العثور على أسئلة مطابقة.'
                 : 'No matching saved questions.'}
             </p>
           ) : (
@@ -97,7 +111,7 @@ export default function BankModal({
                   <div className="min-w-0 flex-1">
                     <div className="text-xs text-[#64748B]">
                       {getKindLabel(item.question.kind, uiLang)} · {item.paperLang.toUpperCase()} ·{' '}
-                      {item.question.marks} marks
+                      {item.question.marks} {uiLang === 'bn' ? 'নম্বর' : uiLang === 'ar' ? 'درجة' : 'marks'}
                       {item.topic ? ` · ${item.topic}` : ''}
                     </div>
                     <p className="mt-1 text-sm text-[#17202A]">
@@ -114,12 +128,12 @@ export default function BankModal({
                       className="inline-flex items-center gap-1 rounded-lg bg-[#0F5E4D] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#0B473A]"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Insert
+                      {uiLang === 'bn' ? 'বসান' : uiLang === 'ar' ? 'إدراج' : 'Insert'}
                     </button>
                     <button
                       type="button"
                       onClick={() => onDeleteItem(item.id)}
-                      aria-label="Remove from bank"
+                      aria-label={uiLang === 'bn' ? 'মুছে ফেলুন' : uiLang === 'ar' ? 'حذف' : 'Remove from bank'}
                       className="rounded-lg p-1.5 text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />

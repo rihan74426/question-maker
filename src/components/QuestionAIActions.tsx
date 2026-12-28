@@ -157,6 +157,8 @@ export default function QuestionAIActions({
             ? err.message
             : uiLang === 'bn'
             ? 'এই মুহূর্তে আপডেট করা যায়নি।'
+            : uiLang === 'ar'
+            ? 'تعذر تحديث هذا السؤال الآن.'
             : 'Could not update this question right now.',
         needsKey,
       });
@@ -226,7 +228,7 @@ export default function QuestionAIActions({
               onClick={onOpenAISettings}
               className="font-semibold underline"
             >
-              {uiLang === 'bn' ? 'AI সেটিংস খুলুন' : 'Open AI Settings'}
+              {uiLang === 'bn' ? 'AI সেটিংস খুলুন' : uiLang === 'ar' ? 'فتح إعدادات AI' : 'Open AI Settings'}
             </button>
           )}
         </div>
