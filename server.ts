@@ -70,7 +70,9 @@ app.use((req, res, next) => {
 });
 
 // Confined server-side JSON store (.data/admin-store.json locally, /tmp/qpm-data on Vercel's read-only filesystem)
-const IS_VERCEL = Boolean(process.env.VERCEL);
+const IS_VERCEL = Boolean(
+  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
 const DATA_DIR = IS_VERCEL
   ? path.join(os.tmpdir(), 'qpm-data')
   : path.resolve(__dirname, '.data');
@@ -1906,7 +1908,8 @@ async function start() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
-    const { createServer: createViteServer } = await import('vite');
+    const vitePkg = 'vite';
+    const { createServer: createViteServer } = await import(/* @vite-ignore */ vitePkg);
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
