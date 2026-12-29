@@ -1929,4 +1929,8 @@ if (!IS_VERCEL) {
   start();
 }
 
+export const config = {
+  maxDuration: 60,
+};
+
 export default app;
