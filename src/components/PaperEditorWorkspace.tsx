@@ -64,7 +64,6 @@ import {
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
 import { evaluatePaperQuality } from '../utils/quality';
 import { BuiltInAIStatus, FriendlyAIError, generateQuestionsJSON } from '../ai/client';
-import { exportPaperToDocx } from '../export/docx';
 import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/html';
 import { DRAWING_SHAPE_OPTIONS } from './DrawingShape';
 import PaperPreview from './PaperPreview';
@@ -754,6 +753,8 @@ export default function PaperEditorWorkspace({
   const handleExportDocx = async () => {
     setExportingDocx(true);
     try {
+      // Loaded on demand so the Word library does not slow the first visit
+      const { exportPaperToDocx } = await import('../export/docx');
       await exportPaperToDocx(activePaper, wordFonts, schoolProfile.logoDataUrl);
       flash('Word (.docx) downloaded.');
     } catch (err) {

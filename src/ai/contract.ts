@@ -613,13 +613,16 @@ export function validateGeneratedPaper(
         }
         const rawIdx = q.correctIndex ?? q.answerIndex;
         const cIdx = Number(rawIdx);
-        const safeIdx = Number.isInteger(cIdx) && cIdx >= 0 && cIdx <= 3 ? cIdx : 0;
+        // Never guess the answer key: an invalid index sends the paper back for repair
+        if (!Number.isInteger(cIdx) || cIdx < 0 || cIdx > 3) {
+          errors.push(`${label} (mcq): correctIndex must be an integer from 0 to 3.`);
+        }
         normalized.push({
           id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
           type: 'mcq',
           text,
           options: opts,
-          correctIndex: safeIdx,
+          correctIndex: cIdx,
           marks: marksVal,
           explanation:
             typeof q.explanation === 'string' && q.explanation.trim()

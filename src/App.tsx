@@ -529,16 +529,16 @@ export default function App() {
       {/* Strict 3-Zone Living Top Bar */}
       <header className={`no-print qpm-navbar ${navScrolled ? 'is-scrolled' : ''}`}>
         <div className="qpm-navbar-sweep" aria-hidden="true" />
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-2 px-3 sm:gap-6 sm:px-6 lg:px-8">
           <button
             type="button"
             onClick={() => setRoute('landing')}
-            className="qpm-brand-btn inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 font-display text-lg font-semibold tracking-tight text-[#17202A]"
+            className="qpm-brand-btn inline-flex items-center gap-2 whitespace-nowrap min-w-0 font-display text-sm sm:shrink-0 sm:text-lg font-semibold tracking-tight text-[#17202A]"
           >
             <span className="qpm-brand-mark" aria-hidden="true">
               <span className="qpm-brand-core" />
             </span>
-            {s.brand}
+            <span className="truncate">{s.brand}</span>
           </button>
 
           <nav aria-label="Primary navigation" className="hidden items-center gap-7 md:flex">
@@ -631,7 +631,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={openEditor}
-                className="qpm-chamfer-btn whitespace-nowrap shrink-0 px-4 py-2 text-xs font-semibold"
+                className="qpm-chamfer-btn hidden sm:inline-block whitespace-nowrap shrink-0 px-4 py-2 text-xs font-semibold"
               >
                 {s.openEditor}
               </button>
@@ -641,7 +641,7 @@ export default function App() {
                 onClick={() => setSettingsOpen(true)}
                 className="qpm-nav-icon-btn whitespace-nowrap shrink-0 rounded-xs px-3.5 py-2 text-xs font-medium text-[#17202A] md:hidden"
               >
-                {s.settingsBtn}
+                <Settings className="h-4 w-4" aria-label={s.settingsBtn} />
               </button>
             )}
           </div>

@@ -76,7 +76,6 @@ import {
 } from '../utils/numbering';
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
 import { evaluatePaperQuality } from '../utils/quality';
-import { exportPaperToDocx } from '../export/docx';
 import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/html';
 import PaperPreview from './PaperPreview';
 import ZoomablePaperFrame from './ZoomablePaperFrame';
@@ -177,7 +176,7 @@ const COPY = {
   bn: {
     guidedMode: 'সহজ মোড',
     fullEditor: 'সম্পূর্ণ এডিটর',
-    buildTab: 'তৈরি করুন',
+    buildTab: 'লিখুন',
     previewTab: 'প্রিভিউ',
     undo: 'পিছনে যান',
     startFresh: 'নতুন করে শুরু',
@@ -269,7 +268,7 @@ const COPY = {
   en: {
     guidedMode: 'Guided',
     fullEditor: 'Full Editor',
-    buildTab: 'Build',
+    buildTab: 'Edit',
     previewTab: 'Preview',
     undo: 'Undo',
     startFresh: 'Start Fresh',
@@ -361,7 +360,7 @@ const COPY = {
   ar: {
     guidedMode: 'الوضع المبسّط',
     fullEditor: 'المحرر الكامل',
-    buildTab: 'إعداد',
+    buildTab: 'تعديل',
     previewTab: 'معاينة',
     undo: 'تراجع',
     startFresh: 'بدء جديد',
@@ -1176,6 +1175,8 @@ export default function GuidedWorkspace({
   const handleDocxExport = async () => {
     setExportingDocx(true);
     try {
+      // Loaded on demand so the Word library does not slow the first visit
+      const { exportPaperToDocx } = await import('../export/docx');
       await exportPaperToDocx(activePaper, wordFonts, schoolProfile.logoDataUrl);
       flash('Word (.docx) downloaded');
     } catch {
@@ -1314,10 +1315,12 @@ export default function GuidedWorkspace({
               <button
                 type="button"
                 onClick={() => setConfirmClear(true)}
+                title={t.startFresh}
+                aria-label={t.startFresh}
                 className="inline-flex items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] hover:border-[#B91C1C] hover:text-[#B91C1C]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                {t.startFresh}
+                <span className="hidden sm:inline">{t.startFresh}</span>
               </button>
             )}
 
@@ -1325,10 +1328,13 @@ export default function GuidedWorkspace({
               <button
                 type="button"
                 onClick={onOpenSetupWizard}
+                aria-label={uiLang === 'bn' ? 'সেটআপ গাইড' : uiLang === 'ar' ? 'معالج الإعداد' : 'Setup Guide'}
                 className="inline-flex items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
               >
                 <ListChecks className="h-3.5 w-3.5" />
-                {uiLang === 'bn' ? 'সেটআপ গাইড' : uiLang === 'ar' ? 'معالج الإعداد' : 'Setup Guide'}
+                <span className="hidden sm:inline">
+                  {uiLang === 'bn' ? 'সেটআপ গাইড' : uiLang === 'ar' ? 'معالج الإعداد' : 'Setup Guide'}
+                </span>
               </button>
             )}
           </div>
