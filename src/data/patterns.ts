@@ -893,7 +893,7 @@ export function createSamplePaper(): QuestionPaper {
       marginMm: 12,
       fontSizePt: 10.5,
       headerTemplate: 'madrasa',
-      columns: 2,
+      columns: 1,
       columnScope: 'questions',
       twoUpLandscape: false,
       showStudentBox: false,

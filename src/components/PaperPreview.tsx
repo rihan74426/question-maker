@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowDown,
   ArrowUp,
   Bold,
   Check,
+  Columns2,
+  Copy,
+  FilePlus2,
   GripVertical,
   Italic,
   ListChecks,
@@ -23,6 +29,7 @@ import {
   SchoolProfile,
 } from '../types';
 import {
+  createId,
   formatMarksBadge,
   formatOptionLabel,
   formatQuestionNumber,
@@ -32,8 +39,12 @@ import {
   toLocalDigits,
 } from '../utils/numbering';
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
+import { PaginatedSheet, paginatePaperItems } from '../utils/paginatePaper';
 import DrawingShape from './DrawingShape';
 import MathText from './MathText';
+
+const MM_TO_PX = 96 / 25.4;
+const COL_GAP_MM = 7;
 
 interface PaperPreviewProps {
   paper: QuestionPaper;
@@ -49,6 +60,9 @@ interface PaperPreviewProps {
   onInlineReorderQuestion?: (fromId: string, toId: string, position: 'before' | 'after') => void;
   onInlineDeleteQuestion?: (questionId: string) => void;
   onInlineAddQuestion?: (kind: QuestionKind) => void;
+  onInlineInsertQuestionAt?: (index: number, kind: QuestionKind) => void;
+  onInlineDuplicateQuestion?: (questionId: string) => void;
+  onPageCountChange?: (pages: number) => void;
   onOpenSetupWizard?: () => void;
 }
 
@@ -82,6 +96,9 @@ export default function PaperPreview({
   onInlineReorderQuestion,
   onInlineDeleteQuestion,
   onInlineAddQuestion,
+  onInlineInsertQuestionAt,
+  onInlineDuplicateQuestion,
+  onPageCountChange,
   onOpenSetupWizard,
 }: PaperPreviewProps) {
   const { settings } = paper;
@@ -94,6 +111,10 @@ export default function PaperPreview({
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; pos: 'before' | 'after' } | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [insertSlotIndex, setInsertSlotIndex] = useState<number | null>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
+  const [measuredPages, setMeasuredPages] = useState<PaginatedSheet[] | null>(null);
+  const lastStablePagesRef = useRef<PaginatedSheet[] | null>(null);
 
   useEffect(() => {
     if (editingTarget) {
@@ -110,6 +131,8 @@ export default function PaperPreview({
     setDragId(null);
     setDropTarget(null);
     setAddMenuOpen(false);
+    setInsertSlotIndex(null);
+    lastStablePagesRef.current = null;
   }, [paper.id]);
 
   const canEdit = Boolean(interactive && onInlineUpdatePaper);
@@ -299,6 +322,79 @@ export default function PaperPreview({
     });
   };
 
+  const cycleQuestionBreak = (questionId: string) => {
+    if (!onInlineUpdatePaper) return;
+    onInlineUpdatePaper({
+      ...paper,
+      updatedAt: new Date().toISOString(),
+      questions: paper.questions.map((q) => {
+        if (q.id !== questionId) return q;
+        const cur = q.breakBefore || 'none';
+        const next: 'none' | 'column' | 'page' =
+          settings.columns === 2
+            ? cur === 'none'
+              ? 'column'
+              : cur === 'column'
+              ? 'page'
+              : 'none'
+            : cur === 'none'
+            ? 'page'
+            : 'none';
+        return { ...q, breakBefore: next };
+      }),
+    });
+  };
+
+  const cycleQuestionAlign = (questionId: string) => {
+    if (!onInlineUpdatePaper) return;
+    onInlineUpdatePaper({
+      ...paper,
+      updatedAt: new Date().toISOString(),
+      questions: paper.questions.map((q) => {
+        if (q.id !== questionId) return q;
+        const cur = q.align || 'start';
+        const next: 'start' | 'center' | 'end' =
+          cur === 'start' ? 'center' : cur === 'center' ? 'end' : 'start';
+        return { ...q, align: next };
+      }),
+    });
+  };
+
+  const duplicateQuestionInline = (questionId: string) => {
+    if (onInlineDuplicateQuestion) {
+      onInlineDuplicateQuestion(questionId);
+      return;
+    }
+    if (!onInlineUpdatePaper) return;
+    const idx = paper.questions.findIndex((item) => item.id === questionId);
+    if (idx === -1) return;
+    const orig = paper.questions[idx];
+    const cloned = {
+      ...orig,
+      id: createId('q'),
+      parts: orig.parts?.map((p) => ({ ...p, id: createId('p') })),
+      subItems: orig.subItems?.map((si) => ({ ...si, id: createId('si') })),
+      drawings: orig.drawings?.map((d) => ({ ...d, id: createId('drw') })),
+    };
+    const next = [...paper.questions];
+    next.splice(idx + 1, 0, cloned);
+    onInlineUpdatePaper({
+      ...paper,
+      updatedAt: new Date().toISOString(),
+      questions: next,
+    });
+  };
+
+  const insertQuestionInlineAt = (index: number, kind: QuestionKind) => {
+    if (onInlineInsertQuestionAt) {
+      onInlineInsertQuestionAt(index, kind);
+    } else if (onInlineAddQuestion) {
+      onInlineAddQuestion(kind);
+    }
+    setInsertSlotIndex(null);
+    setAddMenuOpen(false);
+  };
+
   const tEdit = lang === 'bn' ? 'এডিট' : lang === 'ar' ? 'تعديل' : 'Edit';
   const tSave = lang === 'bn' ? 'সেভ' : lang === 'ar' ? 'حفظ' : 'Save';
   const tCancel = lang === 'bn' ? 'বাতিল' : lang === 'ar' ? 'إلغاء' : 'Cancel';
@@ -308,6 +404,11 @@ export default function PaperPreview({
       : lang === 'ar'
       ? 'انقر للتركيز · انقر مرتين للتعديل هنا'
       : 'Click to focus · Double-click to edit here';
+  const tColBreak = lang === 'bn' ? 'নতুন কলাম' : lang === 'ar' ? 'عمود جديد' : 'Column break';
+  const tPageBreak = lang === 'bn' ? 'নতুন পৃষ্ঠা' : lang === 'ar' ? 'صفحة جديدة' : 'Page break';
+  const tDuplicate = lang === 'bn' ? 'কপি' : lang === 'ar' ? 'تكرار' : 'Duplicate';
+  const tAlign = lang === 'bn' ? 'অ্যালাইন' : lang === 'ar' ? 'محاذاة' : 'Align';
+  const tAddHere = lang === 'bn' ? 'এখানে প্রশ্ন যোগ করুন' : lang === 'ar' ? 'أضف سؤالاً هنا' : 'Add question here';
 
   const headerInteractiveProps = (field: PreviewHeaderField, rawValue: string) => {
     if (!interactive) return {};
@@ -469,9 +570,6 @@ export default function PaperPreview({
           count: 'Count',
           sum: 'Total',
         };
-
-  const wholePageTwoCols = settings.columns === 2 && settings.columnScope === 'page';
-  const questionsOnlyTwoCols = settings.columns === 2 && settings.columnScope === 'questions';
 
   const studentBoxes =
     (settings.showStudentBox ||
@@ -699,79 +797,175 @@ export default function PaperPreview({
       </div>
     );
 
-  // Build questions list with optional numbering restart per section & per-question language
-  const buildQuestionNodes = () => {
+  // Precompute sequential question numbers once so discrete pages/columns keep exact numbering
+  const questionNumberMap = useMemo(() => {
+    const map = new Map<string, number>();
     let qCounter = 0;
-    return paper.questions.map((q) => {
+    for (const q of paper.questions) {
       if (q.kind === 'section') {
         if (settings.restartNumbering) qCounter = 0;
-        const secTarget: PreviewTarget = { kind: 'section', questionId: q.id };
-        const isSecSelected = interactive && sameTarget(selectedTarget, secTarget);
-        const isSecEditing = sameTarget(editingTarget, secTarget);
-        return (
-          <div
-            key={q.id}
-            {...getDragProps(q.id, isSecEditing)}
-            onClick={
-              interactive
-                ? (e) => {
-                    e.stopPropagation();
-                    onSelectTarget?.(secTarget);
-                  }
-                : undefined
-            }
-            onDoubleClick={
-              canEdit
-                ? (e) => {
-                    e.stopPropagation();
-                    startInlineEdit(secTarget, q.text);
-                  }
-                : undefined
-            }
-            className={`paper-section-head relative mb-2 mt-4 border-b border-[#475569] pb-0.5 first:mt-0 ${
-              interactive ? 'preview-editable' : ''
-            } ${isSecSelected ? 'preview-selected' : ''} ${getDragClasses(q.id)}`}
-          >
-            {canDrag && !isSecEditing && (
-              <span
-                className="no-print preview-drag-handle absolute -start-4 top-0.5 inline-flex items-center justify-center rounded p-0.5 text-[#64748B] hover:text-[#0F5E4D]"
-                title={
-                  lang === 'bn'
-                    ? 'টেনে সরান'
-                    : lang === 'ar'
-                    ? 'اسحب لإعادة الترتيب'
-                    : 'Drag to reorder'
+        continue;
+      }
+      if (q.kind === 'passage') continue;
+      qCounter += 1;
+      map.set(q.id, qCounter);
+    }
+    return map;
+  }, [paper.questions, settings.restartNumbering]);
+
+  const questionIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    paper.questions.forEach((q, idx) => map.set(q.id, idx));
+    return map;
+  }, [paper.questions]);
+
+  const renderBreakBadge = (breakBefore?: 'none' | 'column' | 'page', isInteractive?: boolean) => {
+    if (!isInteractive || !breakBefore || breakBefore === 'none') return null;
+    return (
+      <div className="no-print paper-break-indicator mb-1 flex items-center gap-1.5 font-sans text-[9.5px] font-semibold uppercase tracking-wide text-[#0F5E4D]">
+        <span className="flex-1 border-t border-dashed border-[#0F5E4D]/45" />
+        <span className="rounded bg-[#F0FDF9] px-1.5 py-0.5 border border-[#0F5E4D]/30">
+          {breakBefore === 'page' ? tPageBreak : tColBreak}
+        </span>
+        <span className="flex-1 border-t border-dashed border-[#0F5E4D]/45" />
+      </div>
+    );
+  };
+
+  // Render a single question/section/passage block (shared by real pages & offscreen measurement)
+  const renderQuestionItem = (qId: string, measureOnly = false) => {
+    const q = paper.questions.find((item) => item.id === qId);
+    if (!q) return null;
+    const isInteractive = interactive && !measureOnly;
+    const isCanEdit = canEdit && !measureOnly;
+    const isCanDrag = canDrag && !measureOnly;
+    const qIdx = questionIndexMap.get(q.id) ?? -1;
+    const alignClass =
+      q.align === 'center' ? 'text-center' : q.align === 'end' ? 'text-end' : 'text-start';
+
+    if (q.kind === 'section') {
+      const secTarget: PreviewTarget = { kind: 'section', questionId: q.id };
+      const isSecSelected = isInteractive && sameTarget(selectedTarget, secTarget);
+      const isSecEditing = !measureOnly && sameTarget(editingTarget, secTarget);
+      return (
+        <div
+          key={q.id}
+          {...(isInteractive ? getDragProps(q.id, isSecEditing) : {})}
+          onClick={
+            isInteractive
+              ? (e) => {
+                  e.stopPropagation();
+                  onSelectTarget?.(secTarget);
                 }
-                aria-hidden="true"
+              : undefined
+          }
+          onDoubleClick={
+            isCanEdit
+              ? (e) => {
+                  e.stopPropagation();
+                  startInlineEdit(secTarget, q.text);
+                }
+              : undefined
+          }
+          className={`paper-section-head relative pb-1 pt-3 border-b border-[#475569] mb-2 first:pt-0 ${alignClass} ${
+            isInteractive ? 'preview-editable preview-hover-host' : ''
+          } ${isSecSelected ? 'preview-selected' : ''} ${isInteractive ? getDragClasses(q.id) : ''}`}
+        >
+          {renderBreakBadge(q.breakBefore, isCanEdit)}
+          {isCanDrag && !isSecEditing && (
+            <span
+              className="no-print preview-drag-handle absolute -start-4 top-3 inline-flex items-center justify-center rounded p-0.5 text-[#64748B] hover:text-[#0F5E4D]"
+              title={
+                lang === 'bn'
+                  ? 'টেনে সরান'
+                  : lang === 'ar'
+                  ? 'اسحب لإعادة الترتيب'
+                  : 'Drag to reorder'
+              }
+              aria-hidden="true"
+            >
+              <GripVertical className="h-3.5 w-3.5" />
+            </span>
+          )}
+          {isCanEdit && !isSecEditing && (
+            <div
+              className="no-print preview-quick-bar preview-hover-bar absolute -top-6 end-0 z-30 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-sans text-[10px] font-medium"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => startInlineEdit(secTarget, q.text)}
+                className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-[#F1F5F9]"
               >
-                <GripVertical className="h-3.5 w-3.5" />
-              </span>
-            )}
-            {isSecSelected && canEdit && !isSecEditing && (
-              <div
-                className="no-print preview-quick-bar absolute -top-6 end-0 z-20 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium"
-                onClick={(e) => e.stopPropagation()}
+                <Pencil className="h-2.5 w-2.5" />
+                {tEdit}
+              </button>
+              <button
+                type="button"
+                onClick={() => cycleQuestionAlign(q.id)}
+                title={tAlign}
+                aria-label={tAlign}
+                className="rounded p-0.5 hover:bg-[#F1F5F9]"
               >
-                <button
-                  type="button"
-                  onClick={() => startInlineEdit(secTarget, q.text)}
-                  className="inline-flex items-center gap-1 hover:text-[#0F5E4D]"
-                >
-                  <Pencil className="h-2.5 w-2.5" />
-                  {lang === 'bn' ? 'এডিট' : lang === 'ar' ? 'تعديل' : 'Edit'}
-                </button>
-                {onInlineDeleteQuestion && (
+                {q.align === 'center' ? (
+                  <AlignCenter className="h-2.5 w-2.5" />
+                ) : q.align === 'end' ? (
+                  <AlignRight className="h-2.5 w-2.5" />
+                ) : (
+                  <AlignLeft className="h-2.5 w-2.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => cycleQuestionBreak(q.id)}
+                title={q.breakBefore === 'column' ? tColBreak : q.breakBefore === 'page' ? tPageBreak : (settings.columns === 2 ? tColBreak : tPageBreak)}
+                aria-label={settings.columns === 2 ? tColBreak : tPageBreak}
+                className={`rounded p-0.5 ${
+                  q.breakBefore && q.breakBefore !== 'none'
+                    ? 'bg-[#0F5E4D] text-white'
+                    : 'hover:bg-[#F1F5F9]'
+                }`}
+              >
+                {q.breakBefore === 'page' ? (
+                  <FilePlus2 className="h-2.5 w-2.5" />
+                ) : (
+                  <Columns2 className="h-2.5 w-2.5" />
+                )}
+              </button>
+              {onInlineMoveQuestion && (
+                <>
                   <button
                     type="button"
-                    onClick={() => onInlineDeleteQuestion(q.id)}
-                    aria-label="Delete section"
-                    className="rounded p-0.5 text-[#B91C1C] hover:bg-[#FEF2F2]"
+                    disabled={qIdx <= 0}
+                    onClick={() => onInlineMoveQuestion(q.id, -1)}
+                    aria-label={lang === 'bn' ? 'উপরে নিন' : lang === 'ar' ? 'تحريك لأعلى' : 'Move up'}
+                    className="rounded p-0.5 hover:bg-[#F1F5F9] disabled:opacity-30"
                   >
-                    <Trash2 className="h-2.5 w-2.5" />
+                    <ArrowUp className="h-2.5 w-2.5" />
                   </button>
-                )}
-              </div>
-            )}
+                  <button
+                    type="button"
+                    disabled={qIdx < 0 || qIdx >= paper.questions.length - 1}
+                    onClick={() => onInlineMoveQuestion(q.id, 1)}
+                    aria-label={lang === 'bn' ? 'নিচে নিন' : lang === 'ar' ? 'تحريك لأسفل' : 'Move down'}
+                    className="rounded p-0.5 hover:bg-[#F1F5F9] disabled:opacity-30"
+                  >
+                    <ArrowDown className="h-2.5 w-2.5" />
+                  </button>
+                </>
+              )}
+              {onInlineDeleteQuestion && (
+                <button
+                  type="button"
+                  onClick={() => onInlineDeleteQuestion(q.id)}
+                  aria-label="Delete section"
+                  className="rounded p-0.5 text-[#B91C1C] hover:bg-[#FEF2F2]"
+                >
+                  <Trash2 className="h-2.5 w-2.5" />
+                </button>
+              )}
+            </div>
+          )}
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               {isSecEditing ? (
                 <div className="no-print flex w-full items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -821,24 +1015,25 @@ export default function PaperPreview({
 
       if (q.kind === 'passage') {
         const passageTarget: PreviewTarget = { kind: 'question', questionId: q.id };
-        const isPassageSelected = interactive && sameTarget(selectedTarget, passageTarget);
+        const isPassageSelected = isInteractive && sameTarget(selectedTarget, passageTarget);
         return (
           <div
             key={q.id}
-            {...getDragProps(q.id, false)}
+            {...(isInteractive ? getDragProps(q.id, false) : {})}
             onClick={
-              interactive
+              isInteractive
                 ? (e) => {
                     e.stopPropagation();
                     onSelectTarget?.(passageTarget);
                   }
                 : undefined
             }
-            className={`paper-q-item relative my-3 ${
-              interactive ? 'preview-editable px-1 py-0.5' : ''
-            } ${isPassageSelected ? 'preview-selected' : ''} ${getDragClasses(q.id)}`}
+            className={`paper-q-item relative pb-3 ${alignClass} ${
+              isInteractive ? 'preview-editable preview-hover-host px-1 py-0.5' : ''
+            } ${isPassageSelected ? 'preview-selected' : ''} ${isInteractive ? getDragClasses(q.id) : ''}`}
           >
-            {canDrag && (
+            {renderBreakBadge(q.breakBefore, isCanEdit)}
+            {isCanDrag && (
               <span
                 className="no-print preview-drag-handle absolute -start-4 top-1 inline-flex items-center justify-center rounded p-0.5 text-[#64748B] hover:text-[#0F5E4D]"
                 title={
@@ -853,19 +1048,37 @@ export default function PaperPreview({
                 <GripVertical className="h-3.5 w-3.5" />
               </span>
             )}
-            {isPassageSelected && canEdit && onInlineDeleteQuestion && (
+            {isCanEdit && (
               <div
-                className="no-print preview-quick-bar absolute -top-6 end-0 z-20 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium"
+                className="no-print preview-quick-bar preview-hover-bar absolute -top-6 end-0 z-30 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-sans text-[10px] font-medium"
                 onClick={(e) => e.stopPropagation()}
               >
                 <button
                   type="button"
-                  onClick={() => onInlineDeleteQuestion(q.id)}
-                  aria-label="Delete passage"
-                  className="rounded p-0.5 text-[#B91C1C] hover:bg-[#FEF2F2]"
+                  onClick={() => cycleQuestionBreak(q.id)}
+                  title={q.breakBefore === 'page' ? tPageBreak : tColBreak}
+                  className={`rounded p-0.5 ${
+                    q.breakBefore && q.breakBefore !== 'none'
+                      ? 'bg-[#0F5E4D] text-white'
+                      : 'hover:bg-[#F1F5F9]'
+                  }`}
                 >
-                  <Trash2 className="h-2.5 w-2.5" />
+                  {q.breakBefore === 'page' ? (
+                    <FilePlus2 className="h-2.5 w-2.5" />
+                  ) : (
+                    <Columns2 className="h-2.5 w-2.5" />
+                  )}
                 </button>
+                {onInlineDeleteQuestion && (
+                  <button
+                    type="button"
+                    onClick={() => onInlineDeleteQuestion(q.id)}
+                    aria-label="Delete passage"
+                    className="rounded p-0.5 text-[#B91C1C] hover:bg-[#FEF2F2]"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                  </button>
+                )}
               </div>
             )}
             {q.passageTitle?.trim() && (
@@ -887,7 +1100,7 @@ export default function PaperPreview({
         );
       }
 
-      qCounter += 1;
+      const qCounter = questionNumberMap.get(q.id) ?? 1;
       const qLang = q.lang || lang;
       const qIsRtl = qLang === 'ar';
       const qFontClass = q.lang === 'ar' ? 'paper-font-ar' : q.lang === 'en' ? 'paper-font-en' : '';
@@ -904,17 +1117,16 @@ export default function PaperPreview({
       );
 
       const qTarget: PreviewTarget = { kind: 'question', questionId: q.id };
-      const isQSelected = interactive && sameTarget(selectedTarget, qTarget);
-      const isQEditing = sameTarget(editingTarget, qTarget);
-      const qIdx = paper.questions.findIndex((item) => item.id === q.id);
+      const isQSelected = isInteractive && sameTarget(selectedTarget, qTarget);
+      const isQEditing = !measureOnly && sameTarget(editingTarget, qTarget);
 
       return (
         <div
           key={q.id}
           dir={qIsRtl ? 'rtl' : 'ltr'}
-          {...getDragProps(q.id, isQEditing)}
+          {...(isInteractive ? getDragProps(q.id, isQEditing) : {})}
           onClick={
-            interactive
+            isInteractive
               ? (e) => {
                   e.stopPropagation();
                   onSelectTarget?.(qTarget);
@@ -922,18 +1134,19 @@ export default function PaperPreview({
               : undefined
           }
           onDoubleClick={
-            canEdit
+            isCanEdit
               ? (e) => {
                   e.stopPropagation();
                   startInlineEdit(qTarget, q.text);
                 }
               : undefined
           }
-          className={`paper-q-item relative mb-3 text-[1em] leading-relaxed ${qFontClass} ${
-            interactive ? 'preview-editable preview-hover-host px-1 py-0.5' : ''
-          } ${isQSelected ? 'preview-selected' : ''} ${getDragClasses(q.id)}`}
+          className={`paper-q-item relative pb-3 text-[1em] leading-relaxed ${alignClass} ${qFontClass} ${
+            isInteractive ? 'preview-editable preview-hover-host px-1 py-0.5' : ''
+          } ${isQSelected ? 'preview-selected' : ''} ${isInteractive ? getDragClasses(q.id) : ''}`}
         >
-          {canDrag && !isQEditing && (
+          {renderBreakBadge(q.breakBefore, isCanEdit)}
+          {isCanDrag && !isQEditing && (
             <span
               className="no-print preview-drag-handle absolute -start-4 top-1 inline-flex items-center justify-center rounded p-0.5 text-[#64748B] hover:text-[#0F5E4D]"
               title={
@@ -949,7 +1162,7 @@ export default function PaperPreview({
             </span>
           )}
           {/* Word-style floating mini toolbar on hover or selection */}
-          {canEdit && !isQEditing && (
+          {isCanEdit && !isQEditing && (
             <div
               className="no-print preview-quick-bar preview-hover-bar absolute -top-7 end-0 z-30 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-sans text-[10.5px] font-medium"
               onClick={(e) => e.stopPropagation()}
@@ -991,6 +1204,21 @@ export default function PaperPreview({
                 >
                   <Underline className="h-2.5 w-2.5" />
                 </button>
+                <button
+                  type="button"
+                  onClick={() => cycleQuestionAlign(q.id)}
+                  title={tAlign}
+                  aria-label={tAlign}
+                  className="rounded p-0.5 hover:bg-[#F1F5F9]"
+                >
+                  {q.align === 'center' ? (
+                    <AlignCenter className="h-2.5 w-2.5" />
+                  ) : q.align === 'end' ? (
+                    <AlignRight className="h-2.5 w-2.5" />
+                  ) : (
+                    <AlignLeft className="h-2.5 w-2.5" />
+                  )}
+                </button>
               </div>
               {q.kind !== 'cq' && (
                 <div className="me-0.5 inline-flex items-center border-e border-[#CBD5E1] pe-0.5">
@@ -1013,6 +1241,40 @@ export default function PaperPreview({
                   </button>
                 </div>
               )}
+              <button
+                type="button"
+                onClick={() => cycleQuestionBreak(q.id)}
+                title={
+                  q.breakBefore === 'column'
+                    ? `${tColBreak} ✓`
+                    : q.breakBefore === 'page'
+                    ? `${tPageBreak} ✓`
+                    : settings.columns === 2
+                    ? tColBreak
+                    : tPageBreak
+                }
+                aria-label={settings.columns === 2 ? tColBreak : tPageBreak}
+                className={`rounded p-0.5 ${
+                  q.breakBefore && q.breakBefore !== 'none'
+                    ? 'bg-[#0F5E4D] text-white'
+                    : 'hover:bg-[#F1F5F9]'
+                }`}
+              >
+                {q.breakBefore === 'page' ? (
+                  <FilePlus2 className="h-2.5 w-2.5" />
+                ) : (
+                  <Columns2 className="h-2.5 w-2.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => duplicateQuestionInline(q.id)}
+                title={tDuplicate}
+                aria-label={tDuplicate}
+                className="rounded p-0.5 hover:bg-[#F1F5F9]"
+              >
+                <Copy className="h-2.5 w-2.5" />
+              </button>
               {onInlineMoveQuestion && (
                 <>
                   <button
@@ -1556,7 +1818,6 @@ export default function PaperPreview({
           )}
         </div>
       );
-    });
   };
 
   const addKinds: QuestionKind[] = [
@@ -1572,91 +1833,123 @@ export default function PaperPreview({
     'drawing',
   ];
 
-  const colRuleClass = settings.columnRule === false ? '' : 'paper-cols-rule';
-  const renderSheetContent = () => (
-    <>
-      {headerNode}
-      <div className={questionsOnlyTwoCols && paper.questions.length > 0 ? `paper-cols-2 ${colRuleClass}` : ''}>
-        {paper.questions.length === 0 ? (
-          <div className="no-print mx-auto my-8 max-w-md rounded-xl border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFC]/80 px-5 py-8 text-center font-sans">
-            <p className="text-sm font-semibold text-[#1E293B]">
-              {lang === 'bn'
-                ? 'প্রশ্নপত্রটি এখনো খালি আছে'
-                : lang === 'ar'
-                ? 'ورقة الأسئلة فارغة حاليًا'
-                : 'Your question paper is blank'}
-            </p>
-            <p className="mt-1 text-xs text-[#64748B]">
-              {lang === 'bn'
-                ? 'এখান থেকেই একটি প্রশ্ন যোগ করুন বা মূল তথ্য সেটআপ করুন।'
-                : lang === 'ar'
-                ? 'أضف أول سؤال مباشرة من هنا أو اضبط أساسيات الورقة.'
-                : 'Add your first question right here or run the quick fundamentals setup.'}
-            </p>
+  // Real physical page dimensions in px for deterministic pagination
+  const twoUp = Boolean(settings.twoUpLandscape);
+  const innerWidthMm = Math.max(80, sizeMeta.width - settings.marginMm * 2);
+  const innerHeightMm = Math.max(100, sizeMeta.height - settings.marginMm * 2);
+  const innerWidthPx = innerWidthMm * MM_TO_PX;
+  const colGapPx = COL_GAP_MM * MM_TO_PX;
+  const footerReservePx = 18;
+  const pageContentHeightPx = Math.max(120, innerHeightMm * MM_TO_PX - footerReservePx);
+  const measureHeaderWidthPx =
+    settings.columns === 2 && settings.columnScope === 'page'
+      ? (innerWidthPx - colGapPx) / 2
+      : innerWidthPx;
+  const measureColWidthPx =
+    settings.columns === 2 ? (innerWidthPx - colGapPx) / 2 : innerWidthPx;
 
-            {(onInlineAddQuestion || onOpenSetupWizard) && (
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {onInlineAddQuestion && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setAddMenuOpen((prev) => !prev);
-                    }}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0B473A]"
-                  >
-                    <Plus className="h-4 w-4" />
-                    {lang === 'bn' ? 'Add+ প্রশ্ন যোগ' : lang === 'ar' ? 'Add+ إضافة سؤال' : 'Add+'}
-                  </button>
-                )}
-                {onOpenSetupWizard && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenSetupWizard();
-                    }}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-medium text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
-                  >
-                    <ListChecks className="h-3.5 w-3.5" />
-                    {lang === 'bn'
-                      ? 'মূল তথ্য সেটআপ'
-                      : lang === 'ar'
-                      ? 'إعداد الأساسيات'
-                      : 'Setup fundamentals'}
-                  </button>
-                )}
-              </div>
-            )}
+  const shouldPaginate = !twoUp && !compactScale && paper.questions.length > 0;
 
-            {addMenuOpen && onInlineAddQuestion && (
-              <div
-                className="mt-4 grid grid-cols-2 gap-1.5 rounded-lg border border-[#DCE1E8] bg-white p-2 text-start shadow-sm sm:grid-cols-3"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {addKinds.map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    onClick={() => {
-                      onInlineAddQuestion(kind);
-                      setAddMenuOpen(false);
-                    }}
-                    className="flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-[#FAFBFD] px-2.5 py-2 text-[11.5px] font-medium text-[#1E293B] transition-colors hover:border-[#0F5E4D] hover:bg-[#F0FDF9] hover:text-[#0F5E4D]"
-                  >
-                    <Plus className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{getKindLabel(kind, lang)}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : (
-          buildQuestionNodes()
-        )}
-      </div>
-    </>
+  const runPaginationMeasure = useCallback(() => {
+    if (!shouldPaginate || editingTarget) return;
+    const sandbox = measureRef.current;
+    if (!sandbox) return;
+    const headerEl = sandbox.querySelector<HTMLElement>('[data-measure-header="true"]');
+    const headerH = headerEl ? Math.ceil(headerEl.getBoundingClientRect().height) : 0;
+    const items = paper.questions.map((q) => {
+      const el = sandbox.querySelector<HTMLElement>(`[data-measure-id="${q.id}"]`);
+      const h = el ? Math.ceil(el.getBoundingClientRect().height) : 44;
+      return {
+        id: q.id,
+        isSection: q.kind === 'section',
+        heightPx: h,
+        breakBefore: q.breakBefore,
+      };
+    });
+    const nextPages = paginatePaperItems({
+      items,
+      columns: settings.columns,
+      columnScope: settings.columnScope,
+      headerHeightPx: headerH,
+      pageContentHeightPx,
+    });
+    lastStablePagesRef.current = nextPages;
+    setMeasuredPages((prev) => {
+      if (
+        prev &&
+        prev.length === nextPages.length &&
+        prev.every(
+          (p, pi) =>
+            p.hasHeader === nextPages[pi].hasHeader &&
+            p.cols.length === nextPages[pi].cols.length &&
+            p.cols.every(
+              (c, ci) =>
+                c.length === nextPages[pi].cols[ci].length &&
+                c.every((id, ii) => id === nextPages[pi].cols[ci][ii])
+            )
+        )
+      ) {
+        return prev;
+      }
+      return nextPages;
+    });
+  }, [
+    shouldPaginate,
+    editingTarget,
+    paper.questions,
+    settings.columns,
+    settings.columnScope,
+    pageContentHeightPx,
+  ]);
+
+  useLayoutEffect(() => {
+    runPaginationMeasure();
+  }, [
+    runPaginationMeasure,
+    paper,
+    settings.fontSizePt,
+    settings.marginMm,
+    settings.size,
+    settings.orientation,
+    settings.columns,
+    settings.columnScope,
+    settings.headerTemplate,
+    schoolProfile.logoDataUrl,
+    showInlineAnswers,
+  ]);
+
+  useEffect(() => {
+    if (!shouldPaginate) return;
+    const onFontsReady = () => runPaginationMeasure();
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(onFontsReady).catch(() => {});
+    }
+    const sandbox = measureRef.current;
+    if (!sandbox || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => runPaginationMeasure());
+    ro.observe(sandbox);
+    return () => ro.disconnect();
+  }, [shouldPaginate, runPaginationMeasure]);
+
+  const fallbackSinglePage: PaginatedSheet[] = useMemo(
+    () => [
+      {
+        pageIndex: 0,
+        hasHeader: true,
+        cols:
+          settings.columns === 2
+            ? [paper.questions.map((q) => q.id), []]
+            : [paper.questions.map((q) => q.id)],
+      },
+    ],
+    [paper.questions, settings.columns]
   );
+
+  const activePages: PaginatedSheet[] = shouldPaginate
+    ? editingTarget && lastStablePagesRef.current
+      ? lastStablePagesRef.current
+      : measuredPages ?? fallbackSinglePage
+    : fallbackSinglePage;
 
   // Stats for answer key & marks table
   const kindStats = [
@@ -1699,20 +1992,204 @@ export default function PaperPreview({
     ];
   });
 
-  const twoUp = Boolean(settings.twoUpLandscape);
+  const hasAnswerKeySheet = Boolean(
+    includeAnswerKeyPage && (mcqKeyEntries.length > 0 || kindStats.length > 0)
+  );
+  const totalSheetCount = activePages.length + (hasAnswerKeySheet ? 1 : 0);
+
+  useEffect(() => {
+    onPageCountChange?.(totalSheetCount);
+  }, [totalSheetCount, onPageCountChange]);
+
+  const renderInsertSlot = (insertIndex: number, prominent = false) => {
+    if (!canEdit || !(onInlineInsertQuestionAt || onInlineAddQuestion)) return null;
+    const isOpen = insertSlotIndex === insertIndex;
+    return (
+      <div
+        data-open={isOpen ? 'true' : 'false'}
+        onClick={(e) => e.stopPropagation()}
+        className={`no-print relative z-20 ${
+          prominent ? 'my-2 opacity-100' : 'paper-insert-slot -mt-2 mb-1 h-4 flex items-center'
+        }`}
+      >
+        <div className={`flex w-full items-center gap-1.5 ${prominent ? '' : 'opacity-100'}`}>
+          <span className="flex-1 border-t border-dashed border-[#0F5E4D]/35" />
+          <button
+            type="button"
+            onClick={() => setInsertSlotIndex(isOpen ? null : insertIndex)}
+            className="inline-flex items-center gap-1 rounded-full border border-[#0F5E4D]/40 bg-[#F0FDF9] px-2 py-0.5 font-sans text-[10px] font-semibold text-[#0F5E4D] hover:bg-[#0F5E4D] hover:text-white"
+          >
+            <Plus className="h-2.5 w-2.5" />
+            {tAddHere}
+          </button>
+          <span className="flex-1 border-t border-dashed border-[#0F5E4D]/35" />
+        </div>
+        {isOpen && (
+          <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg border border-[#DCE1E8] bg-white p-1.5 font-sans shadow-lg sm:grid-cols-3">
+            {addKinds.map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => insertQuestionInlineAt(insertIndex, kind)}
+                className="flex items-center gap-1 rounded border border-[#E2E8F0] bg-[#FAFBFD] px-2 py-1 text-[10.5px] font-medium text-[#1E293B] hover:border-[#0F5E4D] hover:bg-[#F0FDF9] hover:text-[#0F5E4D]"
+              >
+                <Plus className="h-2.5 w-2.5 shrink-0" />
+                <span className="truncate">{getKindLabel(kind, lang)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const handleEmptyColDrop = (e: React.DragEvent, colIds: string[]) => {
+    if (!dragId || !canDrag) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const sourceId = dragId;
+    setDragId(null);
+    setDropTarget(null);
+    if (colIds.length > 0) {
+      const lastId = colIds[colIds.length - 1];
+      if (lastId !== sourceId) performReorder(sourceId, lastId, 'after');
+    } else {
+      // Empty column: move to the end of the paper
+      const lastQ = paper.questions[paper.questions.length - 1];
+      if (lastQ && lastQ.id !== sourceId) performReorder(sourceId, lastQ.id, 'after');
+    }
+  };
+
+  const renderEmptyState = () => (
+    <div className="no-print mx-auto my-8 max-w-md rounded-xl border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFC]/80 px-5 py-8 text-center font-sans">
+      <p className="text-sm font-semibold text-[#1E293B]">
+        {lang === 'bn'
+          ? 'প্রশ্নপত্রটি এখনো খালি আছে'
+          : lang === 'ar'
+          ? 'ورقة الأسئلة فارغة حاليًا'
+          : 'Your question paper is blank'}
+      </p>
+      <p className="mt-1 text-xs text-[#64748B]">
+        {lang === 'bn'
+          ? 'এখান থেকেই একটি প্রশ্ন যোগ করুন বা মূল তথ্য সেটআপ করুন।'
+          : lang === 'ar'
+          ? 'أضف أول سؤال مباشرة من هنا أو اضبط أساسيات الورقة.'
+          : 'Add your first question right here or run the quick fundamentals setup.'}
+      </p>
+
+      {(onInlineAddQuestion || onOpenSetupWizard) && (
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          {onInlineAddQuestion && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setAddMenuOpen((prev) => !prev);
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0B473A]"
+            >
+              <Plus className="h-4 w-4" />
+              {lang === 'bn' ? 'প্রশ্ন যোগ করুন' : lang === 'ar' ? 'إضافة سؤال' : 'Add question'}
+            </button>
+          )}
+          {onOpenSetupWizard && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSetupWizard();
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-medium text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+            >
+              <ListChecks className="h-3.5 w-3.5" />
+              {lang === 'bn'
+                ? 'মূল তথ্য সেটআপ'
+                : lang === 'ar'
+                ? 'إعداد الأساسيات'
+                : 'Setup fundamentals'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {addMenuOpen && onInlineAddQuestion && (
+        <div
+          className="mt-4 grid grid-cols-2 gap-1.5 rounded-lg border border-[#DCE1E8] bg-white p-2 text-start shadow-sm sm:grid-cols-3"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {addKinds.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => insertQuestionInlineAt(paper.questions.length, kind)}
+              className="flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-[#FAFBFD] px-2.5 py-2 text-[11.5px] font-medium text-[#1E293B] transition-colors hover:border-[#0F5E4D] hover:bg-[#F0FDF9] hover:text-[#0F5E4D]"
+            >
+              <Plus className="h-3 w-3 shrink-0" />
+              <span className="truncate">{getKindLabel(kind, lang)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const colRuleClass = settings.columnRule === false ? '' : 'paper-cols-rule';
+  const showColDivider = settings.columns === 2 && settings.columnRule !== false;
+
+  const renderTwoUpContent = () => (
+    <>
+      {headerNode}
+      <div className={settings.columns === 2 && paper.questions.length > 0 ? `paper-cols-2 ${colRuleClass}` : ''}>
+        {paper.questions.length === 0
+          ? renderEmptyState()
+          : paper.questions.map((q) => renderQuestionItem(q.id, false))}
+      </div>
+    </>
+  );
+
   const pageRule = twoUp
     ? `@media print { @page { size: A4 landscape; margin: 6mm; } }`
     : `@media print { @page { size: ${sizeMeta.width}mm ${sizeMeta.height}mm; margin: ${settings.marginMm}mm; } }`;
 
   return (
-    <div className="print-only-container w-full">
+    <div className="print-only-container relative w-full">
       <style>{`${pageRule}\n.paper-cols-2:not(.paper-cols-rule) { column-rule: none !important; }\n@media print { .paper-cols-2 { column-fill: auto !important; } }`}</style>
+
+      {/* Offscreen exact-width measurement sandbox for deterministic page & column breaks */}
+      {shouldPaginate && (
+        <div
+          ref={measureRef}
+          aria-hidden="true"
+          dir={isRtl ? 'rtl' : 'ltr'}
+          className={`no-print pointer-events-none ${fontClass}`}
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: '-99999px',
+            visibility: 'hidden',
+            fontSize: `${settings.fontSizePt}pt`,
+            width: `${innerWidthPx}px`,
+            zIndex: -1,
+          }}
+        >
+          <div data-measure-header="true" style={{ width: `${measureHeaderWidthPx}px` }}>
+            {headerNode}
+          </div>
+          <div style={{ width: `${measureColWidthPx}px` }}>
+            {paper.questions.map((q) => (
+              <div key={q.id} data-measure-id={q.id} style={{ display: 'flow-root' }}>
+                {renderQuestionItem(q.id, true)}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {twoUp ? (
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
           onClick={interactive ? () => onSelectTarget?.(null) : undefined}
-          className={`paper-sheet mx-auto box-border ${fontClass}`}
+          className={`paper-sheet paper-sheet-paginated mx-auto box-border ${fontClass}`}
           style={{
             width: compactScale ? '100%' : '297mm',
             maxWidth: compactScale ? '100%' : 'none',
@@ -1722,34 +2199,198 @@ export default function PaperPreview({
           }}
         >
           <div className="grid grid-cols-2 divide-x divide-dashed divide-[#64748B]">
-            <div className="pe-4">{renderSheetContent()}</div>
-            <div className="ps-4">{renderSheetContent()}</div>
+            <div className="pe-4">{renderTwoUpContent()}</div>
+            <div className="ps-4">{renderTwoUpContent()}</div>
           </div>
         </div>
-      ) : (
+      ) : compactScale ? (
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
           onClick={interactive ? () => onSelectTarget?.(null) : undefined}
-          className={`paper-sheet mx-auto ${fontClass} ${
-            wholePageTwoCols ? `paper-cols-2 ${colRuleClass}` : ''
-          } ${compactScale ? 'p-3.5 sm:p-5' : ''}`}
+          className={`paper-sheet mx-auto p-3.5 sm:p-5 ${fontClass}`}
           style={{
-            width: compactScale ? '100%' : `${sizeMeta.width}mm`,
-            maxWidth: compactScale ? '100%' : 'none',
-            minHeight: compactScale ? 'auto' : `${sizeMeta.height}mm`,
-            padding: compactScale ? undefined : `${settings.marginMm}mm`,
+            width: '100%',
             fontSize: `${settings.fontSizePt}pt`,
           }}
         >
-          {renderSheetContent()}
+          {headerNode}
+          {paper.questions.length === 0 ? (
+            renderEmptyState()
+          ) : settings.columns === 2 ? (
+            <div
+              className="grid grid-cols-2"
+              style={{ columnGap: `${COL_GAP_MM}mm` }}
+            >
+              <div>{paper.questions.filter((_, i) => i % 2 === 0).map((q) => renderQuestionItem(q.id, false))}</div>
+              <div>{paper.questions.filter((_, i) => i % 2 === 1).map((q) => renderQuestionItem(q.id, false))}</div>
+            </div>
+          ) : (
+            paper.questions.map((q) => renderQuestionItem(q.id, false))
+          )}
+        </div>
+      ) : (
+        <div className="paper-page-stack">
+          {activePages.map((sheet, sheetIdx) => {
+            const isLastSheet = sheetIdx === activePages.length - 1;
+            const col0Ids = sheet.cols[0] ?? [];
+            const col1Ids = sheet.cols[1] ?? [];
+            const pageLabel =
+              lang === 'bn'
+                ? `পৃষ্ঠা ${toLocalDigits(sheetIdx + 1, 'bn', true)} / ${toLocalDigits(totalSheetCount, 'bn', true)}`
+                : lang === 'ar'
+                ? `صفحة ${sheetIdx + 1} / ${totalSheetCount}`
+                : `Page ${sheetIdx + 1} / ${totalSheetCount}`;
+
+            return (
+              <div
+                key={sheet.pageIndex}
+                dir={isRtl ? 'rtl' : 'ltr'}
+                onClick={interactive ? () => onSelectTarget?.(null) : undefined}
+                className={`paper-sheet paper-sheet-paginated relative mx-auto box-border flex flex-col ${fontClass}`}
+                style={{
+                  width: `${sizeMeta.width}mm`,
+                  height: `${sizeMeta.height}mm`,
+                  padding: `${settings.marginMm}mm`,
+                  fontSize: `${settings.fontSizePt}pt`,
+                }}
+              >
+                {/* Faint screen-only margin guide frame on every page */}
+                <div
+                  aria-hidden="true"
+                  className="no-print preview-margin-guide pointer-events-none absolute z-10"
+                  style={{
+                    top: `${settings.marginMm}mm`,
+                    left: `${settings.marginMm}mm`,
+                    right: `${settings.marginMm}mm`,
+                    bottom: `${settings.marginMm}mm`,
+                  }}
+                />
+
+                {paper.questions.length === 0 ? (
+                  <>
+                    {headerNode}
+                    {renderEmptyState()}
+                  </>
+                ) : settings.columns === 2 && settings.columnScope === 'questions' ? (
+                  <>
+                    {sheet.hasHeader && headerNode}
+                    <div
+                      className="grid min-h-0 flex-1 grid-cols-2"
+                      style={{ columnGap: `${COL_GAP_MM}mm` }}
+                    >
+                      <div
+                        className={`min-w-0 ${showColDivider ? 'border-e border-[#CBD5E1] pe-[3.5mm]' : ''}`}
+                        onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
+                        onDrop={canDrag ? (e) => handleEmptyColDrop(e, col0Ids) : undefined}
+                      >
+                        {col0Ids.map((id) => {
+                          const qIdx = questionIndexMap.get(id) ?? 0;
+                          return (
+                            <div key={id}>
+                              {renderQuestionItem(id, false)}
+                              {renderInsertSlot(qIdx + 1, false)}
+                            </div>
+                          );
+                        })}
+                        {isLastSheet && col1Ids.length === 0 && renderInsertSlot(paper.questions.length, true)}
+                      </div>
+                      <div
+                        className={`min-w-0 ${showColDivider ? 'ps-[3.5mm]' : ''}`}
+                        onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
+                        onDrop={canDrag ? (e) => handleEmptyColDrop(e, col1Ids) : undefined}
+                      >
+                        {col1Ids.map((id) => {
+                          const qIdx = questionIndexMap.get(id) ?? 0;
+                          return (
+                            <div key={id}>
+                              {renderQuestionItem(id, false)}
+                              {renderInsertSlot(qIdx + 1, false)}
+                            </div>
+                          );
+                        })}
+                        {isLastSheet && renderInsertSlot(paper.questions.length, true)}
+                      </div>
+                    </div>
+                  </>
+                ) : settings.columns === 2 && settings.columnScope === 'page' ? (
+                  <div
+                    className="grid min-h-0 flex-1 grid-cols-2"
+                    style={{ columnGap: `${COL_GAP_MM}mm` }}
+                  >
+                    <div
+                      className={`min-w-0 ${showColDivider ? 'border-e border-[#CBD5E1] pe-[3.5mm]' : ''}`}
+                      onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
+                      onDrop={canDrag ? (e) => handleEmptyColDrop(e, col0Ids) : undefined}
+                    >
+                      {sheet.hasHeader && headerNode}
+                      {col0Ids.map((id) => {
+                        const qIdx = questionIndexMap.get(id) ?? 0;
+                        return (
+                          <div key={id}>
+                            {renderQuestionItem(id, false)}
+                            {renderInsertSlot(qIdx + 1, false)}
+                          </div>
+                        );
+                      })}
+                      {isLastSheet && col1Ids.length === 0 && renderInsertSlot(paper.questions.length, true)}
+                    </div>
+                    <div
+                      className={`min-w-0 ${showColDivider ? 'ps-[3.5mm]' : ''}`}
+                      onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
+                      onDrop={canDrag ? (e) => handleEmptyColDrop(e, col1Ids) : undefined}
+                    >
+                      {col1Ids.map((id) => {
+                        const qIdx = questionIndexMap.get(id) ?? 0;
+                        return (
+                          <div key={id}>
+                            {renderQuestionItem(id, false)}
+                            {renderInsertSlot(qIdx + 1, false)}
+                          </div>
+                        );
+                      })}
+                      {isLastSheet && renderInsertSlot(paper.questions.length, true)}
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className="min-h-0 flex-1"
+                    onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
+                    onDrop={canDrag ? (e) => handleEmptyColDrop(e, col0Ids) : undefined}
+                  >
+                    {sheet.hasHeader && headerNode}
+                    {col0Ids.map((id) => {
+                      const qIdx = questionIndexMap.get(id) ?? 0;
+                      return (
+                        <div key={id}>
+                          {renderQuestionItem(id, false)}
+                          {renderInsertSlot(qIdx + 1, false)}
+                        </div>
+                      );
+                    })}
+                    {isLastSheet && renderInsertSlot(paper.questions.length, true)}
+                  </div>
+                )}
+
+                {/* Subtle bottom-corner page number badge (screen-only when 1 page; subtle on multi-page) */}
+                {totalSheetCount > 1 && (
+                  <div
+                    dir="ltr"
+                    className="paper-page-footer-badge mt-auto flex items-center justify-end pt-1 font-mono text-[8.5pt] text-[#64748B] tabular-nums"
+                  >
+                    {pageLabel}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
       {/* Optional Teacher Answer Key + Marks Distribution Page */}
-      {includeAnswerKeyPage && (mcqKeyEntries.length > 0 || kindStats.length > 0) && (
+      {hasAnswerKeySheet && (
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
-          className={`paper-sheet print-page-break mx-auto mt-6 ${fontClass}`}
+          className={`paper-sheet paper-sheet-paginated print-page-break mx-auto mt-5 box-border ${fontClass}`}
           style={{
             width: compactScale ? '100%' : `${sizeMeta.width}mm`,
             maxWidth: compactScale ? '100%' : 'none',

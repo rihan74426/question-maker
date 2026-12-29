@@ -250,6 +250,7 @@ export default function PaperEditorWorkspace({
   const [listening, setListening] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState<PreviewTarget | null>(null);
+  const [previewPageCount, setPreviewPageCount] = useState<number>(1);
   const [showTemplates, setShowTemplates] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const leftColumnRef = useRef<HTMLElement>(null);
@@ -362,7 +363,7 @@ export default function PaperEditorWorkspace({
     setCollapsedIds(new Set());
   };
 
-  const addQuestion = (kind: QuestionKind) => {
+  const addQuestion = (kind: QuestionKind, insertIndex?: number) => {
     const lang = activePaper.settings.paperLang;
     const cqLabels = getCQPartLabels(lang);
     const defaultSubStyle: SubItemStyle =
@@ -507,10 +508,16 @@ export default function PaperEditorWorkspace({
       };
     }
 
+    const nextQuestions = [...activePaper.questions];
+    if (typeof insertIndex === 'number' && insertIndex >= 0 && insertIndex <= nextQuestions.length) {
+      nextQuestions.splice(insertIndex, 0, q);
+    } else {
+      nextQuestions.push(q);
+    }
     onUpdatePaper({
       ...activePaper,
       updatedAt: new Date().toISOString(),
-      questions: [...activePaper.questions, q],
+      questions: nextQuestions,
     });
     setFocusedQId(q.id);
     setCollapsedIds((prev) => {
@@ -2952,7 +2959,11 @@ export default function PaperEditorWorkspace({
               : 'Click any line to jump to its field · Double-click to edit right here'}
           </div>
           <div className="lg:sticky lg:top-20">
-            <ZoomablePaperFrame paper={activePaper} uiLang={uiLang}>
+            <ZoomablePaperFrame
+              paper={activePaper}
+              uiLang={uiLang}
+              pageCountOverride={previewPageCount}
+            >
               <PaperPreview
                 paper={activePaper}
                 schoolProfile={schoolProfile}
@@ -2966,7 +2977,9 @@ export default function PaperEditorWorkspace({
                 onInlineMoveQuestion={handleInlineMoveQuestion}
                 onInlineReorderQuestion={handleInlineReorderQuestion}
                 onInlineDeleteQuestion={deleteQuestion}
-                onInlineAddQuestion={addQuestion}
+                onInlineAddQuestion={(kind) => addQuestion(kind)}
+                onInlineInsertQuestionAt={(idx, kind) => addQuestion(kind, idx)}
+                onPageCountChange={setPreviewPageCount}
                 onOpenSetupWizard={onOpenSetupWizard}
               />
             </ZoomablePaperFrame>

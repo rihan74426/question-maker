@@ -42,6 +42,10 @@ interface ZoomablePaperFrameProps {
   uiLang: UILang;
   children: ReactNode;
   maxViewportHeightClass?: string;
+  /** Exact page count reported by PaperPreview's real pagination engine */
+  pageCountOverride?: number;
+  /** True when PaperPreview renders discrete physical page sheets (default: true) */
+  paginatedMode?: boolean;
 }
 
 export default function ZoomablePaperFrame({
@@ -49,6 +53,8 @@ export default function ZoomablePaperFrame({
   uiLang,
   children,
   maxViewportHeightClass = 'lg:max-h-[calc(100vh-10.5rem)]',
+  pageCountOverride,
+  paginatedMode = true,
 }: ZoomablePaperFrameProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -74,7 +80,6 @@ export default function ZoomablePaperFrame({
   const activeScale = mode === 'fit' ? fitScale : manualZoom;
   const percent = Math.round(activeScale * 100);
 
-  // Measure the main paper sheet height (excluding optional answer key page gap) for accurate page count
   useLayoutEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -101,15 +106,20 @@ export default function ZoomablePaperFrame({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [sheetMinHeightPx, paper, dims.widthMm]);
+  }, [sheetMinHeightPx, paper, dims.widthMm, pageCountOverride]);
 
-  // Estimate page breaks using exact sheet height (contentHeightPx includes optional answer key page)
   const extraPageTolerancePx = 14;
-  const estimatedPages = Math.max(
+  const fallbackPages = Math.max(
     1,
     Math.ceil((contentHeightPx - extraPageTolerancePx) / sheetMinHeightPx)
   );
+  const estimatedPages =
+    typeof pageCountOverride === 'number' && pageCountOverride >= 1
+      ? pageCountOverride
+      : fallbackPages;
+
   const pageBreakPositions = useMemo(() => {
+    if (paginatedMode) return [];
     const marks: number[] = [];
     if (estimatedPages <= 1) return marks;
     for (let p = 1; p < estimatedPages; p++) {
@@ -117,7 +127,7 @@ export default function ZoomablePaperFrame({
       if (y < contentHeightPx - 24) marks.push(y);
     }
     return marks;
-  }, [estimatedPages, sheetMinHeightPx, contentHeightPx]);
+  }, [paginatedMode, estimatedPages, sheetMinHeightPx, contentHeightPx]);
 
   const stepZoom = useCallback(
     (delta: number) => {
@@ -300,7 +310,7 @@ export default function ZoomablePaperFrame({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className={`qpm-zoom-viewport overflow-auto p-2 sm:p-3.5 ${maxViewportHeightClass}`}
+        className={`qpm-zoom-viewport overflow-auto p-2 sm:p-4 ${maxViewportHeightClass}`}
       >
         <div
           className="qpm-zoom-sizer mx-auto"
@@ -321,8 +331,8 @@ export default function ZoomablePaperFrame({
           >
             {children}
 
-            {/* Screen-only faint margin frame matching exact @page margin */}
-            {!cleanPrintView && !paper.settings.twoUpLandscape && (
+            {/* Screen-only faint margin frame for legacy non-paginated mode */}
+            {!paginatedMode && !cleanPrintView && !paper.settings.twoUpLandscape && (
               <div
                 aria-hidden="true"
                 className="no-print preview-margin-guide pointer-events-none absolute z-10"
@@ -335,8 +345,9 @@ export default function ZoomablePaperFrame({
               />
             )}
 
-            {/* Screen-only dashed page-break guides showing where each printed page splits */}
-            {!cleanPrintView &&
+            {/* Screen-only dashed page-break guides for legacy non-paginated mode */}
+            {!paginatedMode &&
+              !cleanPrintView &&
               pageBreakPositions.map((topPx, idx) => (
                 <div
                   key={idx}

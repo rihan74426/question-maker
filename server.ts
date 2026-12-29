@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { GoogleGenAI } from '@google/genai';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
@@ -68,8 +69,11 @@ app.use((req, res, next) => {
   express.json({ limit: '2mb' })(req, res, next);
 });
 
-// Confined server-side JSON store (.data/admin-store.json)
-const DATA_DIR = path.resolve(__dirname, '.data');
+// Confined server-side JSON store (.data/admin-store.json locally, /tmp/qpm-data on Vercel's read-only filesystem)
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const DATA_DIR = IS_VERCEL
+  ? path.join(os.tmpdir(), 'qpm-data')
+  : path.resolve(__dirname, '.data');
 const STORE_PATH = path.resolve(DATA_DIR, 'admin-store.json');
 const MAX_TICKETS = 500;
 
@@ -208,7 +212,7 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 }
 
 function isProdMode(): boolean {
-  if (process.env.NODE_ENV === 'production') return true;
+  if (IS_VERCEL || process.env.NODE_ENV === 'production') return true;
   if (process.env.NODE_ENV === 'development') return false;
   return fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'));
 }
@@ -1918,4 +1922,8 @@ async function start() {
   });
 }
 
-start();
+if (!IS_VERCEL) {
+  start();
+}
+
+export default app;

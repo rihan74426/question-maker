@@ -159,8 +159,19 @@
     margin: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
-    min-height: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
     padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .paper-page-stack {
+    gap: 0 !important;
+  }
+
+  .paper-sheet-paginated:not(:last-child) {
+    break-after: page !important;
+    page-break-after: always !important;
   }
 
   .paper-cols-2 {
@@ -511,8 +522,25 @@
   .clean-print-view .preview-drag-handle,
   .clean-print-view .preview-hover-bar,
   .clean-print-view .preview-margin-guide,
-  .clean-print-view .preview-page-break-guide {
+  .clean-print-view .preview-page-break-guide,
+  .clean-print-view .paper-insert-slot,
+  .clean-print-view .paper-break-indicator,
+  .clean-print-view .paper-page-footer-badge {
     display: none !important;
+  }
+  .paper-insert-slot {
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+  .paper-insert-slot:hover,
+  .paper-insert-slot:focus-within,
+  .paper-insert-slot[data-open="true"] {
+    opacity: 1;
+  }
+  .paper-page-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
   }
   html[data-theme="dark"] .preview-quick-bar {
     border-color: #9e3f4e !important;
@@ -594,7 +622,10 @@
   .preview-hover-bar,
   .preview-drag-handle,
   .preview-margin-guide,
-  .preview-page-break-guide {
+  .preview-page-break-guide,
+  .paper-insert-slot,
+  .paper-break-indicator,
+  .paper-page-footer-badge {
     display: none !important;
   }
 }

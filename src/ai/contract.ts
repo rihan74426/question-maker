@@ -612,10 +612,16 @@ export function validateGeneratedPaper(
           errors.push(`${label} (mcq): options must not contain duplicates.`);
         }
         const rawIdx = q.correctIndex ?? q.answerIndex;
-        const cIdx = Number(rawIdx);
-        // Never guess the answer key: an invalid index sends the paper back for repair
+        let cIdx = NaN;
+        if (typeof rawIdx === 'number' && Number.isInteger(rawIdx)) {
+          cIdx = rawIdx;
+        } else if (typeof rawIdx === 'string' && /^[0-3]$/.test(rawIdx.trim())) {
+          cIdx = Number(rawIdx.trim());
+        }
+        // Never guess or coerce a missing/invalid answer key: skip and send the paper back for repair
         if (!Number.isInteger(cIdx) || cIdx < 0 || cIdx > 3) {
           errors.push(`${label} (mcq): correctIndex must be an integer from 0 to 3.`);
+          return;
         }
         normalized.push({
           id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,

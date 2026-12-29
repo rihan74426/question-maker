@@ -555,6 +555,7 @@ export default function GuidedWorkspace({
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState<PreviewTarget | null>(null);
+  const [previewPageCount, setPreviewPageCount] = useState<number>(1);
   const importRef = useRef<HTMLInputElement>(null);
   const leftColumnRef = useRef<HTMLDivElement>(null);
 
@@ -985,7 +986,7 @@ export default function GuidedWorkspace({
     }, 60);
   };
 
-  const addSingleQuestion = (kind: QuestionKind) => {
+  const addSingleQuestion = (kind: QuestionKind, insertIndex?: number) => {
     const labels = getCQPartLabels(paperLang);
     const q: PaperQuestion =
       kind === 'section'
@@ -1111,10 +1112,16 @@ export default function GuidedWorkspace({
             lines: paperPurpose === 'write-on-sheet' ? 2 : 0,
           };
 
+    const nextQuestions = [...activePaper.questions];
+    if (typeof insertIndex === 'number' && insertIndex >= 0 && insertIndex <= nextQuestions.length) {
+      nextQuestions.splice(insertIndex, 0, q);
+    } else {
+      nextQuestions.push(q);
+    }
     onUpdatePaper({
       ...activePaper,
       updatedAt: new Date().toISOString(),
-      questions: [...activePaper.questions, q],
+      questions: nextQuestions,
     });
     focusNewlyAddedQuestion(q.id);
   };
@@ -2994,7 +3001,11 @@ export default function GuidedWorkspace({
               </button>
             </div>
           </div>
-          <ZoomablePaperFrame paper={activePaper} uiLang={uiLang}>
+          <ZoomablePaperFrame
+            paper={activePaper}
+            uiLang={uiLang}
+            pageCountOverride={previewPageCount}
+          >
             <PaperPreview
               paper={activePaper}
               schoolProfile={schoolProfile}
@@ -3008,7 +3019,9 @@ export default function GuidedWorkspace({
               onInlineMoveQuestion={handleInlineMoveQuestion}
               onInlineReorderQuestion={handleInlineReorderQuestion}
               onInlineDeleteQuestion={removeQuestion}
-              onInlineAddQuestion={addSingleQuestion}
+              onInlineAddQuestion={(kind) => addSingleQuestion(kind)}
+              onInlineInsertQuestionAt={(idx, kind) => addSingleQuestion(kind, idx)}
+              onPageCountChange={setPreviewPageCount}
               onOpenSetupWizard={onOpenSetupWizard}
             />
           </ZoomablePaperFrame>

@@ -121,6 +121,9 @@ export interface PaperQuestion {
   boxCount?: number;
   boxRows?: number;
   traceText?: string;
+  // Optional layout controls (Word-like breaks & text alignment)
+  breakBefore?: 'none' | 'column' | 'page';
+  align?: 'start' | 'center' | 'end';
   // Optional metadata for bank/AI
   topic?: string;
   source?: 'manual' | 'ai';
