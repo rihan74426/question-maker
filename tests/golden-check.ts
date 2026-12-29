@@ -17,6 +17,7 @@ import {
 } from '../src/data/patterns.ts';
 import { parseTeacherIntent } from '../src/ai/intent.ts';
 import { evaluatePaperQuality } from '../src/utils/quality.ts';
+import { calculatePaperMarksBreakdown } from '../src/utils/storage.ts';
 import { parsePaperJson } from '../src/export/html.ts';
 import {
   DEFAULT_TEXT_FALLBACK_MODELS,
@@ -172,16 +173,17 @@ import {
             text: 'يُرفع ___ و ___ دائما.',
             marks: 1,
           },
+          {
+            id: 'q_2',
+            type: 'fill',
+            text: 'يدل الفعل الماضي على حدث وقع في الزمن ___.',
+            marks: 1,
+          },
         ],
       },
       req.value
     );
-    assert.equal(badBlank.ok, true, 'Fill-in with extra blanks should normalize safely instead of discarding the paper');
-    assert.equal(
-      (badBlank.paper.questions[0].text.match(/___/g) ?? []).length,
-      1,
-      'Normalized fill-in must contain exactly one ___ blank'
-    );
+    assert.equal(badBlank.ok, false, 'Fill-in with extra blanks must be rejected instead of silently altered');
   }
 
   // Western digits when useLocal = false (Arabic default) vs Arabic-Indic when opted in
@@ -580,6 +582,225 @@ Here is the paper:
   const importedB = parsePaperJson(sampleJson);
   assert.notEqual(importedA.id, 'paper_old_duplicate', 'Imported paper must get a fresh ID');
   assert.notEqual(importedA.id, importedB.id, 'Repeated JSON imports must produce distinct IDs');
+}
+
+// 12. Phase 1 Audit Regression Suite
+{
+  // 12a. Requesting 5 MCQs and receiving 1 must FAIL
+  const fiveMcqReq = validateGenerateRequest({
+    subject: 'Science',
+    class: 'Class 6',
+    topic: 'Water',
+    language: 'en',
+    questionTypes: ['mcq'],
+    difficulty: 'standard',
+    counts: { mcq: 5, short: 0, fill: 0, cq: 0 },
+    marksPerQuestion: { mcq: 1, short: 2, fill: 1, cq: 10 },
+  });
+  assert.equal(fiveMcqReq.ok, true);
+  if (fiveMcqReq.ok) {
+    const oneReturned = validateGeneratedPaper(
+      {
+        language: 'en',
+        questions: [
+          { id: 'q_1', type: 'mcq', text: 'What is water formula?', options: ['H2O', 'CO2', 'NaCl', 'O2'], correctIndex: 0, marks: 1 },
+        ],
+      },
+      fiveMcqReq.value
+    );
+    assert.equal(oneReturned.ok, false, 'Receiving 1 MCQ when 5 were requested must fail');
+  }
+
+  // 12b. Requesting 1 MCQ (1 mark) and receiving 1 short (19 marks) must FAIL
+  const oneMcqReq = validateGenerateRequest({
+    subject: 'Science',
+    class: 'Class 6',
+    topic: 'Water',
+    language: 'en',
+    questionTypes: ['mcq'],
+    difficulty: 'standard',
+    counts: { mcq: 1, short: 0, fill: 0, cq: 0 },
+    marksPerQuestion: { mcq: 1, short: 2, fill: 1, cq: 10 },
+  });
+  assert.equal(oneMcqReq.ok, true);
+  if (oneMcqReq.ok) {
+    const wrongType = validateGeneratedPaper(
+      {
+        language: 'en',
+        questions: [{ id: 'q_1', type: 'short', text: 'What is water used for?', marks: 19 }],
+      },
+      oneMcqReq.value
+    );
+    assert.equal(wrongType.ok, false, 'Short question returned for MCQ request must fail');
+
+    const wrongMarks = validateGeneratedPaper(
+      {
+        language: 'en',
+        questions: [
+          { id: 'q_1', type: 'mcq', text: 'What is water?', options: ['Liquid', 'Gas', 'Metal', 'Rock'], correctIndex: 0, marks: 19 },
+        ],
+      },
+      oneMcqReq.value
+    );
+    assert.equal(wrongMarks.ok, false, 'Wrong MCQ marks (19 vs 1) must fail');
+
+    const wrongLang = validateGeneratedPaper(
+      {
+        language: 'en',
+        questions: [
+          { id: 'q_1', type: 'mcq', text: 'পানির রাসায়নিক সংকেত কোনটি?', options: ['H2O', 'CO2', 'NaCl', 'O2'], correctIndex: 0, marks: 1 },
+        ],
+      },
+      oneMcqReq.value
+    );
+    assert.equal(wrongLang.ok, false, 'Bangla question returned for English request must fail');
+
+    const placeholderOpts = validateGeneratedPaper(
+      {
+        language: 'en',
+        questions: [
+          { id: 'q_1', type: 'mcq', text: 'What is water?', options: ['Option A', 'Option B', 'Option C', 'Option D'], correctIndex: 0, marks: 1 },
+        ],
+      },
+      oneMcqReq.value
+    );
+    assert.equal(placeholderOpts.ok, false, 'Placeholder MCQ options must fail validation');
+
+    const legitSingleLetters = validateGeneratedPaper(
+      {
+        language: 'en',
+        questions: [
+          { id: 'q_1', type: 'mcq', text: 'Which letter is the first vowel?', options: ['A', 'B', 'C', 'D'], correctIndex: 0, marks: 1 },
+        ],
+      },
+      oneMcqReq.value
+    );
+    assert.equal(legitSingleLetters.ok, true, 'Legitimate single-letter options A/B/C/D must remain valid');
+  }
+
+  // 12c. Fill-in-the-blank without blank marker must FAIL (never auto-append ___)
+  const fillReq = validateGenerateRequest({
+    subject: 'Science',
+    class: 'Class 6',
+    topic: 'Water',
+    language: 'en',
+    questionTypes: ['fill'],
+    difficulty: 'standard',
+    counts: { mcq: 0, short: 0, fill: 1, cq: 0 },
+    marksPerQuestion: { mcq: 1, short: 2, fill: 1, cq: 10 },
+  });
+  assert.equal(fillReq.ok, true);
+  if (fillReq.ok) {
+    const noBlank = validateGeneratedPaper(
+      {
+        language: 'en',
+        questions: [{ id: 'q_1', type: 'fill', text: 'What is water?', marks: 1 }],
+      },
+      fillReq.value
+    );
+    assert.equal(noBlank.ok, false, 'Fill-in without blank marker must be rejected, not mutated');
+  }
+
+  // 12d. 5-mark Math CQ prompt & conversion must NOT expand to 10 marks
+  const mathCq5Req = validateGenerateRequest({
+    subject: 'Mathematics',
+    class: 'Class 8',
+    topic: 'Algebra',
+    language: 'en',
+    questionTypes: ['cq'],
+    difficulty: 'standard',
+    counts: { mcq: 0, short: 0, fill: 0, cq: 1 },
+    marksPerQuestion: { mcq: 1, short: 2, fill: 1, cq: 5 },
+  });
+  assert.equal(mathCq5Req.ok, true);
+  if (mathCq5Req.ok) {
+    const p5 = buildGeneratePrompts(mathCq5Req.value);
+    assert.equal(p5.user.includes('total 5 marks'), true, '5-mark CQ prompt must specify total 5 marks');
+    assert.equal(p5.user.includes('total 10 marks'), false, '5-mark CQ prompt must not contradict itself with 10 marks');
+  }
+  const cq5Converted = contractQuestionToPaperQuestion(
+    {
+      id: 'cq_5',
+      type: 'cq',
+      text: 'A square has side 4m. (a) Find perimeter. [2] (b) Find area. [4] (c) Find diagonal. [4]',
+      marks: 5,
+    },
+    'en',
+    'question-paper',
+    'Mathematics'
+  );
+  assert.equal(cq5Converted.marks, 5, '5-mark CQ must stay 5 marks after conversion');
+  assert.equal(
+    (cq5Converted.parts ?? []).reduce((s, p) => s + p.marks, 0),
+    5,
+    'Rescaled CQ sub-part marks must sum exactly to 5'
+  );
+
+  // 12e. Bangla intent parsing regressions
+  const bnClass6 = parseTeacherIntent('৬ষ্ঠ শ্রেণি · গণিত · ভগ্নাংশ ও শতকরা', 'bn');
+  assert.equal(bnClass6.className, '৬ষ্ঠ শ্রেণি', 'Bangla Class 6 must be detected after digit normalization');
+  assert.equal(bnClass6.subject, 'গণিত');
+  assert.equal(bnClass6.topic, 'ভগ্নাংশ ও শতকরা');
+  assert.equal(bnClass6.paperLang, 'bn');
+
+  const countIntent = parseTeacherIntent('Class 6 math 5 MCQ 2 CQ', 'en');
+  assert.equal(countIntent.className, 'Class 6');
+  assert.equal(countIntent.counts?.mcq, 5, 'Per-type MCQ count must be parsed');
+  assert.equal(countIntent.counts?.cq, 2, 'Per-type CQ count must be parsed');
+
+  const durIntent = parseTeacherIntent('বাংলা ৩ ঘণ্টা ৩০ মিনিট', 'bn');
+  assert.equal(durIntent.duration, '3 ঘণ্টা 30 মিনিট', 'Combined hour + minute duration must preserve minutes');
+
+  const langPref = parseTeacherIntent('Math fractions, with Bangla preferred', 'en');
+  assert.equal(langPref.paperLang, 'bn', 'Explicit Bangla language preference must override Latin script');
+
+  // 12f. Quality checker must catch empty MCQ options and empty CQ sub-questions
+  const badPaper = {
+    ...createSamplePaper(),
+    fullMarks: 11,
+    questions: [
+      {
+        id: 'm1',
+        kind: 'mcq' as const,
+        text: 'Pick the prime number',
+        options: ['7', '', '', ''],
+        answerIndex: 0,
+        marks: 1,
+      },
+      {
+        id: 'c1',
+        kind: 'cq' as const,
+        text: 'Read carefully and answer:',
+        marks: 10,
+        parts: [
+          { id: 'p1', label: 'ক', text: 'Question one', marks: 4 },
+          { id: 'p2', label: 'খ', text: '', marks: 6 },
+        ],
+      },
+    ],
+  };
+  const badReport = evaluatePaperQuality(badPaper);
+  assert.equal(badReport.allPassed, false, 'Paper with empty MCQ options and empty CQ part must not pass');
+  assert.equal(badReport.incompleteOptionCount, 1);
+  assert.equal(badReport.incompletePartCount, 1);
+
+  // 12g. Optional-question section marks rules ("Answer any 2 of 3")
+  const optionalPaper = {
+    ...createSamplePaper(),
+    fullMarks: 20,
+    questions: [
+      { id: 'sec1', kind: 'section' as const, text: 'Answer any 2 of 3', marks: 0, requiredCount: 2 },
+      { id: 'q1', kind: 'short' as const, text: 'Question A?', marks: 10 },
+      { id: 'q2', kind: 'short' as const, text: 'Question B?', marks: 10 },
+      { id: 'q3', kind: 'short' as const, text: 'Question C?', marks: 10 },
+    ],
+  };
+  const breakdown = calculatePaperMarksBreakdown(optionalPaper);
+  assert.equal(breakdown.hasOptionalRules, true);
+  assert.equal(breakdown.totalAvailableMarks, 30, 'Total available marks must be 30');
+  assert.equal(breakdown.maxObtainableMarks, 20, 'Maximum obtainable marks must be 20');
+  const optReport = evaluatePaperQuality(optionalPaper);
+  assert.equal(optReport.allPassed, true, 'Balanced optional-question paper must pass marks check');
 }
 
 console.log('ALL_GOLDEN_CHECKS_PASSED');

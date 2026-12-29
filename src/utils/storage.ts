@@ -35,11 +35,25 @@ function readJSON<T>(key: string, fallback: T): T {
   }
 }
 
-function writeJSON<T>(key: string, value: T): void {
+export interface StorageWriteResult {
+  ok: boolean;
+  error?: string;
+}
+
+function writeJSON<T>(key: string, value: T): StorageWriteResult {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota errors
+    return { ok: true };
+  } catch (err) {
+    const isQuota =
+      (err && typeof err === 'object' && 'name' in err && String((err as { name?: unknown }).name) === 'QuotaExceededError') ||
+      /quota/i.test(err instanceof Error ? err.message : '');
+    return {
+      ok: false,
+      error: isQuota
+        ? 'Browser storage is full. Export a backup JSON and remove old papers to free space.'
+        : 'Could not save to browser storage.',
+    };
   }
 }
 
@@ -51,8 +65,12 @@ export function loadPapers(): QuestionPaper[] {
   return list;
 }
 
+export function savePapersResult(papers: QuestionPaper[]): StorageWriteResult {
+  return writeJSON(KEYS.papers, papers);
+}
+
 export function savePapers(papers: QuestionPaper[]): void {
-  writeJSON(KEYS.papers, papers);
+  savePapersResult(papers);
 }
 
 export function loadActivePaperId(papers: QuestionPaper[]): string {
@@ -227,8 +245,12 @@ export function loadCustomPatterns(): PaperPattern[] {
   return Array.isArray(list) ? list : [];
 }
 
+export function saveCustomPatternsResult(patterns: PaperPattern[]): StorageWriteResult {
+  return writeJSON(KEYS.customPatterns, patterns);
+}
+
 export function saveCustomPatterns(patterns: PaperPattern[]): void {
-  writeJSON(KEYS.customPatterns, patterns);
+  saveCustomPatternsResult(patterns);
 }
 
 export function loadBank(): BankQuestion[] {
@@ -236,8 +258,30 @@ export function loadBank(): BankQuestion[] {
   return Array.isArray(list) ? list : [];
 }
 
+export function saveBankResult(items: BankQuestion[]): StorageWriteResult {
+  return writeJSON(KEYS.bank, items);
+}
+
 export function saveBank(items: BankQuestion[]): void {
-  writeJSON(KEYS.bank, items);
+  saveBankResult(items);
+}
+
+export function exportAllBackupJson(payload: {
+  papers: QuestionPaper[];
+  bank: BankQuestion[];
+  customPatterns: PaperPattern[];
+  schoolProfile: SchoolProfile;
+}): string {
+  return JSON.stringify(
+    {
+      format: 'question-maker-backup',
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      ...payload,
+    },
+    null,
+    2
+  );
 }
 
 export function loadTourDone(): boolean {
@@ -264,8 +308,87 @@ export function calculateQuestionMarks(q: PaperQuestion): number {
   return Number(q.marks) || 0;
 }
 
+export interface SectionMarksBreakdown {
+  sectionId: string;
+  title: string;
+  suppliedCount: number;
+  requiredCount?: number;
+  availableMarks: number;
+  obtainableMarks: number;
+}
+
+export interface PaperMarksBreakdown {
+  totalAvailableMarks: number;
+  maxObtainableMarks: number;
+  hasOptionalRules: boolean;
+  sections: SectionMarksBreakdown[];
+}
+
+export function calculatePaperMarksBreakdown(paper: QuestionPaper): PaperMarksBreakdown {
+  const sections: SectionMarksBreakdown[] = [];
+  let currentId = '__root__';
+  let currentTitle = '';
+  let currentRequired: number | undefined;
+  let currentQuestionMarks: number[] = [];
+
+  const flush = () => {
+    if (currentQuestionMarks.length === 0 && !currentRequired) return;
+    const availableMarks = currentQuestionMarks.reduce((s, m) => s + m, 0);
+    const hasRule =
+      typeof currentRequired === 'number' &&
+      Number.isInteger(currentRequired) &&
+      currentRequired > 0 &&
+      currentRequired < currentQuestionMarks.length;
+    const sorted = [...currentQuestionMarks].sort((a, b) => b - a);
+    const obtainableMarks = hasRule
+      ? sorted.slice(0, currentRequired).reduce((s, m) => s + m, 0)
+      : availableMarks;
+    sections.push({
+      sectionId: currentId,
+      title: currentTitle,
+      suppliedCount: currentQuestionMarks.length,
+      requiredCount: currentRequired,
+      availableMarks,
+      obtainableMarks,
+    });
+  };
+
+  for (const q of paper.questions) {
+    if (q.kind === 'section') {
+      flush();
+      currentId = q.id;
+      currentTitle = q.text || '';
+      currentRequired =
+        typeof q.requiredCount === 'number' && Number.isInteger(q.requiredCount) && q.requiredCount > 0
+          ? q.requiredCount
+          : undefined;
+      currentQuestionMarks = [];
+      continue;
+    }
+    if (q.kind === 'passage') continue;
+    currentQuestionMarks.push(calculateQuestionMarks(q));
+  }
+  flush();
+
+  const totalAvailableMarks = sections.reduce((s, sec) => s + sec.availableMarks, 0);
+  const maxObtainableMarks = sections.reduce((s, sec) => s + sec.obtainableMarks, 0);
+  const hasOptionalRules = sections.some(
+    (sec) =>
+      typeof sec.requiredCount === 'number' &&
+      sec.requiredCount > 0 &&
+      sec.requiredCount < sec.suppliedCount
+  );
+
+  return {
+    totalAvailableMarks,
+    maxObtainableMarks,
+    hasOptionalRules,
+    sections,
+  };
+}
+
 export function calculatePaperTotalMarks(paper: QuestionPaper): number {
-  return paper.questions.reduce((sum, q) => sum + calculateQuestionMarks(q), 0);
+  return calculatePaperMarksBreakdown(paper).maxObtainableMarks;
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {

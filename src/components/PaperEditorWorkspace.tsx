@@ -4,7 +4,6 @@ import {
   ArrowUp,
   BookmarkPlus,
   BookOpen,
-  Check,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -68,6 +67,8 @@ import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/
 import { DRAWING_SHAPE_OPTIONS } from './DrawingShape';
 import PaperPreview from './PaperPreview';
 import ZoomablePaperFrame from './ZoomablePaperFrame';
+import SaveStatusBadge from './SaveStatusBadge';
+import { SaveStatus } from '../utils/idb';
 import QuestionTemplatePicker from './QuestionTemplatePicker';
 import QuestionAIActions from './QuestionAIActions';
 
@@ -196,6 +197,9 @@ interface PaperEditorWorkspaceProps {
   onSaveQuestionToBank: (q: PaperQuestion) => void;
   onSwitchToGuided?: () => void;
   onOpenSetupWizard?: () => void;
+  saveStatus?: SaveStatus;
+  onRetrySave?: () => void;
+  onExportBackup?: () => void;
 }
 
 export default function PaperEditorWorkspace({
@@ -227,6 +231,9 @@ export default function PaperEditorWorkspace({
   onSaveQuestionToBank,
   onSwitchToGuided,
   onOpenSetupWizard,
+  saveStatus,
+  onRetrySave,
+  onExportBackup,
 }: PaperEditorWorkspaceProps) {
   const s = STRINGS[uiLang];
   const [paneMode, setPaneMode] = useState<'split' | 'edit' | 'preview'>('split');
@@ -928,10 +935,13 @@ export default function PaperEditorWorkspace({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="hidden items-center gap-1 px-1.5 text-[11px] font-medium text-[#0F5E4D] sm:inline-flex">
-            <Check className="h-3 w-3" />
-            {uiLang === 'bn' ? 'অটো-সেভড' : uiLang === 'ar' ? 'حفظ تلقائي' : 'Auto-saved'}
-          </span>
+          <SaveStatusBadge
+            uiLang={uiLang}
+            status={saveStatus}
+            onRetry={onRetrySave}
+            onExportBackup={onExportBackup}
+            className="hidden px-1.5 sm:inline-flex"
+          />
           {/* Mobile Edit / Preview toggle */}
           <div className="flex items-center gap-0.5 rounded-lg bg-[#EEF1F5] p-0.5 lg:hidden">
             {(['edit', 'preview'] as const).map((m) => {
@@ -1854,26 +1864,42 @@ export default function PaperEditorWorkspace({
             {activePaper.questions.length > 0 &&
               (() => {
                 const report = evaluatePaperQuality(activePaper);
-                const lbl = (id: string) =>
-                  id === 'count'
-                    ? uiLang === 'bn'
-                      ? 'প্রশ্ন'
-                      : 'Items'
-                    : id === 'marks'
-                    ? uiLang === 'bn'
-                      ? 'নম্বর'
-                      : 'Marks'
-                    : id === 'duplicates'
-                    ? uiLang === 'bn'
-                      ? 'পুনরাবৃত্তি'
-                      : 'Dupes'
-                    : id === 'answers'
-                    ? uiLang === 'bn'
-                      ? 'উত্তরহীন MCQ'
-                      : 'No Key'
-                    : uiLang === 'bn'
-                    ? 'ফাঁকা'
-                    : 'Blank';
+                const lbl = (id: (typeof report.items)[number]['id']) => {
+                  if (uiLang === 'bn') {
+                    if (id === 'count') return 'প্রশ্ন';
+                    if (id === 'marks') return 'নম্বর';
+                    if (id === 'duplicates') return 'পুনরাবৃত্তি';
+                    if (id === 'answers') return 'উত্তরহীন MCQ';
+                    if (id === 'incompleteOptions') return 'অপূর্ণ অপশন';
+                    if (id === 'incompleteParts') return 'অপূর্ণ CQ';
+                    if (id === 'missingBlanks') return 'শূন্যস্থান নেই';
+                    if (id === 'malformedTables') return 'টেবিল ত্রুটি';
+                    if (id === 'optionalRules') return 'বিকল্প নিয়ম';
+                    return 'ফাঁকা';
+                  }
+                  if (uiLang === 'ar') {
+                    if (id === 'count') return 'الأسئلة';
+                    if (id === 'marks') return 'الدرجات';
+                    if (id === 'duplicates') return 'مكرر';
+                    if (id === 'answers') return 'بدون إجابة';
+                    if (id === 'incompleteOptions') return 'خيارات ناقصة';
+                    if (id === 'incompleteParts') return 'أجزاء CQ ناقصة';
+                    if (id === 'missingBlanks') return 'بدون فراغ';
+                    if (id === 'malformedTables') return 'خطأ جدول';
+                    if (id === 'optionalRules') return 'قاعدة اختيار';
+                    return 'فارغ';
+                  }
+                  if (id === 'count') return 'Items';
+                  if (id === 'marks') return 'Marks';
+                  if (id === 'duplicates') return 'Dupes';
+                  if (id === 'answers') return 'No Key';
+                  if (id === 'incompleteOptions') return 'Bad options';
+                  if (id === 'incompleteParts') return 'CQ parts';
+                  if (id === 'missingBlanks') return 'No blank';
+                  if (id === 'malformedTables') return 'Table rows';
+                  if (id === 'optionalRules') return 'Choice rule';
+                  return 'Blank';
+                };
                 return (
                   <div
                     className={`rounded-lg border px-3 py-2 text-[11px] ${
@@ -1902,6 +1928,16 @@ export default function PaperEditorWorkspace({
                         </span>
                       ))}
                     </div>
+                    {report.issues.length > 0 && (
+                      <ul className="mt-1.5 space-y-0.5 border-t border-[#D97706]/20 pt-1 text-[10.5px] text-[#92400E]">
+                        {report.issues.slice(0, 4).map((iss, i) => (
+                          <li key={`${iss.checkId}-${i}`}>· {iss.message}</li>
+                        ))}
+                        {report.issues.length > 4 && (
+                          <li className="text-[#64748B]">+ {report.issues.length - 4} more issue(s)</li>
+                        )}
+                      </ul>
+                    )}
                   </div>
                 );
               })()}

@@ -79,6 +79,8 @@ import { evaluatePaperQuality } from '../utils/quality';
 import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/html';
 import PaperPreview from './PaperPreview';
 import ZoomablePaperFrame from './ZoomablePaperFrame';
+import SaveStatusBadge from './SaveStatusBadge';
+import { SaveStatus } from '../utils/idb';
 import QuestionAIActions from './QuestionAIActions';
 
 interface SpeechRecognitionEventLike {
@@ -168,8 +170,12 @@ interface GuidedWorkspaceProps {
     selectedTypes: ContractQuestionType[];
     counts: Record<ContractQuestionType, number>;
     marksPerQ: Record<ContractQuestionType, number>;
+    topic?: string;
     goToAI?: boolean;
   } | null;
+  saveStatus?: SaveStatus;
+  onRetrySave?: () => void;
+  onExportBackup?: () => void;
 }
 
 const COPY = {
@@ -479,6 +485,9 @@ export default function GuidedWorkspace({
   onInsertAIQuestions,
   onOpenSetupWizard,
   fundamentalsSeed,
+  saveStatus,
+  onRetrySave,
+  onExportBackup,
 }: GuidedWorkspaceProps) {
   const t = COPY[uiLang];
   const paperLang = activePaper.settings.paperLang;
@@ -518,6 +527,9 @@ export default function GuidedWorkspace({
     );
     setCounts({ ...fundamentalsSeed.counts });
     setMarksPerQ({ ...fundamentalsSeed.marksPerQ });
+    if (fundamentalsSeed.topic) {
+      setTopic(fundamentalsSeed.topic);
+    }
     if (fundamentalsSeed.goToAI) {
       setOpenBlock('ai');
       setMobilePane('build');
@@ -1369,10 +1381,12 @@ export default function GuidedWorkspace({
           </div>
 
           <div className="hidden items-center gap-3 text-xs text-[#5B6575] lg:flex">
-            <span className="inline-flex items-center gap-1 text-[11px] text-[#0F5E4D]">
-              <Check className="h-3 w-3" />
-              {uiLang === 'bn' ? 'অটো-সেভড' : uiLang === 'ar' ? 'حفظ تلقائي' : 'Auto-saved'}
-            </span>
+            <SaveStatusBadge
+              uiLang={uiLang}
+              status={saveStatus}
+              onRetry={onRetrySave}
+              onExportBackup={onExportBackup}
+            />
             <span className="font-mono tabular-nums">
               {t.totalMarks}: <strong className="text-[#17202A]">{toLocalDigits(totalMarks, paperLang, useLocal)}</strong>
               {activePaper.fullMarks > 0 && ` / ${toLocalDigits(activePaper.fullMarks, paperLang, useLocal)}`}
@@ -2172,6 +2186,11 @@ export default function GuidedWorkspace({
                       if (id === 'marks') return 'নম্বর';
                       if (id === 'duplicates') return 'ডুপ্লিকেট';
                       if (id === 'answers') return 'উত্তরহীন MCQ';
+                      if (id === 'incompleteOptions') return 'অপূর্ণ অপশন';
+                      if (id === 'incompleteParts') return 'অপূর্ণ CQ';
+                      if (id === 'missingBlanks') return 'শূন্যস্থান নেই';
+                      if (id === 'malformedTables') return 'টেবিল ত্রুটি';
+                      if (id === 'optionalRules') return 'বিকল্প নিয়ম';
                       return 'ফাঁকা প্রশ্ন';
                     }
                     if (uiLang === 'ar') {
@@ -2179,12 +2198,22 @@ export default function GuidedWorkspace({
                       if (id === 'marks') return 'الدرجات';
                       if (id === 'duplicates') return 'مكرر';
                       if (id === 'answers') return 'بدون إجابة';
+                      if (id === 'incompleteOptions') return 'خيارات ناقصة';
+                      if (id === 'incompleteParts') return 'أجزاء CQ ناقصة';
+                      if (id === 'missingBlanks') return 'بدون فراغ';
+                      if (id === 'malformedTables') return 'خطأ جدول';
+                      if (id === 'optionalRules') return 'قاعدة اختيار';
                       return 'نص فارغ';
                     }
                     if (id === 'count') return 'Questions';
                     if (id === 'marks') return 'Marks';
                     if (id === 'duplicates') return 'Duplicates';
                     if (id === 'answers') return 'Missing key';
+                    if (id === 'incompleteOptions') return 'Bad options';
+                    if (id === 'incompleteParts') return 'CQ parts';
+                    if (id === 'missingBlanks') return 'Missing blank';
+                    if (id === 'malformedTables') return 'Table rows';
+                    if (id === 'optionalRules') return 'Choice rule';
                     return 'Blank';
                   };
                   return (
@@ -2209,6 +2238,16 @@ export default function GuidedWorkspace({
                           </span>
                         ))}
                       </div>
+                      {qr.issues.length > 0 && (
+                        <ul className="mt-2 space-y-0.5 border-t border-[#E5E9F0] pt-1.5 text-[11px] text-[#92400E]">
+                          {qr.issues.slice(0, 4).map((iss, i) => (
+                            <li key={`${iss.checkId}-${i}`}>· {iss.message}</li>
+                          ))}
+                          {qr.issues.length > 4 && (
+                            <li className="text-[#64748B]">+ {qr.issues.length - 4} more issue(s)</li>
+                          )}
+                        </ul>
+                      )}
                       <p className="mt-1 text-[11px] text-[#64748B]">
                         {uiLang === 'bn'
                           ? 'স্বয়ংক্রিয় গঠনগত যাচাই — প্রিন্টের আগে নিজে প্রশ্ন ও উত্তর মিলিয়ে নিন।'

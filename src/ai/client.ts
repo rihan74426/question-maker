@@ -175,17 +175,38 @@ export function contractQuestionToPaperQuestion(
   }
 
   if (cq.type === 'cq') {
-    const parsedSubparts = parseEmbeddedCqParts(cq.text, Math.max(2, cq.marks), lang, subject);
+    const requestedTotal = Math.max(1, Math.round(cq.marks));
+    const parsedSubparts = parseEmbeddedCqParts(cq.text, requestedTotal, lang, subject);
     if (parsedSubparts) {
+      const partSum = parsedSubparts.parts.reduce((sum, p) => sum + p.marks, 0);
+      let finalParts = parsedSubparts.parts;
+      if (partSum !== requestedTotal && finalParts.length > 0) {
+        const isMath = /(গণিত|math|geometry|algebra|জ্যামিতি|বীজগণিত|الرياضيات|حساب)/i.test(subject);
+        const rescaledWeights =
+          requestedTotal >= finalParts.length
+            ? allocateCqWeights(requestedTotal, finalParts.length, isMath)
+            : finalParts.map((_, i) => (i === 0 ? requestedTotal : 0));
+        finalParts = finalParts.map((p, idx) => ({
+          ...p,
+          marks: rescaledWeights[idx] ?? 0,
+        }));
+        const diff = requestedTotal - finalParts.reduce((s, p) => s + p.marks, 0);
+        if (diff !== 0) {
+          finalParts[finalParts.length - 1] = {
+            ...finalParts[finalParts.length - 1],
+            marks: Math.max(0, finalParts[finalParts.length - 1].marks + diff),
+          };
+        }
+      }
       return {
         ...base,
         text: parsedSubparts.stem || cq.text,
-        parts: parsedSubparts.parts,
-        marks: parsedSubparts.parts.reduce((sum, p) => sum + p.marks, 0),
+        parts: finalParts,
+        marks: requestedTotal,
       };
     }
     const labels = getCQPartLabels(lang);
-    const total = Math.max(2, cq.marks);
+    const total = Math.max(2, requestedTotal);
     const isMath = /(গণিত|math|geometry|algebra|জ্যামিতি|বীজগণিত|الرياضيات|حساب)/i.test(subject);
     const partCount = total >= 10 ? (isMath ? 3 : 4) : total >= 4 ? 2 : 1;
     const weights = allocateCqWeights(total, partCount, isMath);

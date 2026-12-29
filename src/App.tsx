@@ -24,6 +24,8 @@ import { parseTeacherIntent } from './ai/intent';
 import { createId } from './utils/numbering';
 import {
   WorkspaceMode,
+  downloadBlob,
+  exportAllBackupJson,
   loadAISettings,
   loadActivePaperId,
   loadBank,
@@ -34,11 +36,12 @@ import {
   loadUILang,
   loadWordFonts,
   loadWorkspaceMode,
+  safeFilename,
   saveAISettings,
   saveActivePaperId,
-  saveBank,
-  saveCustomPatterns,
-  savePapers,
+  saveBankResult,
+  saveCustomPatternsResult,
+  savePapersResult,
   saveSchoolProfile,
   saveTheme,
   saveTourDone,
@@ -46,6 +49,11 @@ import {
   saveWordFonts,
   saveWorkspaceMode,
 } from './utils/storage';
+import {
+  SaveStatus,
+  hydrateDocStore,
+  persistDocStoreKey,
+} from './utils/idb';
 import { BuiltInAIStatus, fetchBuiltInAIStatus } from './ai/client';
 import LandingPage from './components/LandingPage';
 import GuidedWorkspace from './components/GuidedWorkspace';
@@ -94,8 +102,15 @@ export default function App() {
     selectedTypes: ContractQuestionType[];
     counts: Record<ContractQuestionType, number>;
     marksPerQ: Record<ContractQuestionType, number>;
+    topic?: string;
     goToAI?: boolean;
   } | null>(null);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>({
+    state: 'idle',
+    backend: 'localStorage',
+  });
+  const hydratedRef = useRef(false);
+  const saveSeqRef = useRef(0);
   const [aiWarnings, setAIWarnings] = useState<string[]>([]);
   const [settingsTab, setSettingsTab] = useState<'ai' | 'school' | 'fonts' | 'lang' | 'admin'>('ai');
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => loadWorkspaceMode());
@@ -120,7 +135,73 @@ export default function App() {
     [allPatterns, activePaper?.patternId]
   );
 
-  useEffect(() => savePapers(papers), [papers]);
+  // One-time IndexedDB hydration + safe migration from legacy localStorage
+  useEffect(() => {
+    let active = true;
+    hydrateDocStore({
+      papers,
+      bank,
+      customPatterns,
+    }).then((result) => {
+      if (!active) return;
+      if (result.papers && result.papers.length > 0) {
+        setPapers(result.papers);
+        setActivePaperId((prev) =>
+          prev && result.papers!.some((p) => p.id === prev) ? prev : result.papers![0].id
+        );
+      }
+      if (result.bank) setBank(result.bank);
+      if (result.customPatterns) setCustomPatterns(result.customPatterns);
+      hydratedRef.current = true;
+      if (result.error) {
+        setSaveStatus({
+          state: 'error',
+          backend: result.backend,
+          error: result.error,
+        });
+      } else {
+        setSaveStatus({
+          state: 'saved',
+          lastSavedAt: Date.now(),
+          backend: result.backend,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const persistKey = (
+    key: 'papers' | 'bank' | 'customPatterns',
+    value: unknown,
+    fallback: (v: unknown) => { ok: boolean; error?: string }
+  ) => {
+    const seq = ++saveSeqRef.current;
+    setSaveStatus((prev) => ({ ...prev, state: 'saving', error: undefined }));
+    persistDocStoreKey(key, value, fallback).then((res) => {
+      if (seq !== saveSeqRef.current && res.ok) return;
+      if (res.ok) {
+        setSaveStatus({
+          state: 'saved',
+          lastSavedAt: Date.now(),
+          backend: res.backend,
+        });
+      } else {
+        setSaveStatus({
+          state: 'error',
+          backend: res.backend,
+          error: res.error || 'Could not save to browser storage.',
+        });
+      }
+    });
+  };
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    persistKey('papers', papers, (v) => savePapersResult(v as QuestionPaper[]));
+  }, [papers]);
   useEffect(() => {
     if (activePaperId) saveActivePaperId(activePaperId);
   }, [activePaperId]);
@@ -143,9 +224,52 @@ export default function App() {
       meta.setAttribute('content', theme === 'dark' ? '#181012' : '#0F5E4D');
     }
   }, [theme]);
-  useEffect(() => saveCustomPatterns(customPatterns), [customPatterns]);
-  useEffect(() => saveBank(bank), [bank]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    persistKey('customPatterns', customPatterns, (v) => saveCustomPatternsResult(v as PaperPattern[]));
+  }, [customPatterns]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    persistKey('bank', bank, (v) => saveBankResult(v as BankQuestion[]));
+  }, [bank]);
   useEffect(() => saveWorkspaceMode(workspaceMode), [workspaceMode]);
+
+  const handleRetrySave = () => {
+    setSaveStatus((prev) => ({ ...prev, state: 'saving', error: undefined }));
+    Promise.all([
+      persistDocStoreKey('papers', papers, savePapersResult),
+      persistDocStoreKey('bank', bank, saveBankResult),
+      persistDocStoreKey('customPatterns', customPatterns, saveCustomPatternsResult),
+    ]).then((results) => {
+      const failed = results.find((r) => !r.ok);
+      if (failed) {
+        setSaveStatus({
+          state: 'error',
+          backend: failed.backend,
+          error: failed.error || 'Could not save to browser storage.',
+        });
+      } else {
+        setSaveStatus({
+          state: 'saved',
+          lastSavedAt: Date.now(),
+          backend: results[0].backend,
+        });
+      }
+    });
+  };
+
+  const handleExportFullBackup = () => {
+    const json = exportAllBackupJson({
+      papers,
+      bank,
+      customPatterns,
+      schoolProfile,
+    });
+    downloadBlob(
+      new Blob([json], { type: 'application/json;charset=utf-8' }),
+      safeFilename(`question-maker-backup-${new Date().toISOString().slice(0, 10)}`, 'json')
+    );
+  };
   useEffect(() => {
     let active = true;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -383,23 +507,39 @@ export default function App() {
     setFuture([]);
     setAIWarnings([]);
 
-    if (parsed.suggestedTypes.length > 0) {
+    if (parsed.suggestedTypes.length > 0 || parsed.topic) {
+      const mergedCounts: Record<ContractQuestionType, number> = {
+        mcq: parsed.counts?.mcq ?? 10,
+        short: parsed.counts?.short ?? 5,
+        fill: parsed.counts?.fill ?? 5,
+        cq: parsed.counts?.cq ?? 2,
+      };
       setFundamentalsSeed({
         nonce: Date.now(),
-        selectedTypes: parsed.suggestedTypes,
-        counts: { mcq: 10, short: 5, fill: 5, cq: 2 },
+        selectedTypes: parsed.suggestedTypes.length > 0 ? parsed.suggestedTypes : ['mcq', 'short'],
+        counts: mergedCounts,
         marksPerQ: { mcq: 1, short: 2, fill: 1, cq: 10 },
+        topic: parsed.topic,
         goToAI: false,
       });
     }
 
     if (parsed.matchedAnything) {
+      const typesSummary = parsed.suggestedTypes.length > 0
+        ? parsed.suggestedTypes
+            .map((tp) => {
+              const cnt = parsed.counts?.[tp];
+              return cnt ? `${cnt} ${tp.toUpperCase()}` : tp.toUpperCase();
+            })
+            .join(' + ')
+        : undefined;
       const summaryParts = [
         parsed.className,
         parsed.subject,
+        parsed.topic,
         parsed.fullMarks ? `${parsed.fullMarks} marks` : undefined,
         parsed.duration,
-        parsed.suggestedTypes.length > 0 ? parsed.suggestedTypes.map((tp) => tp.toUpperCase()).join(' + ') : undefined,
+        typesSummary,
       ].filter(Boolean);
       setUnderstoodSummary(summaryParts.join(' · '));
     } else {
@@ -706,6 +846,9 @@ export default function App() {
             onInsertAIQuestions={handleInsertAIQuestions}
             onOpenSetupWizard={() => setWizardOpen(true)}
             fundamentalsSeed={fundamentalsSeed}
+            saveStatus={saveStatus}
+            onRetrySave={handleRetrySave}
+            onExportBackup={handleExportFullBackup}
           />
         )}
 
@@ -753,6 +896,9 @@ export default function App() {
             onSaveQuestionToBank={handleSaveQuestionToBank}
             onSwitchToGuided={() => setWorkspaceMode('guided')}
             onOpenSetupWizard={() => setWizardOpen(true)}
+            saveStatus={saveStatus}
+            onRetrySave={handleRetrySave}
+            onExportBackup={handleExportFullBackup}
           />
         )}
 

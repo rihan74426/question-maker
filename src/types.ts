@@ -83,6 +83,8 @@ export interface PaperQuestion {
   choiceNote?: string;
   // Section fields
   subtitle?: string;
+  requiredCount?: number; // e.g., answer any 5 of 7 supplied questions in this section
+  compulsoryCount?: number; // optional compulsory question count within the section
   // MCQ fields
   stem?: string;
   statements?: string[]; // For i), ii), iii) multi-statement MCQs

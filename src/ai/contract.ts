@@ -295,15 +295,41 @@ export function buildGeneratePrompts(req: GeneratePaperRequest): {
     );
   }
   if (req.counts.cq > 0) {
-    const cqGuide = mathSubject
-      ? req.language === 'bn'
-        ? 'Start with a concise উদ্দীপক (numeric/geometric scenario) then 3 plain-text parts matching Bangladesh Math CQ standard: (ক) সহজ [2], (খ) উদ্দীপকভিত্তিক সমাধান [4], (গ) প্রমাণ বা উচ্চতর প্রয়োগ [4] (total 10 marks).'
-        : 'Start with a concise scenario/stimulus then 3 plain-text parts matching Bangladesh Math CQ standard: (a) 2 marks, (b) 4 marks, (c) 4 marks (total 10 marks).'
-      : req.language === 'bn'
-      ? 'Start with an original, realistic উদ্দীপক then 4 plain-text parts matching NCTB সৃজনশীল (CQ) standard: (ক) জ্ঞানমূলক [1], (খ) অনুধাবনমূলক [2], (গ) প্রয়োগমূলক [3], (ঘ) উচ্চতর দক্ষতামূলক [4] (total 10 marks).'
-      : 'Start with an original scenario/stimulus then 4 plain-text parts: (a) Knowledge [1], (b) Comprehension [2], (c) Application [3], (d) Higher-Order [4] (total 10 marks).';
+    const cqMarks = Math.max(2, Math.round(req.marksPerQuestion.cq || 10));
+    const buildCqDistribution = (total: number, isMath: boolean): number[] => {
+      if (total === 10) return isMath ? [2, 4, 4] : [1, 2, 3, 4];
+      if (total >= 8) {
+        const base = isMath ? [2, 4, 4] : [1, 2, 3, 4];
+        const sum = base.reduce((a, b) => a + b, 0);
+        let rem = total;
+        return base.map((w, i) => {
+          const m = i === base.length - 1 ? Math.max(1, rem) : Math.max(1, Math.round((total * w) / sum));
+          rem -= m;
+          return m;
+        });
+      }
+      if (total >= 4) {
+        const first = Math.max(1, Math.round(total * 0.4));
+        return [first, Math.max(1, total - first)];
+      }
+      return [total];
+    };
+    const weights = buildCqDistribution(cqMarks, mathSubject);
+    const bnLabels = ['ক', 'খ', 'গ', 'ঘ'];
+    const enLabels = ['a', 'b', 'c', 'd'];
+    const arLabels = ['أ', 'ب', 'ج', 'د'];
+    const partLabels = req.language === 'bn' ? bnLabels : req.language === 'ar' ? arLabels : enLabels;
+    const partsDesc = weights
+      .map((m, idx) => `(${partLabels[idx] ?? idx + 1}) [${m}]`)
+      .join(', ');
+    const cqGuide =
+      weights.length === 1
+        ? `Start with a concise stimulus/scenario and ask a single structured question worth ${cqMarks} marks.`
+        : req.language === 'bn'
+        ? `Start with an original উদ্দীপক then exactly ${weights.length} plain-text parts summing to ${cqMarks} marks: ${partsDesc} (total ${cqMarks} marks).`
+        : `Start with an original scenario/stimulus then exactly ${weights.length} plain-text parts summing to ${cqMarks} marks: ${partsDesc} (total ${cqMarks} marks).`;
     blocks.push(
-      `- Create exactly ${req.counts.cq} "cq" creative/structured questions (40-800 chars with plain-text sub-parts), each worth ${req.marksPerQuestion.cq} mark(s). ${cqGuide}`
+      `- Create exactly ${req.counts.cq} "cq" creative/structured questions (40-800 chars with plain-text sub-parts), each worth EXACTLY ${cqMarks} mark(s). ${cqGuide}`
     );
   }
 
@@ -522,6 +548,36 @@ export function extractJsonObjectFromText(raw: string): unknown {
   return tryParseJsonCandidate(withoutThink);
 }
 
+export function isPlaceholderMcqOption(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return true;
+  if (/^(?:option|opt|choice|alternative|answer|sample)\s*[a-d1-4]?$/i.test(s)) return true;
+  if (/^(?:বিকল্প|অপশন|উত্তর)\s*[ক-ঘ1-4০-৪]?$/i.test(s)) return true;
+  if (/^(?:خيار|بديل|إجابة|اجابة)\s*[أ-د1-4٠-٩]?$/i.test(s)) return true;
+  if (/^(?:\.{2,}|-{2,}|_+|\?+|n\/?a|tbd|todo|placeholder|lorem\s*ipsum)$/i.test(s)) return true;
+  return false;
+}
+
+function hasScriptMismatch(text: string, expectedLang: PaperLang): boolean {
+  const bnCount = (text.match(/[\u0980-\u09FF]/g) ?? []).length;
+  const arCount = (text.match(/[\u0600-\u06FF]/g) ?? []).length;
+  const latinCount = (text.match(/[A-Za-z]/g) ?? []).length;
+  const totalLetters = bnCount + arCount + latinCount;
+  // Ignore very short or pure-math/number items
+  if (totalLetters < 6) return false;
+
+  if (expectedLang === 'en') {
+    // Reject English requests dominated by Bangla or Arabic prose
+    return (bnCount + arCount) / totalLetters > 0.35;
+  }
+  if (expectedLang === 'bn') {
+    // Reject Bangla requests that contain no Bangla characters at all when prose is present
+    return bnCount === 0 && (latinCount >= 12 || arCount >= 8);
+  }
+  // expectedLang === 'ar'
+  return arCount === 0 && (latinCount >= 12 || bnCount >= 8);
+}
+
 export function validateGeneratedPaper(
   parsed: unknown,
   req: GeneratePaperRequest
@@ -546,9 +602,16 @@ export function validateGeneratedPaper(
   }
 
   const expectedTotal = CONTRACT_TYPES.reduce((s, t) => s + req.counts[t], 0);
-  if (rawQuestions.length === 0) {
-    errors.push(`Expected ${expectedTotal} questions, received 0.`);
+  if (rawQuestions.length !== expectedTotal) {
+    errors.push(`Expected exactly ${expectedTotal} question(s), received ${rawQuestions.length}.`);
   }
+
+  const actualCounts: Record<ContractQuestionType, number> = {
+    mcq: 0,
+    short: 0,
+    fill: 0,
+    cq: 0,
+  };
 
   const normalized: ContractQuestion[] = [];
   rawQuestions.forEach((entry, idx) => {
@@ -565,6 +628,11 @@ export function validateGeneratedPaper(
       return;
     }
     const qType = type as ContractQuestionType;
+    if (req.counts[qType] <= 0) {
+      errors.push(`${label}: unexpected question type "${qType}" (requested 0).`);
+      return;
+    }
+
     let text = typeof q.text === 'string' ? q.text.trim() : '';
 
     // Flatten structured CQ parts into plain text if the model returned a parts array
@@ -575,7 +643,9 @@ export function validateGeneratedPaper(
           const pr = p as Record<string, unknown>;
           const lbl = typeof pr.label === 'string' ? pr.label.trim() : '';
           const body = typeof pr.text === 'string' ? pr.text.trim() : '';
-          return body ? `${lbl ? `(${lbl}) ` : ''}${body}` : '';
+          const m = Number(pr.marks);
+          const markTag = Number.isInteger(m) && m >= 1 && m <= 20 ? ` [${m}]` : '';
+          return body ? `${lbl ? `(${lbl}) ` : ''}${body}${markTag}` : '';
         })
         .filter(Boolean);
       if (partLines.length > 0 && !partLines.every((pl) => text.includes(pl))) {
@@ -588,66 +658,92 @@ export function validateGeneratedPaper(
       return;
     }
 
-    const rawMarks = Number(q.marks);
-    const marksVal =
-      Number.isFinite(rawMarks) && rawMarks >= 1 && rawMarks <= 20
-        ? Math.round(rawMarks)
-        : req.marksPerQuestion[qType] || 1;
+    if (hasScriptMismatch(text, req.language)) {
+      errors.push(`${label} (${qType}): text language does not match requested language "${req.language}".`);
+      return;
+    }
+
+    const expectedMarks = req.marksPerQuestion[qType];
+    const hasMarksProp = q.marks !== undefined && q.marks !== null && q.marks !== '';
+    const rawMarks = hasMarksProp ? Number(q.marks) : expectedMarks;
+    if (
+      !Number.isInteger(rawMarks) ||
+      rawMarks < 1 ||
+      rawMarks > 20 ||
+      (expectedMarks > 0 && rawMarks !== expectedMarks)
+    ) {
+      errors.push(
+        `${label} (${qType}): marks must equal ${expectedMarks} (got ${String(q.marks)}).`
+      );
+      return;
+    }
+    const marksVal = rawMarks;
 
     const hasOptionsProp = q.options !== undefined && q.options !== null;
 
     if (qType === 'mcq') {
       if (text.length < 4) {
         errors.push(`${label} (mcq): stem must be at least 4 characters.`);
+        return;
       }
       if (!Array.isArray(q.options) || q.options.length !== 4) {
         errors.push(`${label} (mcq): must have exactly 4 options.`);
-      } else {
-        const opts = q.options.map((o) => (typeof o === 'string' ? o.trim() : String(o ?? '').trim()));
-        if (opts.some((o) => o.length === 0)) {
-          errors.push(`${label} (mcq): all 4 options must be non-empty strings.`);
-        }
-        const unique = new Set(opts.map((o) => o.toLowerCase()));
-        if (unique.size !== 4) {
-          errors.push(`${label} (mcq): options must not contain duplicates.`);
-        }
-        const rawIdx = q.correctIndex ?? q.answerIndex;
-        let cIdx = NaN;
-        if (typeof rawIdx === 'number' && Number.isInteger(rawIdx)) {
-          cIdx = rawIdx;
-        } else if (typeof rawIdx === 'string' && /^[0-3]$/.test(rawIdx.trim())) {
-          cIdx = Number(rawIdx.trim());
-        }
-        // Never guess or coerce a missing/invalid answer key: skip and send the paper back for repair
-        if (!Number.isInteger(cIdx) || cIdx < 0 || cIdx > 3) {
-          errors.push(`${label} (mcq): correctIndex must be an integer from 0 to 3.`);
-          return;
-        }
-        normalized.push({
-          id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
-          type: 'mcq',
-          text,
-          options: opts,
-          correctIndex: cIdx,
-          marks: marksVal,
-          explanation:
-            typeof q.explanation === 'string' && q.explanation.trim()
-              ? q.explanation.trim().slice(0, 300)
-              : typeof q.answerText === 'string' && q.answerText.trim()
-              ? q.answerText.trim().slice(0, 300)
-              : undefined,
-        });
         return;
       }
+      const opts = q.options.map((o) => (typeof o === 'string' ? o.trim() : String(o ?? '').trim()));
+      if (opts.some((o) => o.length === 0)) {
+        errors.push(`${label} (mcq): all 4 options must be non-empty strings.`);
+        return;
+      }
+      if (opts.some((o) => isPlaceholderMcqOption(o))) {
+        errors.push(`${label} (mcq): options must not contain placeholder labels like "Option A".`);
+        return;
+      }
+      const unique = new Set(opts.map((o) => o.toLowerCase()));
+      if (unique.size !== 4) {
+        errors.push(`${label} (mcq): options must not contain duplicates.`);
+        return;
+      }
+      const rawIdx = q.correctIndex ?? q.answerIndex;
+      let cIdx = NaN;
+      if (typeof rawIdx === 'number' && Number.isInteger(rawIdx)) {
+        cIdx = rawIdx;
+      } else if (typeof rawIdx === 'string' && /^[0-3]$/.test(rawIdx.trim())) {
+        cIdx = Number(rawIdx.trim());
+      }
+      // Never guess or coerce a missing/invalid answer key: skip and send the paper back for repair
+      if (!Number.isInteger(cIdx) || cIdx < 0 || cIdx > 3) {
+        errors.push(`${label} (mcq): correctIndex must be an integer from 0 to 3.`);
+        return;
+      }
+      actualCounts.mcq += 1;
+      normalized.push({
+        id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
+        type: 'mcq',
+        text,
+        options: opts,
+        correctIndex: cIdx,
+        marks: marksVal,
+        explanation:
+          typeof q.explanation === 'string' && q.explanation.trim()
+            ? q.explanation.trim().slice(0, 300)
+            : typeof q.answerText === 'string' && q.answerText.trim()
+            ? q.answerText.trim().slice(0, 300)
+            : undefined,
+      });
+      return;
     }
 
     if (qType === 'short') {
       if (hasOptionsProp && Array.isArray(q.options) && q.options.length > 0) {
         errors.push(`${label} (short): must not include options.`);
+        return;
       }
       if (text.length < 6 || text.length > 500) {
         errors.push(`${label} (short): text length must be 6-500 chars (got ${text.length}).`);
+        return;
       }
+      actualCounts.short += 1;
       normalized.push({
         id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
         type: 'short',
@@ -664,23 +760,16 @@ export function validateGeneratedPaper(
     }
 
     if (qType === 'fill') {
-      // Normalize any run of 2+ underscores or dotted blank into standard "___"
+      // Standardize existing blank markers only — NEVER fabricate or alter academic meaning
       text = text.replace(/_{2,}|\.{4,}/g, '___');
       const blanks = text.match(/___/g) ?? [];
-      if (blanks.length === 0) {
-        const endMark = req.language === 'bn' ? '।' : req.language === 'ar' ? '.' : '.';
-        text = `${text.replace(/[.:?।]\s*$/, '')} ___${endMark}`;
-      } else if (blanks.length > 1) {
-        // Keep the first blank clean and turn extra blank markers into gentle prose blanks
-        let seenFirst = false;
-        text = text.replace(/___/g, () => {
-          if (!seenFirst) {
-            seenFirst = true;
-            return '___';
-          }
-          return '(...)';
-        });
+      if (blanks.length !== 1) {
+        errors.push(
+          `${label} (fill): must contain exactly one "___" blank marker (found ${blanks.length}).`
+        );
+        return;
       }
+      actualCounts.fill += 1;
       normalized.push({
         id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
         type: 'fill',
@@ -697,9 +786,15 @@ export function validateGeneratedPaper(
     }
 
     if (qType === 'cq') {
+      if (hasOptionsProp && Array.isArray(q.options) && q.options.length > 0) {
+        errors.push(`${label} (cq): must not include options.`);
+        return;
+      }
       if (text.length < 15 || text.length > 2400) {
         errors.push(`${label} (cq): text length must be 15-2400 chars (got ${text.length}).`);
+        return;
       }
+      actualCounts.cq += 1;
       normalized.push({
         id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
         type: 'cq',
@@ -715,12 +810,15 @@ export function validateGeneratedPaper(
     }
   });
 
-  if (normalized.length === 0) {
-    return { ok: false, errors: errors.length > 0 ? errors : ['No valid questions emitted.'] };
+  // Enforce exact per-type counts so an MCQ request cannot silently return Short or fewer items
+  for (const t of CONTRACT_TYPES) {
+    if (actualCounts[t] !== req.counts[t]) {
+      errors.push(`Expected ${req.counts[t]} "${t}" question(s), received ${actualCounts[t]}.`);
+    }
   }
-  // If we salvaged enough valid questions (at least 60% of expectedTotal and >=1), return them instead of discarding the whole paper
-  if (errors.length > 0 && normalized.length < Math.max(1, Math.ceil(expectedTotal * 0.6))) {
-    return { ok: false, errors };
+
+  if (errors.length > 0 || normalized.length !== expectedTotal) {
+    return { ok: false, errors: errors.length > 0 ? errors : ['Output did not match requested question counts.'] };
   }
 
   return {

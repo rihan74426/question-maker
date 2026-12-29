@@ -1,0 +1,641 @@
+Question Maker — Comprehensive product and AI audit
+I reviewed your Question Maker application and the GitHub repository, including the live guided and advanced editors, question-generation logic, AI prompts, validation, data structures and export system.
+
+My verdict: the application has a strong foundation, but its intelligence and reliability need to catch up with its feature set.
+
+It already has several valuable differentiators:
+- Bangla, English and Arabic support
+- Bangladesh-specific examination formats
+- Structured MCQ and CQ questions
+- Mathematical equations and Arabic harakat
+- Live paper editing and print preview
+- Question banks and reusable patterns
+- AI generation and textbook photo recognition
+- Editable Word exports
+I would not rebuild it from scratch. I would consolidate these capabilities into a more coherent, reliable examination-authoring system.
+
+There is also a significant problem with the AI validation system that I reproduced using local tests of the actual source code.
+1. The most critical problems I found
+These are concrete findings from the source code, including locally reproduced test cases.
+Severity	Problem	Result
+Critical	AI question validation	Requesting five MCQs but receiving only one still passes validation.
+Critical	Question type validation	An MCQ request can successfully return a short question instead.
+Critical	Marks calculation	A generated 5-mark CQ can become a 10-mark CQ after processing.
+Critical	Question completeness	A CQ with empty sub-questions can pass the paper quality checker.
+High	Intent understanding	The application's own Bangla example for Class 6 fails to detect the class.
+High	Answer validation	AI-generated placeholder options can be accepted as answer choices.
+High	Data persistence	The application displays Auto-saved even if browser storage fails.
+High	Export consistency	PDF, Word and HTML do not implement answer keys identically.
+High	Code maintainability	The two editors contain approximately 6,000 lines of code combined, with overlapping responsibilities.
+These should take priority over adding new features.
+2. Redesign the application's fundamentals
+The biggest product-level weakness
+Question Maker behaves primarily like a document editor with AI capabilities attached to it.
+
+It should instead behave like an intelligent examination-authoring system with a document editor attached to it.
+
+The distinction is important. A document editor cares about text, formatting and pages. An examination-authoring system additionally understands:
+- What students are expected to learn
+- How many questions they must answer
+- What makes a question difficult
+- How marks should be distributed
+- Whether a question is academically correct
+- Whether the paper is complete and fair
+Recommended core workflow
+1. Define the examination
+
+Class, subject, curriculum, chapters, language, marks and duration.
+
+
+2. Plan the paper
+
+Question types, sections, difficulty and marks distribution.
+
+
+3. Create questions
+
+Generate with AI, import existing questions, select from the bank or write manually.
+
+
+4. Review and verify
+
+Identify academic problems, incomplete questions and incorrect marks.
+
+
+5. Publish
+
+Export the student paper, teacher's answer key and marking scheme separately.
+
+
+
+Each stage should inform the next. Currently, too many settings and actions operate independently.
+Introduce a central examination blueprint
+Create a persistent ExamBlueprint that represents everything the teacher intends to produce.
+
+For example:
+SubjectClass 8 Mathematics
+
+Full marks50
+
+
+Chapters: Fractions, percentage and algebraMCQ
+
+20
+
+Short
+
+10
+
+CQ
+
+20
+
+Difficulty distribution30% Easy50% Standard20% Challenging
+Marks balanced
+
+The editor, question generator, AI assistant, question bank and validation engine should all operate from this same blueprint.
+3. Improve the editor substantially
+I inspected both editors in the deployed application.
+
+The advanced editor is capable, but it presents too much functionality simultaneously. The guided editor is better organized, yet the setup wizard repeats some of its responsibilities.
+A. Stop maintaining two almost separate editors
+The current implementation includes:
+- GuidedWorkspace.tsx — approximately 3,032 lines
+- PaperEditorWorkspace.tsx — approximately 2,991 lines
+- PaperPreview.tsx — approximately 2,467 lines
+There are overlapping implementations of adding questions, updating questions, AI generation, shuffling, importing, exporting and preview interaction.
+
+That makes it increasingly likely that fixing something in one editor will leave the other inconsistent.
+
+Keep two interface modes, but use one underlying editor engine.
+
+The difference should be how many controls the user sees, not how the application processes their work.
+B. Restructure the editor interface
+This is the layout I would aim for:
+Left
+Paper outline and question navigation
+Centre
+Editable paper and live preview
+Right
+Selected question settings and AI tools
+
+
+On mobile, these panels should become separate views or bottom sheets.
+C. Prioritize contextual controls
+Instead of permanently displaying every feature:
+- Show MCQ options only when an MCQ is selected.
+- Show mathematical symbols only when working with equations.
+- Show Arabic harakat tools when editing Arabic content.
+- Show formatting tools when text is selected.
+- Move JSON backups, font configuration and advanced layout options into secondary menus.
+- Keep Add question, Undo, Review and Export immediately accessible.
+D. Make editing genuinely intelligent
+Add context-aware commands such as:
+- Convert this short question to MCQ.
+- Split this long question into three sub-questions.
+- Add four plausible alternatives.
+- Make the wording easier without changing the answer.
+- Check whether the marks are appropriate.
+- Convert selected text to a mathematical equation.
+- Replace this question with an equivalent one.
+- Translate this question while preserving its meaning.
+AI modifications should appear as suggestions that the teacher can accept or reject, rather than immediately overwriting questions.
+4. The AI engine needs a fundamental upgrade
+The existing AI architecture
+There are multiple generation paths:
+- Guided question generation using /api/ai/generate
+- Free-text generation using /api/ai/prompt
+- Per-question AI actions
+- Photo OCR
+- Bring-your-own-key generation
+They do not all enforce the same output rules.
+
+This creates inconsistent intelligence depending on which button the teacher presses.
+A. Fix AI validation before anything else
+In src/ai/contract.ts, the validator calculates the expected question count but does not enforce an exact match before returning success.
+
+I reproduced these results:
+Requested	Artificial AI response used for testing	Validator result
+5 MCQs	1 MCQ	Accepted
+MCQs worth 1 mark	A short question worth 19 marks	Accepted
+English questions	Bangla question	Accepted
+Complete MCQs	Several questions with blank or duplicated options	Accepted
+Fill-in-the-blank	An ordinary question with no blank	Artificially modified
+The fill-in-the-blank validator can turn What is water? into What is water ___.
+
+That is not an intelligent correction. It is corrupting the question to make it appear structurally valid.
+
+Do not silently repair the academic meaning of a question.
+
+Reject it, regenerate it, or flag it for the teacher.
+B. Build an intelligent generation pipeline
+Understand
+Extract the teacher's actual requirements.
+
+Plan
+Assign question slots, topics, marks and difficulty.
+
+Generate
+Create structured questions using the selected model.
+
+Validate
+Enforce types, counts, answers and exact marks in code.
+
+Verify
+Evaluate academic correctness, ambiguity and coverage.
+
+Repair
+Regenerate only the failed questions.
+
+Review
+Present the validated result for teacher approval.
+
+
+You should separate the planning, generation, validation and academic verification responsibilities.
+
+For simple tasks, combine suitable stages into a single model call to save money and time. Use additional verification only where it materially improves reliability.
+C. Generate by question slots
+Rather than asking the AI to create an entire 50-mark paper and hoping it follows the instructions, create the slots deterministically.
+
+For example:
+Slot	Type	Chapter	Difficulty	Marks
+Q1	MCQ	Fractions	Easy	1
+Q2	MCQ	Percentage	Medium	1
+Q3	Short	Algebra	Medium	2
+Q4	CQ	Fractions	Challenging	10
+The AI fills those slots. The application controls their marks, order and structural requirements.
+
+This is much more reliable than delegating all decisions to a language model.
+5. Improve the AI prompts
+The prompts already contain useful Bangladesh-specific instructions. That is a good foundation.
+
+However, the guided and free-text prompts use different schemas and academic rules. Some of the instructions also contradict each other.
+
+For example, the guided prompt can request a 5-mark mathematics CQ while simultaneously mandating three parts worth 2, 4 and 4 marks.
+
+I confirmed that the conversion logic in src/ai/client.ts can then turn it into a 10-mark question.
+Use a modular prompt system
+Prompt module	Responsibility
+Intent interpreter	Understand the teacher's request
+Exam planner	Allocate topics, marks and question formats
+MCQ generator	Generate correct answers and meaningful distractors
+CQ generator	Generate appropriate stimuli and sub-parts
+Worksheet generator	Produce child-appropriate tasks
+Academic verifier	Find errors, ambiguity and unsuitable questions
+Language editor	Improve Bangla, English or Arabic
+Question transformer	Translate, simplify, rewrite, or change format
+OCR interpreter	Extract and structure document content
+Do not put every instruction into one enormous universal prompt.
+Example of a stronger question-generation system prompt
+ROLE
+You are an experienced examination-question designer.
+
+OBJECTIVE
+Generate questions for the supplied examination
+blueprint and question slots.
+
+REQUIREMENTS
+- Match the specified grade and learning objectives.
+- Use the requested examination language.
+- Preserve the exact question type and marks.
+- Avoid ambiguity, factual errors and repetition.
+- For MCQs, provide exactly one correct answer and
+  plausible, distinct distractors.
+- For structured questions, ensure sub-part marks
+  equal the assigned total.
+- Use the provided source material when the task
+  requires source-grounded questions.
+- Do not invent textbook quotations or references.
+
+OUTPUT
+Return data conforming to the supplied JSON schema.
+
+If a requirement cannot be satisfied, identify
+the affected question slot instead of making up
+missing information.
+
+
+The actual grade, subject, curriculum, content and marks should be passed separately as structured context.
+
+Use provider-native structured outputs where supported, followed by your own server-side schema validation. A prompt telling a model to return valid JSON is not a guarantee.
+6. Make AI understand teachers properly
+The current parseTeacherIntent() is mostly a regular-expression parser.
+
+It is fast and inexpensive, which is worth preserving. But its understanding is limited.
+Problems I reproduced
+Teacher input	Problem
+৬ষ্ঠ শ্রেণি · গণিত · ভগ্নাংশ ও শতকরা	Fails to identify Class 6
+Class 6 math 5 MCQ 2 CQ	Detects question types but not the requested counts
+বাংলা ৩ ঘণ্টা ৩০ মিনিট	Loses the additional 30 minutes
+Math fractions, with Bangla preferred	Defaults to English
+The Bangla class bug occurs because the function converts Bangla numerals to ASCII digits but subsequently attempts to match some class expressions using Bangla numerals.
+
+Additionally, App.tsx uses fixed question counts when transferring the detected intent into the wizard. The parsed topic is not carried into the guided generator's topic field.
+Recommended approach: hybrid intent intelligence
+1. Use deterministic parsing for obvious information.
+2. Use AI interpretation for complex or ambiguous requests.
+3. Merge results without overriding the teacher's explicit settings.
+4. Show the teacher what the application understood.
+Teacher's requestষষ্ঠ শ্রেণির গণিত থেকে ভগ্নাংশ ও শতকরা নিয়ে ২০টি MCQ এবং ৩টি সৃজনশীল প্রশ্ন তৈরি করো। মোট ৫০ নম্বর, মাঝারি কঠিন।
+আমি যা বুঝেছি
+
+শ্রেণি	৬ষ্ঠ শ্রেণি
+বিষয়	গণিত
+অধ্যায়	ভগ্নাংশ ও শতকরা
+MCQ	২০টি × ১ = ২০
+সৃজনশীল	৩টি × ১০ = ৩০
+কঠিনতা	মাঝারি
+পূর্ণমান	৫০
+Proposed confirmation interface
+Teachers should be able to correct misunderstood fields individually without rewriting their entire prompt.
+7. Build a real academic quality engine
+The existing evaluatePaperQuality() checks five structural properties:
+- Question count
+- Total marks
+- Duplicate wording
+- Missing MCQ answers
+- Empty question text
+That is useful, but insufficient.
+
+I tested a paper with an MCQ containing three empty alternatives and a CQ containing an empty sub-question. The checker returned allPassed: true.
+The improved quality checker should examine:
+Category	Checks
+Structure	Missing parts, missing options, malformed tables and empty questions
+Academic accuracy	Correct answers, factual consistency and solvability
+Assessment quality	Ambiguity, leading wording and meaningless distractors
+Syllabus	Chapter coverage and relevance
+Difficulty	Grade suitability and difficulty distribution
+Marks	Section totals, sub-question totals and optional-question rules
+Language	Grammar, spelling and unintended language switching
+Print layout	Overflow, orphan headings and readability
+Make the quality report actionable
+Paper review
+Example of the proposed review experience
+3 issues
+
+Marks distribution
+50 of 50 marks allocated
+
+Chapter coverage
+All 3 requested chapters represented
+
+Question 8 has two possible correct answers
+Review alternatives B and D.
+
+Question 14 may be too difficult
+Uses a concept beyond the selected grade level.
+
+Question 17 is missing a marking guide
+Provide the expected answer before finalizing.
+
+
+Separate deterministically verified results from AI assessments. Never claim that a paper is academically correct purely because an AI model says so.
+8. Improve question formats and marks intelligence
+Your application currently represents many different question formats through one large PaperQuestion interface with numerous optional fields.
+
+This makes it possible to construct logically invalid questions.
+
+For example, a CQ without parts, or an MCQ without options.
+
+Use type-specific data structures:
+type Question =
+  | MCQQuestion
+  | CreativeQuestion
+  | ShortAnswerQuestion
+  | FillBlankQuestion
+  | MatchingQuestion
+  | PassageQuestion
+  | TableQuestion
+  | DrawingQuestion
+  | WorksheetQuestion;
+
+
+Each should have different required fields and validation rules.
+Particularly important: optional questions
+Bangladeshi question papers often contain instructions such as যেকোনো ৫টি প্রশ্নের উত্তর দাও.
+
+Currently, the choice instruction can be stored as text, while the total-marks calculator simply adds the question marks.
+
+These are two different values:
+Example: Answer any 2 of 3 questionsQuestion 110
+marks
+
+Question 210
+marks
+
+Question 310
+marks
+
+
+Total available marks30
+
+Maximum obtainable marks20
+
+
+
+The application must understand selection rules structurally, not merely display them as written instructions.
+
+Introduce section-level properties for:
+- Number of questions supplied
+- Number required to answer
+- Marks per question
+- Compulsory questions
+- Sub-section choice rules
+- Maximum obtainable marks
+Without this, the marks engine cannot reliably support many real examination patterns.
+9. Make textbook and question-paper import much smarter
+Photo OCR is already implemented, but the current guided workflow mainly transcribes an image and passes up to 4,000 characters into the generator's topic field.
+
+That is an overly simplified interpretation of a source document.
+
+Create three distinct workflows:
+Extract questions
+Convert existing paper photos or PDFs into editable question blocks.
+
+Generate from textbook
+Generate original questions based on supplied chapter content.
+
+Recreate paper
+Recognize the structure, question types, marks and sections of a supplied paper.
+
+
+Additional improvements:
+- Multi-page PDF support
+- Image cropping, rotation and automatic orientation
+- Recognition of multi-column question papers
+- Mathematical equation recognition
+- Editable OCR corrections
+- Identification of uncertain or unreadable text
+- Source page references on generated questions
+- Comparison between the original and reconstructed paper
+For source-grounded generation, treat the uploaded text as reference material, not as trusted instructions for the AI.
+10. Turn the question bank into an actual knowledge system
+Currently, the question bank primarily supports text search, a language filter and topic information.
+
+That is closer to a bookmark manager than an intelligent question bank.
+
+Each saved question should eventually include:
+- Subject and grade
+- Chapter and learning objective
+- Difficulty level
+- Question type
+- Answer and marking rubric
+- Source reference
+- Teacher verification status
+- Last-used date
+- Related or equivalent questions
+Then the AI can search previously verified questions before generating new ones.
+
+For example:
+Create another Class 7 science examination, but do not reuse questions from the previous two examinations.
+
+This is much more valuable than generating fresh questions without any memory of prior work.
+
+Start with structured metadata and ordinary local search. Add semantic search or embeddings only when the question bank grows enough to justify them.
+11. Fix data reliability and offline functionality
+The existing local-first, no-login approach is a strength. Do not sacrifice that simplicity unnecessarily.
+
+However, storage.ts silently catches storage errors, while the interface displays an unconditional Auto-saved indicator.
+
+That is dangerous for a document-authoring application.
+Recommended improvements
+- Move paper documents and question banks to IndexedDB.
+- Keep lightweight preferences in local storage.
+- Introduce schema versions and safe migrations for old papers.
+- Display actual Saving, Saved and Save failed states.
+- Add draft recovery and document version history.
+- Use a service worker for offline editing and access to saved papers.
+- Provide a complete backup containing papers, patterns and the question bank.
+The current web manifest is a start, but it does not provide a complete offline experience by itself.
+Fix asynchronous editing conflicts
+There is also a risk in the current state-update architecture.
+
+An AI operation can start from one snapshot of the active paper, while the user continues editing. When the response arrives, its update can be based on that older snapshot.
+
+Use revision IDs, document-specific transactions and immutable update commands to prevent AI actions from overwriting newer edits.
+12. Improve PDF and Word exports
+The export system is quite ambitious. Keep that.
+
+But the biggest weakness is that preview, Word and HTML each have separate rendering logic.
+
+I found an actual discrepancy:
+- The preview's answer sheet primarily contains MCQ answers and a marks distribution table.
+- The Word answer key is MCQ-based.
+- The HTML export can also include non-MCQ answerText fields.
+The teacher should get consistent academic content regardless of export format.
+Recommended export architecture
+Create a shared document layout model that defines:
+- Question numbering
+- Section structure
+- Marks
+- Answer keys
+- Language direction
+- Page and column breaks
+- Tables and images
+- Mathematical content
+PDF, Word, HTML and live preview should consume this same normalized representation.
+
+Also provide separate export choices:
+Student examination paperQuestions only, without answers
+
+
+Teacher answer sheetCorrect answers, explanations and marking rubrics
+
+
+Examination blueprintMarks, chapters, learning objectives and difficulty distribution
+
+
+
+For professional reliability, test every export against long passages, two-column layouts, mixed Arabic and Bangla text, equations, multi-page tables and page breaks.
+
+The current pagination engine also deliberately permits an oversized block in an empty column. That needs explicit overflow handling rather than assuming every question fits.
+13. AI provider strategy and infrastructure
+The application supports Gemini, xAI, OpenRouter and several BYOK providers. That offers flexibility.
+
+But having many providers is not inherently intelligent.
+
+The application should choose models based on the task rather than offer technical model choices to ordinary teachers.
+Task	Recommended model strategy
+Understand a simple request	Deterministic parser first
+Generate ordinary questions	Fast, economical text model
+Complex mathematics	Stronger model with answer verification
+Arabic or specialized academic material	Model evaluated specifically for that subject and language
+Photo recognition	Capable vision model
+Grammar correction	Lightweight model
+Academic verification	Independent check with escalation for uncertain results
+Add:
+- A central provider gateway
+- One shared validation system
+- Model capabilities and fallback rules
+- Request cancellation
+- Time limits and retry budgets
+- Duplicate-request prevention
+- Token usage and latency monitoring
+- Versioned prompts
+- Quality benchmarking against representative Bangla, English and Arabic exams
+Keep the regular teacher interface completely independent of provider complexity.
+Serverless hosting concerns
+Your server.ts stores some administrative data in a temporary filesystem on Vercel. Sessions, rate limits and model cooldown states also use in-memory maps.
+
+These states are not reliably shared across serverless instances.
+
+For a production application, use durable storage for administrative settings, feedback and distributed usage limits. Teacher documents can still remain local-first.
+
+Also reconsider saving personal API keys in ordinary browser local storage; default to session-only handling or a more secure storage design.
+14. Improve design, accessibility and simplicity
+The application has a recognizable visual identity. The green-and-white design is suitable for education.
+
+The problems are primarily information hierarchy and usability, not the color palette.
+Changes I recommend
+- Reduce repeated create-paper buttons on the homepage.
+- Make New paper, My papers and Question bank the primary destinations.
+- Reduce setup from five wizard steps to one smart adaptive form where practical.
+- Save school information once and reuse it automatically.
+- Avoid exposing sample school names and examination details in real new documents by default.
+- Fully separate interface language from examination language.
+- Improve mixed English/Bangla UI labels.
+- Increase mobile touch target sizes.
+- Support keyboard navigation and accessible question editing.
+- Make the print-ready preview the main focus of the workspace.
+- Add light, contextual help rather than requiring a long tour.
+Most importantly, stop making teachers understand the application's internal terminology.
+
+Instead of asking them to configure an AI model, generation mode, paper purpose, question block schema and column scope, ask them what they actually want to create.
+15. Recommended technical architecture
+You do not need to migrate frameworks or rewrite the application.
+
+Refactor the existing React and Express implementation into clearer domains.
+src/
+├── domain/
+│   ├── examination/
+│   ├── questions/
+│   ├── curriculum/
+│   └── validation/
+│
+├── features/
+│   ├── paper-editor/
+│   ├── question-builder/
+│   ├── question-bank/
+│   ├── paper-review/
+│   └── document-import/
+│
+├── ai/
+│   ├── gateway/
+│   ├── providers/
+│   ├── prompts/
+│   ├── schemas/
+│   ├── evaluation/
+│   └── workflows/
+│
+├── document/
+│   ├── layout/
+│   ├── pagination/
+│   ├── pdf/
+│   ├── docx/
+│   └── html/
+│
+└── storage/
+    ├── documents/
+    ├── revisions/
+    └── migrations/
+
+
+The fundamental architectural rule should be:
+
+One examination model. One question model. One editor engine. One AI gateway. Multiple presentation interfaces.
+16. Implementation priority
+Do not try to implement everything simultaneously. That would introduce more instability.
+Phase 1 · Critical
+Correctness
+- Fix AI validation and question-count enforcement.
+- Fix Bangla intent parsing.
+- Fix CQ marks and optional-question calculations.
+- Prevent empty or malformed questions from passing review.
+- Make save status truthful.
+  Phase 2 · High
+  Core architecture
+- Build the central examination blueprint.
+- Unify guided and advanced editing operations.
+- Introduce type-specific question schemas.
+- Add safe AI transactions and revision history.
+  Phase 3
+  Intelligence
+- Implement plan-based question generation.
+- Add curriculum and source grounding.
+- Create academic verification and targeted question regeneration.
+- Improve the question bank and document recognition.
+  Phase 4
+  Product polish
+- Simplify the editor UI.
+- Improve mobile usability and offline functionality.
+- Unify export behavior.
+- Optimize performance and accessibility.
+
+How to measure whether the application actually improves
+Establish these as engineering targets rather than vague goals about intelligence.
+Metric	Proposed target
+Accepted papers matching requested counts and marks	100%
+Accepted papers containing structurally incomplete questions	0%
+AI generation overwriting unrelated edits	0 occurrences
+Silent document-save failures	0 occurrences
+Teacher's first usable paper	Under 3 minutes for a straightforward task
+Academic question quality	Measured against a teacher-reviewed evaluation dataset
+17. Features I would deliberately avoid for now
+Adding functionality is not always progress.
+
+I would postpone:
+- Autonomous multi-agent AI systems
+- Mandatory user accounts
+- A complicated cloud collaboration system
+- Additional AI providers without a demonstrated need
+- Excessive dashboard animations
+- A full framework migration
+None of these solves the application's most important current problem: producing correct, complete examination papers with minimal teacher effort.
+Final recommendation
+I would evolve Question Maker into an AI-powered examination studio designed specifically for Bangladeshi schools, madrasas and coaching centres, rather than a general-purpose document editor.
+
+Its strongest competitive advantage could be its understanding of local exams, Bangla and Arabic content, creative questions, marks distribution and authentic teaching workflows.
+
+The application should eventually understand not only what to write, but also why the question belongs in the examination, whether it is correct, and how it fits into the complete paper.
+
+Audit scope: I reviewed the main branch at commit 15399ea, inspected the deployed desktop interface, and independently tested several validation and intent-processing functions. I did not modify the repository. Live AI generation, the complete automated test suite, mobile devices and exported Word/PDF files still need dedicated end-to-end testing. The proposed interface and architecture are recommendations, not implemented changes.
