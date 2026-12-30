@@ -183,6 +183,10 @@
     page-break-inside: avoid !important;
   }
 
+  .paper-line-align-bar {
+    display: none !important;
+  }
+
   .print-page-break {
     break-before: page !important;
     page-break-before: always !important;
@@ -506,6 +510,36 @@
     pointer-events: auto;
     transform: translateY(0);
   }
+  .preview-line-host {
+    position: relative;
+  }
+  .paper-line-align-bar {
+    position: absolute;
+    top: -22px;
+    inset-inline-start: 0;
+    z-index: 35;
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    padding: 2px;
+    border-radius: 6px;
+    background-color: #ffffff;
+    color: #334155;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(2px);
+    transition: opacity 120ms ease, transform 120ms ease;
+    font-family: var(--font-sans);
+  }
+  .preview-line-host:hover > .paper-line-align-bar,
+  .preview-line-host:focus-within > .paper-line-align-bar,
+  .paper-line-align-bar:hover {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
   .preview-margin-guide {
     border: 1px dashed rgba(15, 94, 77, 0.16);
     pointer-events: none;
@@ -525,7 +559,8 @@
   .clean-print-view .preview-page-break-guide,
   .clean-print-view .paper-insert-slot,
   .clean-print-view .paper-break-indicator,
-  .clean-print-view .paper-page-footer-badge {
+  .clean-print-view .paper-page-footer-badge,
+  .clean-print-view .paper-line-align-bar {
     display: none !important;
   }
   .paper-insert-slot {

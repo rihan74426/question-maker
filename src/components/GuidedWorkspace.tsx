@@ -61,7 +61,14 @@ import {
   FriendlyAIError,
   extractTextViaVision,
   generatePaperViaContract,
+  generateQuestionsJSON,
 } from '../ai/client';
+import {
+  buildSlotPlanFromRequest,
+  buildTargetedRepairPrompt,
+  evaluateSlotResults,
+} from '../ai/slotPlanner';
+import { parseTeacherIntent } from '../ai/intent';
 import { applyLanguageDefaults, createFreshPaper, isKindergartenClass } from '../data/patterns';
 import { buildQuestionFromTemplate, QuestionTemplateId } from '../data/questionTemplates';
 import { validateAndDownscaleOCRImage } from '../utils/image';
@@ -82,7 +89,12 @@ import ZoomablePaperFrame from './ZoomablePaperFrame';
 import SaveStatusBadge from './SaveStatusBadge';
 import { SaveStatus } from '../utils/idb';
 import ExamBlueprintCard from './ExamBlueprintCard';
-import { getBlueprintPrimaryTypes } from '../domain/examBlueprint';
+import IntentConfirmStrip, { IntentDraft } from './IntentConfirmStrip';
+import {
+  applyBlueprintToPaper,
+  getBlueprintPrimaryTypes,
+  getEffectiveBlueprint,
+} from '../domain/examBlueprint';
 import {
   AITransaction,
   AITransactionConflict,
@@ -195,6 +207,7 @@ interface GuidedWorkspaceProps {
     topic?: string;
     goToAI?: boolean;
   } | null;
+  bankQuestionTexts?: string[];
   saveStatus?: SaveStatus;
   onRetrySave?: () => void;
   onExportBackup?: () => void;
@@ -509,6 +522,7 @@ export default function GuidedWorkspace({
   onResolveAIConflict,
   onOpenSetupWizard,
   fundamentalsSeed,
+  bankQuestionTexts,
   saveStatus,
   onRetrySave,
   onExportBackup,
@@ -544,6 +558,9 @@ export default function GuidedWorkspace({
     cq: 10,
   });
 
+  const [intentDraft, setIntentDraft] = useState<IntentDraft | null>(null);
+  const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
+
   useEffect(() => {
     if (!fundamentalsSeed) return;
     setSelectedTypes(
@@ -554,6 +571,15 @@ export default function GuidedWorkspace({
     if (fundamentalsSeed.topic) {
       setTopic(fundamentalsSeed.topic);
     }
+    setIntentDraft({
+      className: activePaper.className,
+      subject: activePaper.subject,
+      topic: fundamentalsSeed.topic ?? '',
+      paperLang: activePaper.settings.paperLang,
+      fullMarks: activePaper.fullMarks,
+      duration: activePaper.duration,
+      counts: { ...fundamentalsSeed.counts },
+    });
     if (fundamentalsSeed.goToAI) {
       setOpenBlock('ai');
       setMobilePane('build');
@@ -827,21 +853,79 @@ export default function GuidedWorkspace({
     const tx = beginAITransaction(activePaper, 'generate');
     setAiError(null);
     setAiBusy(true);
+    setAiStatusMsg(
+      uiLang === 'bn'
+        ? `${totalSelectedCount}টি প্রশ্ন তৈরি হচ্ছে...`
+        : uiLang === 'ar'
+        ? `جارٍ إنشاء ${totalSelectedCount} أسئلة...`
+        : `Generating ${totalSelectedCount} questions...`
+    );
     try {
+      const avoidTexts = [
+        ...(replaceExisting ? [] : activePaper.questions.filter((q) => q.kind !== 'section').map((q) => q.text)),
+        ...(bankQuestionTexts ?? []),
+      ];
+      const plan = buildSlotPlanFromRequest(request, { avoidTexts });
       const result = await generatePaperViaContract(request, aiSettings, useCustomKey);
-      onInsertAIQuestions(result.questions, replaceExisting, [t.aiBanner], tx);
+
+      const evalFirst = evaluateSlotResults(plan, result.questions);
+      let finalQuestions = evalFirst.validQuestions;
+      const warnings: string[] = [t.aiBanner];
+
+      if (!evalFirst.allSlotsSatisfied && evalFirst.failures.length > 0 && evalFirst.failures.length <= 8) {
+        setAiStatusMsg(
+          uiLang === 'bn'
+            ? `${result.questions.length}টি প্রশ্ন যাচাই হয়েছে · ${evalFirst.failures.length}টি ঠিক করা হচ্ছে...`
+            : uiLang === 'ar'
+            ? `جارٍ إصلاح ${evalFirst.failures.length} أسئلة...`
+            : `Checking ${plan.slots.length} questions · repairing ${evalFirst.failures.length}...`
+        );
+        try {
+          const repairPrompt = buildTargetedRepairPrompt(plan, evalFirst.failures);
+          const repaired = await generateQuestionsJSON(
+            aiSettings,
+            repairPrompt,
+            paperLang,
+            paperPurpose,
+            useCustomKey
+          );
+          const repairPlan = { ...plan, slots: evalFirst.failures.map((f) => f.slot) };
+          const evalRepair = evaluateSlotResults(repairPlan, repaired.questions);
+          finalQuestions = [...finalQuestions, ...evalRepair.validQuestions];
+          if (evalRepair.failures.length > 0) {
+            warnings.push(
+              uiLang === 'bn'
+                ? `${evalRepair.failures.length}টি প্রশ্ন পুরোপুরি মেলেনি — দয়া করে যাচাই করুন।`
+                : `${evalRepair.failures.length} slot(s) still need quick review.`
+            );
+          }
+        } catch {
+          warnings.push(
+            uiLang === 'bn'
+              ? `${evalFirst.failures.length}টি প্রশ্ন মেরামত করা যায়নি — যাচাই করে সম্পাদনা করুন।`
+              : `${evalFirst.failures.length} question(s) could not be auto-repaired — please review.`
+          );
+        }
+      }
+
+      if (finalQuestions.length === 0) {
+        finalQuestions = result.questions;
+      }
+
+      onInsertAIQuestions(finalQuestions, replaceExisting, warnings, tx);
       setOpenBlock('review');
       flash(
         uiLang === 'bn'
-          ? `${result.questions.length}টি প্রশ্ন যোগ হয়েছে`
+          ? `${finalQuestions.length}টি প্রশ্ন যোগ হয়েছে`
           : uiLang === 'ar'
-          ? `تمت إضافة ${result.questions.length} أسئلة`
-          : `Added ${result.questions.length} questions`
+          ? `تمت إضافة ${finalQuestions.length} أسئلة`
+          : `Added ${finalQuestions.length} questions`
       );
     } catch (err) {
       setAiError(mapFriendlyError(err));
     } finally {
       setAiBusy(false);
+      setAiStatusMsg(null);
     }
   };
 
@@ -902,11 +986,57 @@ export default function GuidedWorkspace({
     }
   };
 
+  const handleUsePhotoAsTopic = () => {
+    if (!extractedText.trim()) return;
+    const snippet = extractedText.replace(/\s+/g, ' ').trim().slice(0, 4000);
+    setTopic(snippet);
+    const parsed = parseTeacherIntent(snippet, paperLang);
+    setIntentDraft({
+      className: parsed.className || activePaper.className,
+      subject: parsed.subject || activePaper.subject,
+      topic: snippet.slice(0, 80),
+      paperLang: parsed.paperLang || paperLang,
+      fullMarks: parsed.fullMarks || activePaper.fullMarks,
+      duration: parsed.duration || activePaper.duration,
+      counts: { ...counts },
+    });
+    setPhotoSectionOpen(false);
+    flash(uiLang === 'bn' ? 'টেক্সট টপিক বক্সে যোগ হয়েছে' : 'Text copied to prompt box');
+  };
+
   const handleMakeFromPhotoText = () => {
     if (!extractedText.trim()) return;
     const snippet = extractedText.replace(/\s+/g, ' ').trim().slice(0, 4000);
     setTopic(snippet);
     handleGenerate(snippet);
+  };
+
+  const handleRecreateFromPhoto = async () => {
+    if (!extractedText.trim()) return;
+    const tx = beginAITransaction(activePaper, 'ocr');
+    setPhotoError(null);
+    setAiBusy(true);
+    try {
+      const prompt = `Recreate the photographed exam sheet below as structured editable questions. Preserve the original wording, section headings, question order, options, sub-parts, and marks faithfully. Do NOT invent new questions that are not in the OCR text:\n\n${extractedText}`;
+      const result = await generateQuestionsJSON(
+        aiSettings,
+        prompt,
+        paperLang,
+        paperPurpose,
+        useCustomKey
+      );
+      onInsertAIQuestions(result.questions, replaceExisting, result.warnings, tx);
+      setOpenBlock('review');
+      flash(
+        uiLang === 'bn'
+          ? `ছবি থেকে ${result.questions.length}টি প্রশ্ন রূপান্তর হয়েছে`
+          : `Recreated ${result.questions.length} questions from photo`
+      );
+    } catch (err) {
+      setPhotoError(mapFriendlyError(err).message);
+    } finally {
+      setAiBusy(false);
+    }
   };
 
   // Block 3 question editing helpers (shared paperEngine)
@@ -1527,6 +1657,54 @@ export default function GuidedWorkspace({
             }}
           />
 
+          {/* Hybrid Intent Confirmation Strip ("I understood...") */}
+          {intentDraft && (
+            <IntentConfirmStrip
+              uiLang={uiLang}
+              initial={intentDraft}
+              onDismiss={() => setIntentDraft(null)}
+              onConfirm={(draft) => {
+                const bp = getEffectiveBlueprint(activePaper);
+                const updatedPaper = applyBlueprintToPaper(
+                  {
+                    ...activePaper,
+                    className: draft.className || activePaper.className,
+                    subject: draft.subject || activePaper.subject,
+                    fullMarks: draft.fullMarks || activePaper.fullMarks,
+                    duration: draft.duration || activePaper.duration,
+                    settings: { ...activePaper.settings, paperLang: draft.paperLang },
+                  },
+                  {
+                    ...bp,
+                    className: draft.className || bp.className,
+                    subject: draft.subject || bp.subject,
+                    paperLang: draft.paperLang,
+                    fullMarks: draft.fullMarks || bp.fullMarks,
+                    duration: draft.duration || bp.duration,
+                    targetCounts: { ...draft.counts },
+                    chapters: draft.topic ? [draft.topic] : bp.chapters,
+                  }
+                );
+                onUpdatePaper(updatedPaper);
+                setCounts({ ...draft.counts });
+                const activeTypes = (['mcq', 'short', 'fill', 'cq'] as ContractQuestionType[]).filter(
+                  (k) => draft.counts[k] > 0
+                );
+                if (activeTypes.length > 0) setSelectedTypes(activeTypes);
+                if (draft.topic) setTopic(draft.topic);
+                setIntentDraft(null);
+                setOpenBlock('ai');
+                flash(
+                  uiLang === 'bn'
+                    ? 'আপনার তথ্য প্রশ্নপত্রে যুক্ত হয়েছে'
+                    : uiLang === 'ar'
+                    ? 'تم تطبيق التفاصيل على الورقة'
+                    : 'Details applied to paper & AI builder'
+                );
+              }}
+            />
+          )}
+
           {/* BLOCK 1: EXAM BASICS */}
           <section className="overflow-hidden rounded-xl border border-[#DCE1E8] bg-white">
             <button
@@ -1992,7 +2170,7 @@ export default function GuidedWorkspace({
                   ) : (
                     <Sparkles className="h-4 w-4" />
                   )}
-                  {aiBusy ? t.makingQuestions : t.makeQuestions}
+                  {aiBusy ? (aiStatusMsg ?? t.makingQuestions) : t.makeQuestions}
                 </button>
 
                 {aiError && (
@@ -2141,15 +2319,45 @@ export default function GuidedWorkspace({
                             }}
                             className="w-full rounded-lg border border-[#DCE1E8] bg-white px-3 py-2 text-xs leading-relaxed focus:border-[#0F5E4D] focus:outline-none"
                           />
-                          <button
-                            type="button"
-                            disabled={aiBusy || !extractedText.trim()}
-                            onClick={handleMakeFromPhotoText}
-                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0F5E4D] px-4 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50"
-                          >
-                            <Sparkles className="h-3.5 w-3.5" />
-                            {t.makeFromPhoto}
-                          </button>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <button
+                              type="button"
+                              disabled={aiBusy || !extractedText.trim()}
+                              onClick={handleUsePhotoAsTopic}
+                              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white px-3 text-xs font-medium text-[#17202A] hover:border-[#0F5E4D] hover:text-[#0F5E4D] disabled:opacity-50"
+                            >
+                              {uiLang === 'bn'
+                                ? '১. টেক্সট বক্সে নাও'
+                                : uiLang === 'ar'
+                                ? '١. استخدام كنص'
+                                : '1. Extract text'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={aiBusy || !extractedText.trim()}
+                              onClick={handleMakeFromPhotoText}
+                              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#0F5E4D] px-3 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              {uiLang === 'bn'
+                                ? '২. নতুন প্রশ্ন'
+                                : uiLang === 'ar'
+                                ? '٢. أسئلة جديدة'
+                                : '2. Ground questions'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={aiBusy || !extractedText.trim()}
+                              onClick={handleRecreateFromPhoto}
+                              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#0F5E4D]/40 bg-[#F0FDF9] px-3 text-xs font-semibold text-[#0F5E4D] hover:bg-[#CCFBF1] disabled:opacity-50"
+                            >
+                              {uiLang === 'bn'
+                                ? '৩. হুবহু পেপার'
+                                : uiLang === 'ar'
+                                ? '٣. إعادة الورقة'
+                                : '3. Recreate paper'}
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>

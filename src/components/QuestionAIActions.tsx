@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Loader2, Sparkles, X } from 'lucide-react';
+import { Check, Loader2, Sparkles, X } from 'lucide-react';
 import { AISettings, PaperLang, PaperPurpose, PaperQuestion, UILang } from '../types';
 import { FriendlyAIError, generateQuestionsJSON } from '../ai/client';
+import { PendingQuestionAIDiff, computeQuestionDiff } from '../domain/aiDiffs';
 
 type QuestionAIActionId = 'easier' | 'harder' | 'polish' | 'explain' | 'rewrite';
 
@@ -73,6 +74,7 @@ export default function QuestionAIActions({
 }: QuestionAIActionsProps) {
   const [open, setOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<QuestionAIActionId | null>(null);
+  const [pendingDiff, setPendingDiff] = useState<PendingQuestionAIDiff | null>(null);
   const [error, setError] = useState<{ msg: string; needsKey?: boolean } | null>(null);
 
   if (question.kind === 'section' || question.kind === 'drawing') return null;
@@ -93,13 +95,14 @@ export default function QuestionAIActions({
       const updated = res.questions[0];
       if (!updated) throw new Error('No updated question returned.');
 
+      let patch: Partial<PaperQuestion> = {};
       if (action === 'explain') {
         const explanation = (updated.answerText || updated.text || '').trim();
         if (explanation) {
-          onApplyPatch({ answerText: explanation });
+          patch = { answerText: explanation };
         }
       } else {
-        const patch: Partial<PaperQuestion> = {
+        patch = {
           text: updated.text || question.text,
           answerText: updated.answerText ?? question.answerText,
           source: 'ai',
@@ -144,9 +147,27 @@ export default function QuestionAIActions({
             patch.passageBody = updated.passageBody;
           }
         }
-        onApplyPatch(patch);
       }
-      setOpen(false);
+
+      const changes = computeQuestionDiff(question, patch);
+      if (changes.length === 0) {
+        setError({
+          msg:
+            uiLang === 'bn'
+              ? 'AI কোনো নতুন পরিবর্তন প্রস্তাব করেনি।'
+              : uiLang === 'ar'
+              ? 'لم يقترح الذكاء الاصطناعي أي تغيير.'
+              : 'No change suggested.',
+        });
+      } else {
+        setPendingDiff({
+          questionId: question.id,
+          actionLabel: ACTION_LABELS[action][uiLang],
+          original: question,
+          proposedPatch: patch,
+          changes,
+        });
+      }
     } catch (err) {
       const needsKey =
         err instanceof FriendlyAIError &&
@@ -218,6 +239,49 @@ export default function QuestionAIActions({
           );
         })}
       </div>
+
+      {pendingDiff && (
+        <div className="space-y-2 rounded-lg border border-[#0F5E4D]/35 bg-white p-2.5 text-[11px]">
+          <div className="font-semibold text-[#0F5E4D]">
+            {uiLang === 'bn'
+              ? `প্রস্তাবিত পরিবর্তন (${pendingDiff.actionLabel})`
+              : uiLang === 'ar'
+              ? `التغيير المقترح (${pendingDiff.actionLabel})`
+              : `Suggested change (${pendingDiff.actionLabel})`}
+          </div>
+          <div className="space-y-1.5">
+            {pendingDiff.changes.slice(0, 4).map((ch) => (
+              <div key={ch.field} className="space-y-0.5 rounded border border-[#E2E6EC] bg-[#FAFBFD] p-1.5">
+                <div className="text-[10px] font-semibold uppercase text-[#64748B]">{ch.field}</div>
+                <div className="line-through decoration-[#DC2626]/60 text-[#64748B]">{ch.before}</div>
+                <div className="font-medium text-[#0F5E4D]">{ch.after}</div>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                onApplyPatch(pendingDiff.proposedPatch);
+                setPendingDiff(null);
+                setOpen(false);
+              }}
+              className="inline-flex min-h-[28px] items-center gap-1 rounded-md bg-[#0F5E4D] px-2.5 py-1 font-medium text-white hover:bg-[#0B4A3C]"
+            >
+              <Check className="h-3 w-3" />
+              {uiLang === 'bn' ? 'গ্রহণ করুন' : uiLang === 'ar' ? 'قبول' : 'Accept'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingDiff(null)}
+              className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 py-1 font-medium text-[#475569] hover:bg-[#F8FAFC]"
+            >
+              <X className="h-3 w-3" />
+              {uiLang === 'bn' ? 'বাতিল' : uiLang === 'ar' ? 'رفض' : 'Reject'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#991B1B]">

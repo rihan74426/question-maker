@@ -24,6 +24,7 @@ export type NumberingStyle =
   | 'ar-alpha'
   | 'bullet'
   | 'none';
+export type TextAlignOption = 'start' | 'center' | 'end' | 'justify';
 export type McqColsOption = 'auto' | 1 | 2 | 4;
 export type SubItemStyle = 'bn-paren' | 'en-paren' | 'roman' | 'bn-num' | 'ar-num' | 'ar-alpha';
 export type GridMode = 'empty' | 'fill' | 'label-eq' | 'arrange';
@@ -125,11 +126,13 @@ export interface PaperQuestion {
   boxCount?: number;
   boxRows?: number;
   traceText?: string;
-  // Optional layout controls (Word-like breaks & text alignment)
+  // Optional layout controls (Word-like breaks & per-line text alignment)
   breakBefore?: 'none' | 'column' | 'page';
-  align?: 'start' | 'center' | 'end';
+  align?: TextAlignOption;
+  lineAligns?: Record<string, TextAlignOption>;
   // Optional metadata for bank/AI
   topic?: string;
+  difficulty?: 'easy' | 'standard' | 'challenging';
   source?: 'manual' | 'ai';
 }
 
@@ -193,6 +196,7 @@ export interface QuestionPaper {
   schemaVersion?: number;
   revisionId?: number;
   blueprint?: ExamBlueprint;
+  headerAligns?: Partial<Record<PreviewHeaderField, TextAlignOption>>;
   aiGenerated?: boolean;
   updatedAt: string;
   settings: PaperSettings;
@@ -253,6 +257,14 @@ export interface BankQuestion {
   savedAt: string;
   paperLang: PaperLang;
   topic: string;
+  className?: string;
+  subject?: string;
+  chapter?: string;
+  difficulty?: 'easy' | 'standard' | 'challenging';
+  answerSummary?: string;
+  verified?: boolean;
+  lastUsedAt?: string;
+  usageCount?: number;
   question: PaperQuestion;
 }
 

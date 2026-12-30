@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlignCenter,
+  AlignJustify,
   AlignLeft,
   AlignRight,
   ArrowDown,
@@ -27,6 +29,7 @@ import {
   QuestionKind,
   QuestionPaper,
   SchoolProfile,
+  TextAlignOption,
 } from '../types';
 import {
   createId,
@@ -39,7 +42,7 @@ import {
   toLocalDigits,
 } from '../utils/numbering';
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
-import { PaginatedSheet, paginatePaperItems } from '../utils/paginatePaper';
+import { PaginatedPlacement, PaginatedSheet, paginatePaperItems } from '../utils/paginatePaper';
 import DrawingShape from './DrawingShape';
 import MathText from './MathText';
 
@@ -345,20 +348,91 @@ export default function PaperPreview({
     });
   };
 
-  const cycleQuestionAlign = (questionId: string) => {
+  const alignClassFor = (align?: TextAlignOption): string =>
+    align === 'center'
+      ? 'text-center'
+      : align === 'end'
+      ? 'text-end'
+      : align === 'justify'
+      ? 'text-justify'
+      : 'text-start';
+
+  const setQuestionAlign = (questionId: string, align: TextAlignOption) => {
     if (!onInlineUpdatePaper) return;
     onInlineUpdatePaper({
       ...paper,
       updatedAt: new Date().toISOString(),
-      questions: paper.questions.map((q) => {
-        if (q.id !== questionId) return q;
-        const cur = q.align || 'start';
-        const next: 'start' | 'center' | 'end' =
-          cur === 'start' ? 'center' : cur === 'center' ? 'end' : 'start';
-        return { ...q, align: next };
-      }),
+      questions: paper.questions.map((q) => (q.id === questionId ? { ...q, align } : q)),
     });
   };
+
+  const setQuestionLineAlign = (questionId: string, lineKey: string, align: TextAlignOption) => {
+    if (!onInlineUpdatePaper) return;
+    onInlineUpdatePaper({
+      ...paper,
+      updatedAt: new Date().toISOString(),
+      questions: paper.questions.map((q) =>
+        q.id === questionId
+          ? { ...q, lineAligns: { ...(q.lineAligns ?? {}), [lineKey]: align } }
+          : q
+      ),
+    });
+  };
+
+  const setHeaderAlign = (field: PreviewHeaderField, align: TextAlignOption) => {
+    if (!onInlineUpdatePaper) return;
+    onInlineUpdatePaper({
+      ...paper,
+      updatedAt: new Date().toISOString(),
+      headerAligns: { ...(paper.headerAligns ?? {}), [field]: align },
+    });
+  };
+
+  const renderAlignButtons = (
+    current: TextAlignOption | undefined,
+    onSelect: (next: TextAlignOption) => void
+  ) => {
+    const cur: TextAlignOption = current ?? 'start';
+    const opts: Array<{ id: TextAlignOption; label: string; icon: React.ReactNode }> = [
+      { id: 'start', label: lang === 'bn' ? 'বামে' : lang === 'ar' ? 'بداية' : 'Align left', icon: <AlignLeft className="h-3 w-3" /> },
+      { id: 'center', label: lang === 'bn' ? 'মাঝে' : lang === 'ar' ? 'توسيط' : 'Align center', icon: <AlignCenter className="h-3 w-3" /> },
+      { id: 'end', label: lang === 'bn' ? 'ডানে' : lang === 'ar' ? 'نهاية' : 'Align right', icon: <AlignRight className="h-3 w-3" /> },
+      { id: 'justify', label: lang === 'bn' ? 'সমান্তরাল' : lang === 'ar' ? 'ضبط' : 'Justify', icon: <AlignJustify className="h-3 w-3" /> },
+    ];
+    return opts.map((opt) => (
+      <button
+        key={opt.id}
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(opt.id);
+        }}
+        title={opt.label}
+        aria-label={opt.label}
+        className={`rounded p-0.5 transition-colors ${
+          cur === opt.id
+            ? 'bg-[#0F5E4D] text-white'
+            : 'text-[#334155] hover:bg-[#F1F5F9]'
+        }`}
+      >
+        {opt.icon}
+      </button>
+    ));
+  };
+
+  const renderLineAlignBar = (
+    current: TextAlignOption | undefined,
+    onSelect: (next: TextAlignOption) => void
+  ) => (
+    <div
+      className="no-print paper-line-align-bar"
+      onClick={(e) => e.stopPropagation()}
+      role="toolbar"
+      aria-label={tAlign}
+    >
+      {renderAlignButtons(current, onSelect)}
+    </div>
+  );
 
   const duplicateQuestionInline = (questionId: string) => {
     if (onInlineDuplicateQuestion) {
@@ -615,49 +689,67 @@ export default function PaperPreview({
           )}
           <div className="px-16 text-center">
             {paper.schoolName.trim() && (
-              <h1 className="text-[1.45em] font-bold leading-snug text-[#0F172A]">
-                {renderHeaderField('schoolName', paper.schoolName, paper.schoolName)}
-              </h1>
+              <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.schoolName ?? 'center')}`}>
+                {canEdit && renderLineAlignBar(paper.headerAligns?.schoolName ?? 'center', (a) => setHeaderAlign('schoolName', a))}
+                <h1 className="text-[1.45em] font-bold leading-snug text-[#0F172A]">
+                  {renderHeaderField('schoolName', paper.schoolName, paper.schoolName)}
+                </h1>
+              </div>
             )}
             {paper.schoolNameAlt?.trim() && (
-              <p
-                dir="auto"
-                className="mt-0.5 text-[1.08em] font-semibold leading-snug text-[#0F172A]"
-              >
-                {renderHeaderField('schoolNameAlt', paper.schoolNameAlt, paper.schoolNameAlt, 'auto')}
-              </p>
+              <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.schoolNameAlt ?? 'center')}`}>
+                {canEdit && renderLineAlignBar(paper.headerAligns?.schoolNameAlt ?? 'center', (a) => setHeaderAlign('schoolNameAlt', a))}
+                <p
+                  dir="auto"
+                  className="mt-0.5 text-[1.08em] font-semibold leading-snug text-[#0F172A]"
+                >
+                  {renderHeaderField('schoolNameAlt', paper.schoolNameAlt, paper.schoolNameAlt, 'auto')}
+                </p>
+              </div>
             )}
             {paper.schoolAddress.trim() && (
-              <p className="text-[0.82em] text-[#334155]">
-                {renderHeaderField('schoolAddress', paper.schoolAddress, paper.schoolAddress)}
-              </p>
+              <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.schoolAddress ?? 'center')}`}>
+                {canEdit && renderLineAlignBar(paper.headerAligns?.schoolAddress ?? 'center', (a) => setHeaderAlign('schoolAddress', a))}
+                <p className="text-[0.82em] text-[#334155]">
+                  {renderHeaderField('schoolAddress', paper.schoolAddress, paper.schoolAddress)}
+                </p>
+              </div>
             )}
             {paper.examTitle.trim() && (
-              <p className="mt-0.5 text-[0.98em] font-semibold text-[#0F172A]">
-                {renderHeaderField('examTitle', paper.examTitle, paper.examTitle)}
-              </p>
+              <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.examTitle ?? 'center')}`}>
+                {canEdit && renderLineAlignBar(paper.headerAligns?.examTitle ?? 'center', (a) => setHeaderAlign('examTitle', a))}
+                <p className="mt-0.5 text-[0.98em] font-semibold text-[#0F172A]">
+                  {renderHeaderField('examTitle', paper.examTitle, paper.examTitle)}
+                </p>
+              </div>
             )}
             {paper.className.trim() && (
-              <p className="text-[0.92em] text-[#111827]">
-                {renderHeaderField(
-                  'className',
-                  paper.className,
-                  <>
-                    {labels.cls}: {paper.className}
-                  </>
-                )}
-              </p>
+              <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.className ?? 'center')}`}>
+                {canEdit && renderLineAlignBar(paper.headerAligns?.className ?? 'center', (a) => setHeaderAlign('className', a))}
+                <p className="text-[0.92em] text-[#111827]">
+                  {renderHeaderField(
+                    'className',
+                    paper.className,
+                    <>
+                      {labels.cls}: {paper.className}
+                    </>
+                  )}
+                </p>
+              </div>
             )}
             {paper.subject.trim() && (
-              <p className="text-[0.92em] text-[#111827]">
-                {renderHeaderField(
-                  'subject',
-                  paper.subject,
-                  <>
-                    {labels.subject}: {paper.subject}
-                  </>
-                )}
-              </p>
+              <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.subject ?? 'center')}`}>
+                {canEdit && renderLineAlignBar(paper.headerAligns?.subject ?? 'center', (a) => setHeaderAlign('subject', a))}
+                <p className="text-[0.92em] text-[#111827]">
+                  {renderHeaderField(
+                    'subject',
+                    paper.subject,
+                    <>
+                      {labels.subject}: {paper.subject}
+                    </>
+                  )}
+                </p>
+              </div>
             )}
           </div>
         </div>
@@ -695,9 +787,12 @@ export default function PaperPreview({
         {studentBoxes}
 
         {paper.instructions.trim() && (
-          <p className="mt-2 text-[0.84em] italic text-[#334155]">
-            {renderHeaderField('instructions', paper.instructions, paper.instructions)}
-          </p>
+          <div className={`preview-line-host mt-2 ${alignClassFor(paper.headerAligns?.instructions ?? 'start')}`}>
+            {canEdit && renderLineAlignBar(paper.headerAligns?.instructions ?? 'start', (a) => setHeaderAlign('instructions', a))}
+            <p className="text-[0.84em] italic text-[#334155]">
+              {renderHeaderField('instructions', paper.instructions, paper.instructions)}
+            </p>
+          </div>
         )}
       </div>
     ) : (
@@ -720,24 +815,36 @@ export default function PaperPreview({
           )}
           <div className={settings.headerTemplate === 'minimal' ? 'flex-1 text-start' : 'text-center'}>
             {paper.schoolName.trim() && (
-              <h1 className="text-[1.4em] font-bold leading-tight text-[#0F172A]">
-                {renderHeaderField('schoolName', paper.schoolName, paper.schoolName)}
-              </h1>
+              <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.schoolName ?? (settings.headerTemplate === 'minimal' ? 'start' : 'center'))}`}>
+                {canEdit && renderLineAlignBar(paper.headerAligns?.schoolName ?? (settings.headerTemplate === 'minimal' ? 'start' : 'center'), (a) => setHeaderAlign('schoolName', a))}
+                <h1 className="text-[1.4em] font-bold leading-tight text-[#0F172A]">
+                  {renderHeaderField('schoolName', paper.schoolName, paper.schoolName)}
+                </h1>
+              </div>
             )}
             {paper.schoolNameAlt?.trim() && (
-              <p dir="auto" className="mt-0.5 text-[1em] font-semibold text-[#1E293B]">
-                {renderHeaderField('schoolNameAlt', paper.schoolNameAlt, paper.schoolNameAlt, 'auto')}
-              </p>
+              <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.schoolNameAlt ?? (settings.headerTemplate === 'minimal' ? 'start' : 'center'))}`}>
+                {canEdit && renderLineAlignBar(paper.headerAligns?.schoolNameAlt ?? (settings.headerTemplate === 'minimal' ? 'start' : 'center'), (a) => setHeaderAlign('schoolNameAlt', a))}
+                <p dir="auto" className="mt-0.5 text-[1em] font-semibold text-[#1E293B]">
+                  {renderHeaderField('schoolNameAlt', paper.schoolNameAlt, paper.schoolNameAlt, 'auto')}
+                </p>
+              </div>
             )}
             {paper.schoolAddress.trim() && (
-              <p className="mt-0.5 text-[0.86em] text-[#334155]">
-                {renderHeaderField('schoolAddress', paper.schoolAddress, paper.schoolAddress)}
-              </p>
+              <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.schoolAddress ?? (settings.headerTemplate === 'minimal' ? 'start' : 'center'))}`}>
+                {canEdit && renderLineAlignBar(paper.headerAligns?.schoolAddress ?? (settings.headerTemplate === 'minimal' ? 'start' : 'center'), (a) => setHeaderAlign('schoolAddress', a))}
+                <p className="mt-0.5 text-[0.86em] text-[#334155]">
+                  {renderHeaderField('schoolAddress', paper.schoolAddress, paper.schoolAddress)}
+                </p>
+              </div>
             )}
             {paper.examTitle.trim() && (
-              <p className="mt-1 text-[1.05em] font-semibold text-[#0F172A]">
-                {renderHeaderField('examTitle', paper.examTitle, paper.examTitle)}
-              </p>
+              <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.examTitle ?? (settings.headerTemplate === 'minimal' ? 'start' : 'center'))}`}>
+                {canEdit && renderLineAlignBar(paper.headerAligns?.examTitle ?? (settings.headerTemplate === 'minimal' ? 'start' : 'center'), (a) => setHeaderAlign('examTitle', a))}
+                <p className="mt-1 text-[1.05em] font-semibold text-[#0F172A]">
+                  {renderHeaderField('examTitle', paper.examTitle, paper.examTitle)}
+                </p>
+              </div>
             )}
           </div>
         </div>
@@ -790,9 +897,12 @@ export default function PaperPreview({
         {studentBoxes}
 
         {paper.instructions.trim() && (
-          <p className="mt-2 text-[0.85em] italic text-[#334155]">
-            {renderHeaderField('instructions', paper.instructions, paper.instructions)}
-          </p>
+          <div className={`preview-line-host mt-2 ${alignClassFor(paper.headerAligns?.instructions ?? 'start')}`}>
+            {canEdit && renderLineAlignBar(paper.headerAligns?.instructions ?? 'start', (a) => setHeaderAlign('instructions', a))}
+            <p className="text-[0.85em] italic text-[#334155]">
+              {renderHeaderField('instructions', paper.instructions, paper.instructions)}
+            </p>
+          </div>
         )}
       </div>
     );
@@ -832,16 +942,21 @@ export default function PaperPreview({
     );
   };
 
-  // Render a single question/section/passage block (shared by real pages & offscreen measurement)
-  const renderQuestionItem = (qId: string, measureOnly = false) => {
+  // Render a single question/section/passage block (or split slice of a tall group)
+  const renderQuestionItem = (
+    qId: string,
+    measureOnly = false,
+    placement?: PaginatedPlacement
+  ) => {
     const q = paper.questions.find((item) => item.id === qId);
     if (!q) return null;
     const isInteractive = interactive && !measureOnly;
     const isCanEdit = canEdit && !measureOnly;
     const isCanDrag = canDrag && !measureOnly;
     const qIdx = questionIndexMap.get(q.id) ?? -1;
-    const alignClass =
-      q.align === 'center' ? 'text-center' : q.align === 'end' ? 'text-end' : 'text-start';
+    const alignClass = alignClassFor(q.align);
+    const isContinuation = Boolean(placement?.isContinuation);
+    const sliceKey = placement?.subRange ? `${q.id}:${placement.subRange.start}-${placement.subRange.end}` : q.id;
 
     if (q.kind === 'section') {
       const secTarget: PreviewTarget = { kind: 'section', questionId: q.id };
@@ -900,21 +1015,9 @@ export default function PaperPreview({
                 <Pencil className="h-2.5 w-2.5" />
                 {tEdit}
               </button>
-              <button
-                type="button"
-                onClick={() => cycleQuestionAlign(q.id)}
-                title={tAlign}
-                aria-label={tAlign}
-                className="rounded p-0.5 hover:bg-[#F1F5F9]"
-              >
-                {q.align === 'center' ? (
-                  <AlignCenter className="h-2.5 w-2.5" />
-                ) : q.align === 'end' ? (
-                  <AlignRight className="h-2.5 w-2.5" />
-                ) : (
-                  <AlignLeft className="h-2.5 w-2.5" />
-                )}
-              </button>
+              <div className="inline-flex items-center border-x border-[#CBD5E1] px-0.5">
+                {renderAlignButtons(q.align, (a) => setQuestionAlign(q.id, a))}
+              </div>
               <button
                 type="button"
                 onClick={() => cycleQuestionBreak(q.id)}
@@ -1082,17 +1185,24 @@ export default function PaperPreview({
               </div>
             )}
             {q.passageTitle?.trim() && (
-              <h3 className="mb-1 text-center text-[1.02em] font-bold text-[#0F172A]">
-                {q.passageTitle}
-              </h3>
+              <div className={`preview-line-host mb-1 ${alignClassFor(q.lineAligns?.passageTitle ?? 'center')}`}>
+                {isCanEdit && renderLineAlignBar(q.lineAligns?.passageTitle ?? 'center', (a) => setQuestionLineAlign(q.id, 'passageTitle', a))}
+                <h3 className="text-[1.02em] font-bold text-[#0F172A]">
+                  {q.passageTitle}
+                </h3>
+              </div>
             )}
             {q.text.trim() && (
-              <p className="mb-1 text-[0.96em] font-semibold text-[#0F172A]">
-                <MathText text={q.text} />
-              </p>
+              <div className={`preview-line-host mb-1 ${alignClassFor(q.lineAligns?.passagePrompt ?? q.align ?? 'start')}`}>
+                {isCanEdit && renderLineAlignBar(q.lineAligns?.passagePrompt ?? q.align ?? 'start', (a) => setQuestionLineAlign(q.id, 'passagePrompt', a))}
+                <p className="text-[0.96em] font-semibold text-[#0F172A]">
+                  <MathText text={q.text} />
+                </p>
+              </div>
             )}
             {q.passageBody?.trim() && (
-              <div className="whitespace-pre-line rounded-[2px] border border-[#CBD5E1] px-3 py-2 text-[0.93em] leading-relaxed text-[#111827]">
+              <div className={`preview-line-host whitespace-pre-line rounded-[2px] border border-[#CBD5E1] px-3 py-2 text-[0.93em] leading-relaxed text-[#111827] ${alignClassFor(q.lineAligns?.passageBody ?? q.align ?? 'start')}`}>
+                {isCanEdit && renderLineAlignBar(q.lineAligns?.passageBody ?? q.align ?? 'start', (a) => setQuestionLineAlign(q.id, 'passageBody', a))}
                 <MathText text={q.passageBody} />
               </div>
             )}
@@ -1122,7 +1232,7 @@ export default function PaperPreview({
 
       return (
         <div
-          key={q.id}
+          key={sliceKey}
           dir={qIsRtl ? 'rtl' : 'ltr'}
           {...(isInteractive ? getDragProps(q.id, isQEditing) : {})}
           onClick={
@@ -1204,21 +1314,9 @@ export default function PaperPreview({
                 >
                   <Underline className="h-2.5 w-2.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => cycleQuestionAlign(q.id)}
-                  title={tAlign}
-                  aria-label={tAlign}
-                  className="rounded p-0.5 hover:bg-[#F1F5F9]"
-                >
-                  {q.align === 'center' ? (
-                    <AlignCenter className="h-2.5 w-2.5" />
-                  ) : q.align === 'end' ? (
-                    <AlignRight className="h-2.5 w-2.5" />
-                  ) : (
-                    <AlignLeft className="h-2.5 w-2.5" />
-                  )}
-                </button>
+              </div>
+              <div className="me-0.5 inline-flex items-center border-e border-[#CBD5E1] pe-0.5">
+                {renderAlignButtons(q.align, (a) => setQuestionAlign(q.id, a))}
               </div>
               {q.kind !== 'cq' && (
                 <div className="me-0.5 inline-flex items-center border-e border-[#CBD5E1] pe-0.5">
@@ -1522,49 +1620,74 @@ export default function PaperPreview({
             </div>
           )}
 
-          {/* Group / Sub-item List (Word Meanings, Fill-in lists, Short Qs, Poems, Translations) */}
-          {q.kind === 'group' && (
-            <div className="mt-1.5 ps-5">
-              {q.wordList?.trim() && (
-                <div
-                  className={
-                    q.wordListBoxed
-                      ? 'mb-2 rounded-[2px] border border-[#1E293B] px-3 py-1.5 text-center text-[0.94em] leading-relaxed text-[#111827]'
-                      : 'mb-1.5 text-[0.94em] leading-relaxed text-[#111827]'
-                  }
-                >
-                  {q.wordList}
-                </div>
-              )}
-              {q.subItems && q.subItems.length > 0 && (
-                <div
-                  className={`grid gap-x-5 gap-y-1 text-[0.94em] ${
-                    q.subCols === 3
-                      ? 'grid-cols-3'
-                      : q.subCols === 2
-                      ? 'grid-cols-2'
-                      : 'grid-cols-1'
-                  }`}
-                >
-                  {q.subItems.map((item, idx) => (
-                    <div key={item.id} className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <span className="me-1.5 font-semibold">
-                          {formatSubItemLabel(idx, subStyle)}
-                        </span>
-                        <MathText text={item.text} />
-                      </div>
-                      {item.marks && item.marks > 0 ? (
-                        <span className="shrink-0 font-mono text-[0.84em] text-[#334155] tabular-nums">
-                          {formatMarksBadge(item.marks, lang, useBrackets, useLocal)}
-                        </span>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          {/* Group / Sub-item List (supports Word-like column/page splitting + per-line hover alignment) */}
+          {q.kind === 'group' && (() => {
+            const allSubs = q.subItems ?? [];
+            const startIdx = placement?.subRange?.start ?? 0;
+            const endIdx = placement?.subRange?.end ?? allSubs.length;
+            const visibleSubs = allSubs.slice(startIdx, endIdx);
+            return (
+              <div className="mt-1.5 ps-5">
+                {isContinuation && (
+                  <div className="mb-1 text-[0.78em] italic text-[#64748B]">
+                    {lang === 'bn'
+                      ? `(${numLabel} নং প্রশ্নের বাকি অংশ)`
+                      : lang === 'ar'
+                      ? `(تكملة السؤال ${numLabel})`
+                      : `(cont. ${numLabel})`}
+                  </div>
+                )}
+                {!isContinuation && q.wordList?.trim() && (
+                  <div
+                    className={
+                      q.wordListBoxed
+                        ? 'mb-2 rounded-[2px] border border-[#1E293B] px-3 py-1.5 text-center text-[0.94em] leading-relaxed text-[#111827]'
+                        : 'mb-1.5 text-[0.94em] leading-relaxed text-[#111827]'
+                    }
+                  >
+                    {q.wordList}
+                  </div>
+                )}
+                {visibleSubs.length > 0 && (
+                  <div
+                    className={`grid gap-x-5 gap-y-1 text-[0.94em] ${
+                      q.subCols === 3
+                        ? 'grid-cols-3'
+                        : q.subCols === 2
+                        ? 'grid-cols-2'
+                        : 'grid-cols-1'
+                    }`}
+                  >
+                    {visibleSubs.map((item, localIdx) => {
+                      const absIdx = startIdx + localIdx;
+                      const lineKey = `sub:${item.id}`;
+                      const subAlign = q.lineAligns?.[lineKey] ?? q.align ?? 'start';
+                      return (
+                        <div
+                          key={item.id}
+                          data-measure-sub-id={measureOnly ? `${q.id}:${absIdx}` : undefined}
+                          className={`preview-line-host flex items-start justify-between gap-2 ${alignClassFor(subAlign)}`}
+                        >
+                          {isCanEdit && renderLineAlignBar(subAlign, (a) => setQuestionLineAlign(q.id, lineKey, a))}
+                          <div className="min-w-0 flex-1">
+                            <span className="me-1.5 font-semibold">
+                              {formatSubItemLabel(absIdx, subStyle)}
+                            </span>
+                            <MathText text={item.text} />
+                          </div>
+                          {item.marks && item.marks > 0 ? (
+                            <span className="shrink-0 font-mono text-[0.84em] text-[#334155] tabular-nums">
+                              {formatMarksBadge(item.marks, lang, useBrackets, useLocal)}
+                            </span>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* CQ Sub-parts */}
           {q.kind === 'cq' && q.parts && q.parts.length > 0 && (
@@ -1596,10 +1719,14 @@ export default function PaperPreview({
                           }
                         : undefined
                     }
-                    className={`relative flex items-start justify-between gap-3 ${
-                      interactive ? 'preview-editable px-1' : ''
-                    } ${isPartSelected ? 'preview-selected' : ''}`}
+                    className={`preview-line-host relative flex items-start justify-between gap-3 ${alignClassFor(
+                      q.lineAligns?.[`part:${part.id}`] ?? q.align ?? 'start'
+                    )} ${interactive ? 'preview-editable px-1' : ''} ${isPartSelected ? 'preview-selected' : ''}`}
                   >
+                    {isCanEdit && !isPartEditing &&
+                      renderLineAlignBar(q.lineAligns?.[`part:${part.id}`] ?? q.align ?? 'start', (a) =>
+                        setQuestionLineAlign(q.id, `part:${part.id}`, a)
+                      )}
                     <div className="min-w-0 flex-1">
                       <span className="me-1.5 font-semibold">({part.label})</span>
                       {isPartEditing ? (
@@ -1859,11 +1986,26 @@ export default function PaperPreview({
     const items = paper.questions.map((q) => {
       const el = sandbox.querySelector<HTMLElement>(`[data-measure-id="${q.id}"]`);
       const h = el ? Math.ceil(el.getBoundingClientRect().height) : 44;
+      let groupHeadHeightPx: number | undefined;
+      let subItemHeightsPx: number[] | undefined;
+      if (q.kind === 'group' && q.subItems && q.subItems.length >= 2 && (q.subCols ?? 1) === 1) {
+        const subEls = Array.from(
+          sandbox.querySelectorAll<HTMLElement>(`[data-measure-sub-id^="${q.id}:"]`)
+        );
+        if (subEls.length === q.subItems.length) {
+          const measuredSubs = subEls.map((subEl) => Math.ceil(subEl.getBoundingClientRect().height + 4));
+          const sumSubs = measuredSubs.reduce((a, b) => a + b, 0);
+          subItemHeightsPx = measuredSubs;
+          groupHeadHeightPx = Math.max(24, h - sumSubs);
+        }
+      }
       return {
         id: q.id,
         isSection: q.kind === 'section',
         heightPx: h,
         breakBefore: q.breakBefore,
+        groupHeadHeightPx,
+        subItemHeightsPx,
       };
     });
     const nextPages = paginatePaperItems({
@@ -1878,16 +2020,25 @@ export default function PaperPreview({
       if (
         prev &&
         prev.length === nextPages.length &&
-        prev.every(
-          (p, pi) =>
-            p.hasHeader === nextPages[pi].hasHeader &&
-            p.cols.length === nextPages[pi].cols.length &&
-            p.cols.every(
-              (c, ci) =>
-                c.length === nextPages[pi].cols[ci].length &&
-                c.every((id, ii) => id === nextPages[pi].cols[ci][ii])
-            )
-        )
+        prev.every((p, pi) => {
+          const np = nextPages[pi];
+          if (p.hasHeader !== np.hasHeader || p.cols.length !== np.cols.length) return false;
+          const pPlace =
+            p.colPlacements ?? p.cols.map((c) => c.map((id): { id: string; subRange?: { start: number; end: number }; isContinuation?: boolean } => ({ id })));
+          const npPlace =
+            np.colPlacements ?? np.cols.map((c) => c.map((id): { id: string; subRange?: { start: number; end: number }; isContinuation?: boolean } => ({ id })));
+          return pPlace.every(
+            (col, ci) =>
+              col.length === npPlace[ci].length &&
+              col.every(
+                (item, ii) =>
+                  item.id === npPlace[ci][ii].id &&
+                  item.subRange?.start === npPlace[ci][ii].subRange?.start &&
+                  item.subRange?.end === npPlace[ci][ii].subRange?.end &&
+                  Boolean(item.isContinuation) === Boolean(npPlace[ci][ii].isContinuation)
+              )
+          );
+        })
       ) {
         return prev;
       }
@@ -2009,10 +2160,10 @@ export default function PaperPreview({
         data-open={isOpen ? 'true' : 'false'}
         onClick={(e) => e.stopPropagation()}
         className={`no-print relative z-20 ${
-          prominent ? 'my-2 opacity-100' : 'paper-insert-slot -mt-2 mb-1 h-4 flex items-center'
+          prominent ? 'my-2 opacity-100' : 'paper-insert-slot h-0'
         }`}
       >
-        <div className={`flex w-full items-center gap-1.5 ${prominent ? '' : 'opacity-100'}`}>
+        <div className={`flex w-full items-center gap-1.5 ${prominent ? '' : 'absolute -top-2 inset-x-0'}`}>
           <span className="flex-1 border-t border-dashed border-[#0F5E4D]/35" />
           <button
             type="button"
@@ -2155,35 +2306,37 @@ export default function PaperPreview({
     <div className="print-only-container relative w-full">
       <style>{`${pageRule}\n.paper-cols-2:not(.paper-cols-rule) { column-rule: none !important; }\n@media print { .paper-cols-2 { column-fill: auto !important; } }`}</style>
 
-      {/* Offscreen exact-width measurement sandbox for deterministic page & column breaks */}
-      {shouldPaginate && (
-        <div
-          ref={measureRef}
-          aria-hidden="true"
-          dir={isRtl ? 'rtl' : 'ltr'}
-          className={`no-print pointer-events-none ${fontClass}`}
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: '-99999px',
-            visibility: 'hidden',
-            fontSize: `${settings.fontSizePt}pt`,
-            width: `${innerWidthPx}px`,
-            zIndex: -1,
-          }}
-        >
-          <div data-measure-header="true" style={{ width: `${measureHeaderWidthPx}px` }}>
-            {headerNode}
-          </div>
-          <div style={{ width: `${measureColWidthPx}px` }}>
-            {paper.questions.map((q) => (
-              <div key={q.id} data-measure-id={q.id} style={{ display: 'flow-root' }}>
-                {renderQuestionItem(q.id, true)}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Offscreen UNSCALED measurement portal in document.body so ZoomablePaperFrame transform:scale() and hidden mobile panes never corrupt column/page breaks */}
+      {shouldPaginate && typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={measureRef}
+            aria-hidden="true"
+            dir={isRtl ? 'rtl' : 'ltr'}
+            className={`no-print pointer-events-none ${fontClass}`}
+            style={{
+              position: 'fixed',
+              top: 0,
+              left: '-99999px',
+              visibility: 'hidden',
+              fontSize: `${settings.fontSizePt}pt`,
+              width: `${innerWidthPx}px`,
+              zIndex: -1,
+            }}
+          >
+            <div data-measure-header="true" style={{ width: `${measureHeaderWidthPx}px`, display: 'flow-root' }}>
+              {headerNode}
+            </div>
+            <div style={{ width: `${measureColWidthPx}px` }}>
+              {paper.questions.map((q) => (
+                <div key={q.id} data-measure-id={q.id} style={{ display: 'flow-root' }}>
+                  {renderQuestionItem(q.id, true)}
+                </div>
+              ))}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {twoUp ? (
         <div
@@ -2216,15 +2369,28 @@ export default function PaperPreview({
           {headerNode}
           {paper.questions.length === 0 ? (
             renderEmptyState()
-          ) : settings.columns === 2 ? (
-            <div
-              className="grid grid-cols-2"
-              style={{ columnGap: `${COL_GAP_MM}mm` }}
-            >
-              <div>{paper.questions.filter((_, i) => i % 2 === 0).map((q) => renderQuestionItem(q.id, false))}</div>
-              <div>{paper.questions.filter((_, i) => i % 2 === 1).map((q) => renderQuestionItem(q.id, false))}</div>
-            </div>
-          ) : (
+          ) : settings.columns === 2 ? (() => {
+            const half = Math.ceil(paper.questions.length / 2);
+            return (
+              <div
+                className="relative grid grid-cols-2"
+                style={{ columnGap: `${COL_GAP_MM}mm` }}
+              >
+                {showColDivider && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l border-[#CBD5E1]"
+                  />
+                )}
+                <div className="min-w-0">
+                  {paper.questions.slice(0, half).map((q) => renderQuestionItem(q.id, false))}
+                </div>
+                <div className="min-w-0">
+                  {paper.questions.slice(half).map((q) => renderQuestionItem(q.id, false))}
+                </div>
+              </div>
+            );
+          })() : (
             paper.questions.map((q) => renderQuestionItem(q.id, false))
           )}
         </div>
@@ -2234,6 +2400,10 @@ export default function PaperPreview({
             const isLastSheet = sheetIdx === activePages.length - 1;
             const col0Ids = sheet.cols[0] ?? [];
             const col1Ids = sheet.cols[1] ?? [];
+            const col0Placements: PaginatedPlacement[] =
+              sheet.colPlacements?.[0] ?? col0Ids.map((id) => ({ id }));
+            const col1Placements: PaginatedPlacement[] =
+              sheet.colPlacements?.[1] ?? col1Ids.map((id) => ({ id }));
             const pageLabel =
               lang === 'bn'
                 ? `পৃষ্ঠা ${toLocalDigits(sheetIdx + 1, 'bn', true)} / ${toLocalDigits(totalSheetCount, 'bn', true)}`
@@ -2249,7 +2419,7 @@ export default function PaperPreview({
                 className={`paper-sheet paper-sheet-paginated relative mx-auto box-border flex flex-col ${fontClass}`}
                 style={{
                   width: `${sizeMeta.width}mm`,
-                  height: `${sizeMeta.height}mm`,
+                  minHeight: `${sizeMeta.height}mm`,
                   padding: `${settings.marginMm}mm`,
                   fontSize: `${settings.fontSizePt}pt`,
                 }}
@@ -2275,36 +2445,42 @@ export default function PaperPreview({
                   <>
                     {sheet.hasHeader && headerNode}
                     <div
-                      className="grid min-h-0 flex-1 grid-cols-2"
+                      className="relative grid min-h-0 flex-1 grid-cols-2"
                       style={{ columnGap: `${COL_GAP_MM}mm` }}
                     >
+                      {showColDivider && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l border-[#CBD5E1]"
+                        />
+                      )}
                       <div
-                        className={`min-w-0 ${showColDivider ? 'border-e border-[#CBD5E1] pe-[3.5mm]' : ''}`}
+                        className="min-w-0"
                         onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
                         onDrop={canDrag ? (e) => handleEmptyColDrop(e, col0Ids) : undefined}
                       >
-                        {col0Ids.map((id) => {
-                          const qIdx = questionIndexMap.get(id) ?? 0;
+                        {col0Placements.map((placement, pIdx) => {
+                          const qIdx = questionIndexMap.get(placement.id) ?? 0;
                           return (
-                            <div key={id}>
-                              {renderQuestionItem(id, false)}
-                              {renderInsertSlot(qIdx + 1, false)}
+                            <div key={`${placement.id}-${placement.subRange?.start ?? 'full'}-${pIdx}`}>
+                              {renderQuestionItem(placement.id, false, placement)}
+                              {!placement.subRange && renderInsertSlot(qIdx + 1, false)}
                             </div>
                           );
                         })}
                         {isLastSheet && col1Ids.length === 0 && renderInsertSlot(paper.questions.length, true)}
                       </div>
                       <div
-                        className={`min-w-0 ${showColDivider ? 'ps-[3.5mm]' : ''}`}
+                        className="min-w-0"
                         onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
                         onDrop={canDrag ? (e) => handleEmptyColDrop(e, col1Ids) : undefined}
                       >
-                        {col1Ids.map((id) => {
-                          const qIdx = questionIndexMap.get(id) ?? 0;
+                        {col1Placements.map((placement, pIdx) => {
+                          const qIdx = questionIndexMap.get(placement.id) ?? 0;
                           return (
-                            <div key={id}>
-                              {renderQuestionItem(id, false)}
-                              {renderInsertSlot(qIdx + 1, false)}
+                            <div key={`${placement.id}-${placement.subRange?.start ?? 'full'}-${pIdx}`}>
+                              {renderQuestionItem(placement.id, false, placement)}
+                              {!placement.subRange && renderInsertSlot(qIdx + 1, false)}
                             </div>
                           );
                         })}
@@ -2314,37 +2490,43 @@ export default function PaperPreview({
                   </>
                 ) : settings.columns === 2 && settings.columnScope === 'page' ? (
                   <div
-                    className="grid min-h-0 flex-1 grid-cols-2"
+                    className="relative grid min-h-0 flex-1 grid-cols-2"
                     style={{ columnGap: `${COL_GAP_MM}mm` }}
                   >
+                    {showColDivider && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l border-[#CBD5E1]"
+                      />
+                    )}
                     <div
-                      className={`min-w-0 ${showColDivider ? 'border-e border-[#CBD5E1] pe-[3.5mm]' : ''}`}
+                      className="min-w-0"
                       onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
                       onDrop={canDrag ? (e) => handleEmptyColDrop(e, col0Ids) : undefined}
                     >
                       {sheet.hasHeader && headerNode}
-                      {col0Ids.map((id) => {
-                        const qIdx = questionIndexMap.get(id) ?? 0;
+                      {col0Placements.map((placement, pIdx) => {
+                        const qIdx = questionIndexMap.get(placement.id) ?? 0;
                         return (
-                          <div key={id}>
-                            {renderQuestionItem(id, false)}
-                            {renderInsertSlot(qIdx + 1, false)}
+                          <div key={`${placement.id}-${placement.subRange?.start ?? 'full'}-${pIdx}`}>
+                            {renderQuestionItem(placement.id, false, placement)}
+                            {!placement.subRange && renderInsertSlot(qIdx + 1, false)}
                           </div>
                         );
                       })}
                       {isLastSheet && col1Ids.length === 0 && renderInsertSlot(paper.questions.length, true)}
                     </div>
                     <div
-                      className={`min-w-0 ${showColDivider ? 'ps-[3.5mm]' : ''}`}
+                      className="min-w-0"
                       onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
                       onDrop={canDrag ? (e) => handleEmptyColDrop(e, col1Ids) : undefined}
                     >
-                      {col1Ids.map((id) => {
-                        const qIdx = questionIndexMap.get(id) ?? 0;
+                      {col1Placements.map((placement, pIdx) => {
+                        const qIdx = questionIndexMap.get(placement.id) ?? 0;
                         return (
-                          <div key={id}>
-                            {renderQuestionItem(id, false)}
-                            {renderInsertSlot(qIdx + 1, false)}
+                          <div key={`${placement.id}-${placement.subRange?.start ?? 'full'}-${pIdx}`}>
+                            {renderQuestionItem(placement.id, false, placement)}
+                            {!placement.subRange && renderInsertSlot(qIdx + 1, false)}
                           </div>
                         );
                       })}
@@ -2358,12 +2540,12 @@ export default function PaperPreview({
                     onDrop={canDrag ? (e) => handleEmptyColDrop(e, col0Ids) : undefined}
                   >
                     {sheet.hasHeader && headerNode}
-                    {col0Ids.map((id) => {
-                      const qIdx = questionIndexMap.get(id) ?? 0;
+                    {col0Placements.map((placement, pIdx) => {
+                      const qIdx = questionIndexMap.get(placement.id) ?? 0;
                       return (
-                        <div key={id}>
-                          {renderQuestionItem(id, false)}
-                          {renderInsertSlot(qIdx + 1, false)}
+                        <div key={`${placement.id}-${placement.subRange?.start ?? 'full'}-${pIdx}`}>
+                          {renderQuestionItem(placement.id, false, placement)}
+                          {!placement.subRange && renderInsertSlot(qIdx + 1, false)}
                         </div>
                       );
                     })}

@@ -1010,4 +1010,148 @@ Here is the paper:
   assert.equal(patchConflict.reason, 'question_modified');
 }
 
+// 14. Multi-column portrait pagination, tall group splitting, Phase 3 slot planner & AI diffs
+{
+  const { paginatePaperItems } = await import('../src/utils/paginatePaper.ts');
+  const {
+    buildSlotPlanFromRequest,
+    buildSlotPlanFromBlueprint,
+    evaluateSlotResults,
+    buildTargetedRepairPrompt,
+  } = await import('../src/ai/slotPlanner.ts');
+  const { computeQuestionDiff } = await import('../src/domain/aiDiffs.ts');
+  const { createBlueprintFromPaper } = await import('../src/domain/examBlueprint.ts');
+
+  // 14a. Portrait 2-column pagination must flow col 0 -> col 1 -> page 2
+  const items = Array.from({ length: 8 }, (_, i) => ({
+    id: `q_${i + 1}`,
+    heightPx: 150,
+    isSection: false,
+  }));
+  const sheets = paginatePaperItems({
+    items,
+    columns: 2,
+    columnScope: 'questions',
+    headerHeightPx: 160,
+    pageContentHeightPx: 500,
+  });
+  assert.equal(sheets.length >= 2, true, '8 x 150px items in 2-col 500px sheet must overflow to page 2');
+  assert.equal(sheets[0].cols[0].length >= 1, true, 'Sheet 1 column 0 must contain items');
+  assert.equal(sheets[0].cols[1].length >= 1, true, 'Sheet 1 column 1 must fill before creating page 2');
+  assert.equal(sheets[1].cols[0].length >= 1, true, 'Sheet 2 column 0 must receive overflow items');
+
+  // 14b. Oversized header height must be capped so body still renders on sheet 1
+  const capped = paginatePaperItems({
+    items: [{ id: 'only', heightPx: 80, isSection: false }],
+    columns: 2,
+    columnScope: 'questions',
+    headerHeightPx: 900,
+    pageContentHeightPx: 500,
+  });
+  assert.equal(capped[0].cols[0].includes('only'), true, 'Capped header must still leave room on page 1');
+
+  // 14c. Tall single-column group question splits across pages with subRange & isContinuation
+  const splitSheets = paginatePaperItems({
+    items: [
+      {
+        id: 'grp_big',
+        heightPx: 460,
+        isSection: false,
+        subItemHeightsPx: [100, 100, 100, 100],
+        groupHeadHeightPx: 60,
+      },
+    ],
+    columns: 1,
+    columnScope: 'all',
+    headerHeightPx: 120,
+    pageContentHeightPx: 350,
+  });
+  assert.equal(splitSheets.length, 2, 'Tall group with 4 sub-items must split across 2 pages');
+  const firstPlace = splitSheets[0].colPlacements?.[0]?.[0];
+  const secondPlace = splitSheets[1].colPlacements?.[0]?.[0];
+  assert.equal(Boolean(firstPlace?.subRange), true, 'First placement must include subRange');
+  assert.equal(secondPlace?.isContinuation, true, 'Second placement must be marked as continuation');
+  assert.equal(firstPlace?.subRange?.end, secondPlace?.subRange?.start, 'Sub-ranges must be contiguous');
+
+  // 14d. Slot planner & targeted repair evaluation
+  const plan = buildSlotPlanFromRequest(
+    {
+      subject: 'Science',
+      class: 'Class 6',
+      topic: 'Cells',
+      language: 'en',
+      questionTypes: ['mcq', 'fill', 'short'],
+      difficulty: 'standard',
+      counts: { mcq: 2, short: 1, fill: 1, cq: 0 },
+      marksPerQuestion: { mcq: 1, short: 2, fill: 1, cq: 10 },
+      paperPurpose: 'question-paper',
+      examStyle: 'institution',
+    },
+    { avoidTexts: ['What is the powerhouse of the cell?'] }
+  );
+  assert.equal(plan.slots.length, 4);
+  assert.equal(plan.totalMarks, 5);
+
+  const evalRes = evaluateSlotResults(plan, [
+    {
+      id: 'ok_1',
+      kind: 'mcq',
+      text: 'Which organelle performs photosynthesis?',
+      options: ['Chloroplast', 'Nucleus', 'Ribosome', 'Golgi'],
+      answerIndex: 0,
+      marks: 1,
+    },
+    {
+      id: 'dup_1',
+      kind: 'mcq',
+      text: 'What is the powerhouse of the cell?',
+      options: ['Mitochondria', 'Vacuole', 'Lysosome', 'Wall'],
+      answerIndex: 0,
+      marks: 1,
+    },
+    {
+      id: 'bad_fill',
+      kind: 'fill',
+      text: 'Plants release oxygen during photosynthesis.',
+      marks: 1,
+    },
+    {
+      id: 'wrong_marks',
+      kind: 'short',
+      text: 'Define osmosis briefly.',
+      marks: 5,
+    },
+  ]);
+  assert.equal(evalRes.allSlotsSatisfied, false);
+  assert.equal(evalRes.validQuestions.length, 1, 'Only the non-duplicate valid MCQ should pass');
+  assert.equal(evalRes.failures.length, 3, 'Duplicate, missing blank, and wrong marks must all fail');
+  const repairPrompt = buildTargetedRepairPrompt(plan, evalRes.failures);
+  assert.equal(repairPrompt.includes('ONLY the 3 replacement'), true);
+
+  const bp = createBlueprintFromPaper(createSamplePaper());
+  bp.targetCounts = { mcq: 2, short: 0, fill: 0, cq: 1 };
+  const bpPlan = buildSlotPlanFromBlueprint(bp);
+  assert.equal(bpPlan.slots.length, 3);
+
+  // 14e. AI question diff computation
+  const beforeQ = {
+    id: 'dq1',
+    kind: 'mcq' as const,
+    text: 'Capital of France?',
+    options: ['Paris', 'Rome', 'Berlin', 'Madrid'],
+    answerIndex: 0,
+    marks: 1,
+  };
+  const afterQ = {
+    ...beforeQ,
+    text: 'Which city is the capital of France?',
+    options: ['Lyon', 'Paris', 'Rome', 'Nice'],
+    answerIndex: 1,
+  };
+  const diffs = computeQuestionDiff(beforeQ, afterQ);
+  assert.equal(diffs.some((d) => d.field === 'text'), true);
+  assert.equal(diffs.some((d) => d.field === 'options'), true);
+  assert.equal(diffs.some((d) => d.field === 'answerIndex'), true);
+}
+
 console.log('ALL_GOLDEN_CHECKS_PASSED');

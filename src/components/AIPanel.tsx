@@ -160,6 +160,12 @@ export default function AIPanel({
     }
   };
 
+  const handleUseExtractedAsPrompt = () => {
+    if (!extractedText.trim()) return;
+    setQuickPrompt(extractedText.trim());
+    setTab('quick');
+  };
+
   const handleGenerateFromExtracted = async () => {
     if (!extractedText.trim()) return;
     const tx = beginAITransaction(activePaper, 'ocr');
@@ -179,6 +185,30 @@ export default function AIPanel({
       onClose();
     } catch (err) {
       captureError(err, 'Generation failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecreateFromPhoto = async () => {
+    if (!extractedText.trim()) return;
+    const tx = beginAITransaction(activePaper, 'ocr');
+    setError(null);
+    setErrorNeedsKey(false);
+    setBusy(true);
+    try {
+      const prompt = `Recreate the photographed exam sheet below as structured editable questions. Preserve the original wording, section headings, question order, options, sub-parts, and marks faithfully. Do NOT invent new questions that are not in the OCR text:\n\n${extractedText}`;
+      const result = await generateQuestionsJSON(
+        aiSettings,
+        prompt,
+        activePaper.settings.paperLang,
+        paperPurpose,
+        useCustomKey
+      );
+      onInsertQuestions(result.questions, replaceExisting, result.warnings, tx);
+      onClose();
+    } catch (err) {
+      captureError(err, 'Could not recreate paper from photo text.');
     } finally {
       setBusy(false);
     }
@@ -405,7 +435,7 @@ export default function AIPanel({
                   />
                   <div className="flex flex-wrap items-center gap-3">
                     <label className="text-xs text-[#475569]">
-                      Questions:{' '}
+                      {uiLang === 'bn' ? 'নতুন প্রশ্ন সংখ্যা:' : uiLang === 'ar' ? 'عدد الأسئلة:' : 'Questions:'}{' '}
                       <input
                         type="number"
                         min={1}
@@ -417,13 +447,42 @@ export default function AIPanel({
                         className="min-h-[36px] w-16 rounded border border-[#DCE1E8] px-2 py-1 font-mono text-xs"
                       />
                     </label>
+                    <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[#475569]">
+                      <input
+                        type="checkbox"
+                        checked={replaceExisting}
+                        onChange={(e) => setReplaceExisting(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-[#0F5E4D]"
+                      />
+                      {uiLang === 'bn' ? 'আগের প্রশ্ন বদলাও' : uiLang === 'ar' ? 'استبدال الحالية' : 'Replace existing'}
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={handleGenerateFromExtracted}
-                      className="min-h-[40px] flex-1 rounded-lg bg-[#0F5E4D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50 sm:flex-none"
+                      disabled={busy || !extractedText.trim()}
+                      onClick={handleUseExtractedAsPrompt}
+                      className="min-h-[40px] rounded-lg border border-[#DCE1E8] bg-white px-3 py-2 text-xs font-medium text-[#17202A] hover:border-[#0F5E4D] hover:text-[#0F5E4D] disabled:opacity-50"
                     >
-                      {busy ? 'Generating...' : 'Create questions from text'}
+                      {uiLang === 'bn' ? '১. টেক্সট ব্যবহার করো' : uiLang === 'ar' ? '١. استخراج النص' : '1. Extract text'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || !extractedText.trim()}
+                      onClick={handleGenerateFromExtracted}
+                      className="min-h-[40px] rounded-lg bg-[#0F5E4D] px-3 py-2 text-xs font-semibold text-white hover:bg-[#0B473A] disabled:opacity-50"
+                    >
+                      {busy
+                        ? uiLang === 'bn' ? 'তৈরি হচ্ছে...' : 'Working...'
+                        : uiLang === 'bn' ? '২. নতুন প্রশ্ন তৈরি' : uiLang === 'ar' ? '٢. أسئلة من النص' : '2. Ground questions'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || !extractedText.trim()}
+                      onClick={handleRecreateFromPhoto}
+                      className="min-h-[40px] rounded-lg border border-[#0F5E4D]/40 bg-[#F0FDF9] px-3 py-2 text-xs font-semibold text-[#0F5E4D] hover:bg-[#CCFBF1] disabled:opacity-50"
+                    >
+                      {uiLang === 'bn' ? '৩. হুবহু পেপার রূপান্তর' : uiLang === 'ar' ? '٣. إعادة إنشاء الورقة' : '3. Recreate paper'}
                     </button>
                   </div>
                 </div>

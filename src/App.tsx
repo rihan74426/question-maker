@@ -646,11 +646,22 @@ export default function App() {
 
   const handleSaveQuestionToBank = (q: PaperQuestion) => {
     if (!activePaper) return;
+    const answerSummary =
+      q.kind === 'mcq' && typeof q.answerIndex === 'number' && q.options?.[q.answerIndex]
+        ? q.options[q.answerIndex]
+        : q.answerText?.trim().slice(0, 120) || undefined;
     const item: BankQuestion = {
       id: createId('bq'),
       savedAt: new Date().toISOString(),
       paperLang: activePaper.settings.paperLang,
       topic: q.topic || activePaper.subject || '',
+      className: activePaper.className || undefined,
+      subject: activePaper.subject || undefined,
+      chapter: q.topic || undefined,
+      difficulty: q.difficulty,
+      answerSummary,
+      verified: false,
+      usageCount: 0,
       question: cloneQuestionDeep(q),
     };
     setBank((prev) => [item, ...prev]);
@@ -907,6 +918,7 @@ export default function App() {
             onResolveAIConflict={handleResolveAIConflict}
             onOpenSetupWizard={() => setWizardOpen(true)}
             fundamentalsSeed={fundamentalsSeed}
+            bankQuestionTexts={bank.slice(0, 30).map((b) => b.question.text)}
             saveStatus={saveStatus}
             onRetrySave={handleRetrySave}
             onExportBackup={handleExportFullBackup}
@@ -1048,11 +1060,26 @@ export default function App() {
         uiLang={uiLang}
         items={bank}
         onClose={() => setBankOpen(false)}
-        onInsertQuestion={(q) => {
+        onInsertQuestion={(q, itemId) => {
           if (!activePaper) return;
           handleUpdatePaper(insertQuestionAt(activePaper, cloneQuestionDeep(q)));
+          if (itemId) {
+            const now = new Date().toISOString();
+            setBank((prev) =>
+              prev.map((item) =>
+                item.id === itemId
+                  ? { ...item, lastUsedAt: now, usageCount: (item.usageCount ?? 0) + 1 }
+                  : item
+              )
+            );
+          }
         }}
         onDeleteItem={(id) => setBank((prev) => prev.filter((item) => item.id !== id))}
+        onToggleVerified={(id) =>
+          setBank((prev) =>
+            prev.map((item) => (item.id === id ? { ...item, verified: !item.verified } : item))
+          )
+        }
       />
 
       <TourOverlay
