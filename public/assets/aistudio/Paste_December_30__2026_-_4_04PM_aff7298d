@@ -1,0 +1,1051 @@
+Question Maker: Fix the AI, remove the noise, make the paper the editor
+My strongest recommendation is to stop thinking of this as a question-generation dashboard and start treating it as a digital examination paper that happens to be intelligent.
+
+A teacher doesn't want to operate software. A teacher wants to make a question paper, finish it, print it and go back to teaching. Everything else should serve that objective.
+
+I checked the latest repository state I could retrieve, including the newer AI transaction engine, PWA work, server configuration and paper workspace. There has been meaningful progress since the previous audit, but there is still a difference between implementing a feature and making it work reliably for teachers.
+
+Repository: question-maker
+Live app: questionmake.vercel.app
+Latest repository commit inspected: 4cdf8564
+1. Current progress: What has actually changed?
+The recent development history is encouraging.
+Commit	Improvement
+4cdf8564	PWA, streaming AI status, MongoDB configuration
+e0d0f828	Question bank and AI OCR improvements
+a20b3716	AI transaction engine and conflict handling
+f55627f6	CQ mark distribution and parsing improvements
+15399eaa	API output and Vercel routing adjustments
+I also found these new architectural components:
+- PaperEditorWorkspace.tsx
+- ZoomablePaperFrame.tsx
+- paperEngine.ts
+- examBlueprint.ts
+- aiDiffs.ts
+- slotPlanner.ts
+- AIProgressBanner.tsx
+- AITransaction and conflict-handling logic
+These are moving in a better direction.
+Previous problems: reassessment
+Area	Current assessment
+CQ marks distribution	Improvement found
+AI conflict handling	Implemented in source
+AI progress feedback	Implemented in source
+Paper editing architecture	Improving
+PWA support	Added, offline behavior unverified
+Vercel API routing	Still needs live verification
+AI generation reliability	Not verified working
+Actual mobile usability	Needs practical testing
+Editor simplicity	Still the main design problem
+Print accuracy	Needs verification
+Important distinction: I could inspect the latest repository source, but the live deployment and health endpoint were inaccessible during this check. Therefore, I cannot honestly certify that all previous bugs are fixed or that the newest commit is deployed. The assessments above distinguish source-level progress from actual working behavior.
+2. Why the AI may not be working at all
+This needs to be the first engineering priority, before adding another button, another AI feature or another beautiful loading animation.
+
+The current architecture is approximately:
+Invalid or unsupported diagram
+flowchart LR
+ A[Teacher] --> B[React editor]
+ B --> C[/api/ai/generate]
+ C --> D[Express server]
+ D --> E[Gemini / OpenRouter / xAI]
+ E --> F[JSON validation]
+ F --> G[AI transaction]
+ G --> H[Question paper]
+
+
+
+
+
+
+
+
+There are several independent failure points.
+Problem A: Vercel API routing
+Your current vercel.json contains this structure:
+{
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/((?!api/)(?!.*\\.).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
+
+
+But the API build script produces:
+dist-server/index.js
+
+
+This is the first deployment mismatch I would investigate.
+
+The routing configuration expects an API function entry point, while the build script explicitly generates a file in dist-server. Those are not automatically equivalent.
+
+This is a likely cause, not a confirmed root cause, because I could not inspect the live deployment response or Vercel build logs.
+What I would change
+Use an explicit Vercel-compatible function entry point:
+api/
+  index.ts
+src/
+  ...
+server.ts
+vercel.json
+
+
+Or use a deliberately configured function entry that exports the Express application in a form Vercel supports.
+
+The API must be independently verifiable:
+Endpoint	Expected result
+/api/health	JSON response
+/api/ai/generate	Generation response or meaningful error
+/api/ai/vision	OCR response or meaningful error
+/	Application
+Do not test AI until /api/health works.
+Problem B: Configuration is not availability
+Your server supports multiple providers and checks configuration including:
+- OPENROUTER_API_KEY
+- Gemini configuration
+- xAI configuration
+- model fallback lists
+But a configured API key does not prove that generation works.
+
+A key can be present while:
+- The model is unavailable.
+- Free quota is exhausted.
+- The request times out.
+- The model returns invalid JSON.
+- The validation rejects the output.
+- The serverless function terminates.
+- The fallback chain spends too long retrying.
+- The frontend receives an unexpected response.
+Your health response should distinguish these states.
+
+Instead of simply:
+{
+  "builtInAiConfigured": true
+}
+
+
+Use a diagnostic model such as:
+{
+  "api": "online",
+  "aiConfigured": true,
+  "provider": "openrouter",
+  "generation": "ready",
+  "vision": "not_checked"
+}
+
+
+Do not expose keys or sensitive configuration publicly.
+Problem C: Too many fallback layers
+The server contains sequential model fallback and model-health cooldown logic. That is useful in theory, but free models can be slow and unreliable.
+
+Imagine:
+- Model A fails after 15 seconds.
+- Model B fails after another 15 seconds.
+- Model C returns malformed JSON.
+- The repair request fails.
+- Vercel terminates the function.
+The teacher sees a spinner and assumes the application is broken. Quite reasonably.
+My recommendation
+For the first stable version:
+1. One primary text model.
+2. One fallback text model.
+3. One vision model.
+4. One validation pass.
+5. One repair attempt at most.
+6. A clear failure message.
+7. Manual editing always remains available.
+Reliability before model diversity.
+Problem D: Make the AI failure visible
+The teacher should see something understandable:
+Technical problem	Teacher-facing message
+Missing API configuration	AI is not configured
+Quota exhausted	AI is temporarily unavailable
+Invalid response	The generated questions could not be processed
+Network failure	Connection failed. Your paper is safe
+Validation failure	The result needs correction
+Success	10 questions added
+And the paper must never disappear when AI fails.
+Immediate debugging order
+1. Verify Vercel deployment and build output
+2. Verify /api/health
+3. Verify provider configuration
+4. Test one text question
+5. Test five MCQs
+6. Test Bengali generation
+7. Test Arabic generation
+8. Test CQ generation
+9. Test image-to-question OCR
+10. Test insertion into an existing paper
+
+
+Don't begin with a 100-mark multilingual paper. That is not a diagnostic test; that is a stress test disguised as optimism.
+3. Let's redesign the entire experience around one paper
+The new product philosophy
+What you see is what you print. What you touch is what you edit. What you ask AI appears exactly where you need it.
+
+I would retire the idea of separate guided and advanced editing experiences as primary destinations.
+
+There should be one workspace, one paper, one intelligent toolbar.
+Proposed desktop interface
+This is the interface I would build next.
+Concept: the actual paper is the central editing surface. AI, formatting and page controls remain secondary.
+Notice what disappeared:
+- Large setup forms.
+- Competing editor modes.
+- Permanent settings panels.
+- Multiple navigation layers.
+- Separate question-entry screens.
+- A permanent AI sidebar.
+The AI panel above is shown only while needed.
+4. Make every element on the paper directly editable
+This is the most important interaction change.
+A. Click the institution name
+আল-তালিমুন নববী আলিম মাদরাসা
+
+বার্ষিক পরীক্ষা – ২০২৭
+Click any line to edit it
+Font
+Size
+Bold
+Alignment
+Logo
+
+
+Clicking the title should allow direct typing, not open a settings page.
+
+Clicking the logo should allow replacement.
+
+Clicking the marks should edit the marks.
+
+Clicking the question should edit the question.
+
+This is how a document should behave.
+B. Hover over a question
+Show a very subtle block highlight, consistent with the interactive design you liked previously.
+২। নিচের প্রশ্নগুলোর উত্তর দাও।
+
+১০
+
+ক) ঈমান কাকে বলে?
+
+খ) ঈমানের গুরুত্ব আলোচনা কর।
+
+
+৩। সঠিক উত্তরটি নির্বাচন কর।
+
+✦ AI
+
+ইসলামের স্তম্ভ কয়টি?
+
+○ ৩টি　○ ৪টি　○ ৫টি　○ ৬টি
+
+
+＋ Insert question
+
+
+The question block should support:
+- Click to edit.
+- Drag to reorder.
+- Duplicate.
+- Delete.
+- Change marks.
+- Change question type.
+- Ask AI about this question.
+- Insert above or below.
+No unnecessary modal for ordinary text editing.
+C. Add a question directly between questions
+Clicking the plus should show a small menu.
+MCQ
+Multiple choice
+
+Written
+Short or long answer
+
+Fill in the blank
+Automatic numbering
+
+Generate with AI
+Insert at this position
+
+
+For CQ, matching, true/false and other patterns, show More types rather than putting twelve choices in front of every teacher.
+
+The default interface should not make a primary-school teacher learn an examination-document schema.
+5. Paper size and rotation: make it feel physical
+I particularly like your idea of controlling the paper itself.
+
+Your latest workspace already contains paper size and orientation controls in source, so this is not a feature to invent from scratch. The improvement is to move those controls closer to the document and simplify their presentation.
+Compact paper toolbar
+A4
+
+
+Rotate
+
+
+Columns
+
+
+Fit
+
+
+Page 1 / 2
+Portrait
+Default examination paper
+
+Landscape
+Wide tables and worksheets
+
+
+
+Supported sizes
+Paper	Recommended use
+A4	Default examination
+A3	Large worksheets and posters
+A5	Small tests and booklets
+Letter	International use
+Legal	Longer formats
+Rotation behavior
+A single click should:
+- Switch portrait to landscape.
+- Recalculate available width.
+- Preserve questions and formatting.
+- Reflow content.
+- Warn only if something cannot fit.
+- Update print dimensions automatically.
+Do not implement rotation as a CSS visual rotation alone. It must change the document's physical dimensions and pagination.
+Paper edges and margins
+I would add a subtle margin guide that appears when the paper is selected.
+
+Click the margin area to access presets:
+- Narrow
+- Normal
+- Wide
+- Custom
+Dragging margin guides can be an advanced interaction, but I would not make it mandatory. On mobile, numerical presets are safer than trying to drag a 3 mm target with a thumb.
+6. Three interface states only
+Instead of a large application with multiple competing modes, define three states.
+
+
+1. Reading
+Clean paper, almost no controls.
+
+
+2. Editing
+Contextual formatting tools appear.
+
+
+3. AI
+Ask, review and insert.
+
+The controls should be progressive.
+
+Nothing selected? Show the paper.
+
+Text selected? Show text formatting.
+
+Question selected? Show question controls.
+
+Paper selected? Show paper settings.
+
+AI requested? Show AI.
+
+This is the same principle used by good contextual editors: the interface responds to the object, rather than demanding that the user navigate to the object.
+7. Mobile-first: the phone must not become a miniature desktop
+This matters particularly for your intended teachers.
+
+A literal A4 page on a 360px phone is almost unreadable. So there is one flaw in taking the "only paper" idea too literally: the visual paper can be the central metaphor without forcing the teacher to edit at actual print scale.
+
+I would use two views of the same document:
+- Fit page: inspect the entire paper.
+- Edit width: make text readable and horizontally fit the screen.
+They are not separate editors. They are two zoom presentations of the same document.
+Proposed phone experience
+বার্ষিক পরীক্ষা
+
+আল-তালিমুন নববী আলিম মাদরাসা
+
+বার্ষিক পরীক্ষা – ২০২৭
+
+১। ভাষা কাকে বলে?
+
+২। মাতৃভাষার গুরুত্ব লেখ।
+৩। বাংলা ভাষার উৎপত্তি সম্পর্কে লেখ।
+
+＋ প্রশ্ন যোগ করুন
+
+
+
+Page 1 of 2
+
+Paper view
+
+প্রশ্ন সম্পাদনা
+
+Done
+
+Question 3 · Written · 5 marksবাংলা ভাষার উৎপত্তি সম্পর্কে বিস্তারিত আলোচনা কর।
+
+│
+
+B I   
+
+AI দিয়ে উন্নত করুন
+
+
+
+Focused question editing
+
+
+On phones, clicking a question should open a focused bottom sheet or full-screen editing layer.
+
+Why?
+- Keyboard doesn't obscure the entire document.
+- Text is large enough to read.
+- Bengali and Arabic input remain comfortable.
+- The teacher returns to exactly the same question.
+- No permanent sidebars.
+Mobile bottom toolbar
+Only four primary actions:
+Icon	Action
+＋	Add
+✦	Ask AI
+T	Format
+↓	Export
+Everything else belongs inside a contextual menu.
+
+Not twenty tiny icons competing for 360 pixels of screen width.
+8. Simplify AI: one assistant, not an AI control room
+I would replace most of the visible AI configuration with one command box.
+Default AI interaction
+What should I do with this paper?
+
+সপ্তম শ্রেণির আরবি বিষয় থেকে ১০টি MCQ তৈরি কর...
+
+Generate questions
+
+Improve this question
+
+From a photo
+
+
+Generate
+The teacher can write naturally:
+- “এই অধ্যায় থেকে ১০টি বহুনির্বাচনী প্রশ্ন তৈরি করো।”
+- “Make this question easier.”
+- “أضف خمسة أسئلة قصيرة.”
+- “Create a 20-mark test from this photograph.”
+- “Change these questions into MCQs.”
+- “Make another version of this paper.”
+No prompt-engineering degree required.
+AI should understand context automatically
+The application already knows:
+- Institution.
+- Class.
+- Subject.
+- Paper language.
+- Question types.
+- Total marks.
+- Existing questions.
+- Current selection.
+Therefore, the teacher should not have to repeatedly specify those details.
+
+If a teacher selects an Arabic question and asks:
+Make it easier.
+
+The application should know which question, which language and where the result belongs.
+Contextual AI actions
+Selection	AI action
+Empty paper	Create paper
+Empty question	Generate question
+One question	Rewrite, simplify, translate
+Several questions	Improve or convert
+Selected text	Correct or explain
+Image	Extract questions
+Entire paper	Check quality or create variant
+This is more intelligent than a global assistant that receives a vague prompt and guesses what the teacher wants.
+9. Change how AI results enter the paper
+Your new AI transaction engine is an important improvement. Keep that engineering underneath.
+
+But the teacher doesn't need to see transaction IDs, revisions, conflict schemas or internal patches.
+
+The interface should present a simple review.
+AI generated 3 questions
+Review before inserting
+Suggested questions১। ঈমান কাকে বলে? — ২ marks
+
+২। ইসলামের পাঁচটি স্তম্ভের নাম লেখ। — ৫ marks
+
+৩। নামাজের গুরুত্ব আলোচনা কর। — ৮ marks
+DiscardInsert questions
+
+Never automatically replace teacher content
+The default should be:
+Generate → Preview → Accept → Insert
+
+
+For rewriting:
+Original ↔ Suggested → Replace or Keep
+
+
+Your conflict engine should quietly handle the case where the teacher edits the question while AI is generating.
+
+The UI only needs to say:
+This question changed while AI was working. Review before replacing it.
+
+That's it. No need to turn a simple disagreement between two versions into a courtroom proceeding.
+10. Paper controls: what belongs where?
+I would reorganize controls by scope.
+Control	Where it belongs
+Paper size	Top paper toolbar
+Portrait / landscape	Top paper toolbar
+Margins	Paper settings popover
+Columns	Paper toolbar
+Institution name	Directly on paper
+Exam title	Directly on paper
+Class and subject	Directly on paper
+Marks	Question or header
+Question type	Selected question
+Font size	Text selection toolbar
+Bengali / Arabic / English	Contextual language control
+Logo	Click logo placeholder
+Page number	Click footer
+Header / footer	Click corresponding area
+AI generation	Insert position or selected question
+PDF / Word	Export menu
+Model selection	Advanced settings only
+API configuration	Admin settings only
+OCR	Add menu
+Question bank	Add menu
+One menu for everything else
+··· More
+
+├── Paper settings
+├── Question bank
+├── Import questions
+├── Answer key
+├── Version history
+├── Advanced settings
+└── Help
+
+
+The main workspace should not expose every capability merely because the capability exists.
+
+A Swiss Army knife is useful. A Swiss Army knife with all 37 blades permanently open is a workplace incident.
+11. What I would remove or merge
+Remove from the main workspace
+- Separate guided/advanced entry points.
+- Permanent AI configuration controls.
+- Duplicate paper setting panels.
+- Repeated save indicators.
+- Multiple ways of doing the same basic operation.
+- Large decorative cards once the paper is open.
+- Technical language such as model identifiers.
+- Internal quality scores from the ordinary editing flow.
+- Redundant preview/edit toggles where direct editing can work.
+Merge
+Current concept	Proposed concept
+Guided editor + advanced editor	One paper workspace
+Paper preview + editing surface	One editable document
+AI generation + rewrite + OCR	One contextual assistant
+Quick add + question insertion	Inline insert menu
+Paper settings + visual settings	One contextual paper popover
+Question actions	Selected-question toolbar
+Zoom controls + preview modes	Fit page / edit width
+Do not necessarily delete the underlying functionality. Remove duplicate paths and competing interfaces.
+12. Architecture I would use for this simpler editor
+The UI can be radically simpler while the internal architecture becomes more disciplined.
+Paper WorkspaceDocument RendererContextual ToolbarAI AssistantPaper HeaderQuestion BlocksFooterPaginationPaper CommandsAI TransactionsDocument EngineSingle Paper StatePDF ExportWord ExportLocal Draft
+
+
+
+
+
+Recommended component structure
+src/
+  workspace/
+    PaperWorkspace.tsx
+    WorkspaceToolbar.tsx
+    SelectionToolbar.tsx
+    MobileEditingSheet.tsx
+
+  document/
+    PaperDocument.tsx
+    PaperPage.tsx
+    PaperHeader.tsx
+    QuestionBlock.tsx
+    PaperFooter.tsx
+
+  ai/
+    AIAssistant.tsx
+    AICommandInput.tsx
+    AIResultReview.tsx
+    AITransactionEngine.ts
+
+  domain/
+    documentModel.ts
+    paperEngine.ts
+    examBlueprint.ts
+    pagination.ts
+
+  export/
+    pdf.ts
+    docx.ts
+    html.ts
+
+
+The key is not creating more files for sport.
+
+The key is having one canonical document model.
+Paper state
+   ├── Editor rendering
+   ├── Preview rendering
+   ├── AI operations
+   ├── Marks calculation
+   └── Export
+
+
+If the editor and preview each maintain different interpretations of questions, they will eventually disagree.
+Use document commands
+Instead of scattered state mutations:
+dispatch({
+  type: 'question.update',
+  questionId,
+  patch: { text: nextText }
+});
+
+
+dispatch({
+  type: 'paper.rotate'
+});
+
+
+dispatch({
+  type: 'question.insert',
+  afterId,
+  question
+});
+
+
+dispatch({
+  type: 'ai.apply',
+  transaction
+});
+
+
+Benefits:
+- Undo and redo.
+- Predictable updates.
+- Easier AI integration.
+- Easier autosave.
+- Easier testing.
+- Better conflict detection.
+- Consistent desktop and mobile behavior.
+Your new paperEngine.ts is a sensible foundation for this.
+13. One difficult technical decision: should the paper be a rich-text editor?
+There are three possible architectures.
+Option A: Freeform Word-style document
+Everything is arbitrary text and formatting.
+
+Pros
+- Familiar.
+- Maximum flexibility.
+- Easy to understand visually.
+Cons
+- Automatic marks become difficult.
+- Question numbering becomes fragile.
+- AI cannot reliably target question structures.
+- MCQ answers and answer keys become harder to manage.
+- Pagination can become complex.
+Option B: Structured form-based question builder
+Every question is a form.
+
+Pros
+- Easy validation.
+- Predictable exports.
+- Reliable data structure.
+Cons
+- Noisy.
+- Feels like filling out a database.
+- Poor creative flow.
+- Too many fields for teachers.
+Option C: Structured document with inline editing
+The paper is visually freeform, but each question remains a structured block underneath.
+
+Pros
+- Natural paper editing.
+- Automatic numbering.
+- Automatic marks.
+- Reliable AI targeting.
+- Better answer-key support.
+- Better PDF and Word generation.
+- Less interface clutter.
+This is the architecture I recommend.
+QuestionPaper
+  ├── Header
+  ├── Sections
+  │    ├── MCQ block
+  │    ├── Written question block
+  │    ├── CQ block
+  │    └── Fill-in-blank block
+  └── Footer
+
+
+Each block behaves like a paragraph visually, but it knows what it represents.
+
+Think of it as a paper editor, not a form builder and not a completely unstructured word processor.
+14. Printing and pagination must become trustworthy
+For this application, print output is not a secondary feature.
+
+The printed examination paper is the final product.
+Physical dimensions
+Paper	Portrait	Landscape
+A4	210 × 297 mm	297 × 210 mm
+A3	297 × 420 mm	420 × 297 mm
+A5	148 × 210 mm	210 × 148 mm
+Letter	216 × 279 mm	279 × 216 mm
+Recommended defaults
+Setting	Default
+Size	A4
+Orientation	Portrait
+Margins	15 mm
+Body text	11–12 pt
+Institution heading	16–18 pt
+Question spacing	6–10 pt
+Page number	Bottom center
+Scale	100%
+Print background	Off unless necessary
+These are proposed defaults, not a claim that your current renderer already uses them.
+Pagination rules
+The document engine should:
+1. Avoid splitting a question unnecessarily.
+2. Keep question headings with their content.
+3. Avoid orphaned marks.
+4. Keep MCQ options together where possible.
+5. Prevent footer overlap.
+6. Repeat relevant headers if enabled.
+7. Recalculate when size or orientation changes.
+8. Preserve Arabic shaping and Bengali line breaks.
+9. Warn about oversized images or tables.
+10. Match export dimensions to preview dimensions.
+Visual overflow indicator
+Page 1
+Fits
+
+Page 1
+Overflow detected
+
+
+Illustrative page-boundary feedback, not a measured result from the current application.
+Do not silently shrink all text until it fits. That solves the application's problem by creating a reading problem for students.
+15. Autosave must be almost invisible, but honest
+A good editor shouldn't make teachers repeatedly click Save.
+Proposed saving hierarchy
+1. Immediate local draft.
+2. Debounced local persistence.
+3. Remote synchronization when available.
+4. Explicit backup/export.
+5. Recovery after interruption.
+Display only:
+- Saving…
+- Saved
+- Offline · saved locally
+- Could not save · Retry
+If storage fails, say so. Never display “Saved” simply because a save function was called.
+PWA priority
+Your recent PWA addition is strategically useful, especially where internet quality is inconsistent.
+
+However:
+
+PWA installation is not the same as offline functionality.
+
+Verify that teachers can:
+- Open a previously loaded paper offline.
+- Edit questions offline.
+- Save locally.
+- Reopen after browser restart.
+- Recover from connection interruption.
+- Export where browser capabilities allow.
+- See that AI requires connectivity.
+Manual paper editing must never depend on AI availability.
+16. Quality checking should be quiet until needed
+The application should continuously check:
+- Total marks.
+- Empty questions.
+- Duplicate numbering.
+- Blank MCQ options.
+- Missing correct answers.
+- Inconsistent question marks.
+- Arabic/Bengali language direction issues.
+- Print overflow.
+- Missing header details.
+But don't show ten warnings while the teacher is still writing question one.
+
+A subtle status indicator is enough.
+Paper ready
+50 / 50 marks
+2 things to review
+
+One empty MCQ option · One question without marks
+Clicking a warning should jump directly to the relevant question and highlight it.
+
+The application should help teachers finish the paper, not make them manage a dashboard about the paper.
+17. My recommended visual identity
+I would make the workspace quieter than your current product experiments.
+Design tokens
+Workspace
+Paper
+Primary
+Selection
+AI / hover
+
+Visual principles
+- Neutral workspace.
+- White physical paper.
+- One restrained accent.
+- Subtle blue selection.
+- Very light block-hover animation.
+- Soft shadows.
+- No excessive gradients inside the editor.
+- No dashboard-style cards surrounding the document.
+- Smooth transitions around 120–180 ms.
+- Reduced-motion support.
+- High contrast for print content.
+The landing page can be expressive. The editing environment should be calm.
+
+Teachers will spend minutes or hours inside the editor. They should not feel as though the editor is performing for them.
+18. The complete ideal teacher journey
+Step 1: Open the application
+Make your question paper.
+Start with a blank paper or use an existing pattern.Blank paper
+Start writing immediately
+
+
+Create with AI
+Describe the paper you need
+
+
+Use a pattern
+Choose a familiar exam structure
+
+
+
+Step 2: The paper opens immediately
+Minimal defaults:
+Institution name
+Examination name
+Class | Subject | Time | Marks
+
+1. Start writing your question here...
+
+
+No mandatory wizard.
+Step 3: Teacher types or uses AI
+The teacher decides.
+
+Manual and AI editing should have equal status.
+Step 4: Adjust the paper
+Click paper → A4, orientation, margins, columns.
+
+Click text → formatting.
+
+Click question → question controls.
+Step 5: Review
+One quality check.
+Step 6: Export
+PDF
+Print-ready
+
+Word
+Editable copy
+
+Print
+Direct output
+
+
+That is the entire workflow.
+
+No unnecessary detours.
+19. What is left to do? Priority roadmap
+I would pause nonessential feature development and work in the following order.
+Phase 0: Make the application operational
+Highest priority.
+- [ ] Verify latest deployment is actually running.
+- [ ] Fix Vercel function entry and API routing.
+- [ ] Make /api/health return meaningful JSON.
+- [ ] Verify environment variables.
+- [ ] Test one primary AI provider.
+- [ ] Test one fallback provider.
+- [ ] Surface actual failure messages.
+- [ ] Test AI generation from the deployed application.
+- [ ] Test Bengali, English and Arabic generation.
+- [ ] Verify failed AI requests never destroy paper content.
+- [ ] Verify manual editing works without AI.
+Completion gate: A teacher can generate five valid questions and insert them into a paper on the deployed application.
+Phase 1: Establish one canonical editor
+- [ ] Make PaperEditorWorkspace the main workspace.
+- [ ] Retire duplicate primary editor experiences.
+- [ ] Ensure preview and editing use the same document model.
+- [ ] Directly edit header fields.
+- [ ] Directly edit questions.
+- [ ] Inline question insertion.
+- [ ] Drag-and-drop reordering.
+- [ ] Contextual question toolbar.
+- [ ] Undo and redo.
+- [ ] Reliable selection and keyboard navigation.
+Completion gate: A teacher can create an entire paper without opening a separate question-management screen.
+Phase 2: Simplify the interface
+- [ ] Hide advanced settings by default.
+- [ ] Add compact paper toolbar.
+- [ ] Add paper size dropdown.
+- [ ] Add one-click orientation change.
+- [ ] Add fit-page/edit-width zoom.
+- [ ] Add subtle hover highlighting.
+- [ ] Remove duplicate controls.
+- [ ] Add focused mobile question editor.
+- [ ] Keep only essential bottom actions on mobile.
+- [ ] Make Bengali the easiest first-run experience.
+Completion gate: The primary workflow remains usable on a 360px-wide phone.
+Phase 3: Stabilize AI intelligence
+- [ ] Keep one command box.
+- [ ] Pass selected-question context.
+- [ ] Validate question counts.
+- [ ] Validate marks.
+- [ ] Validate language.
+- [ ] Validate MCQ alternatives.
+- [ ] Validate CQ subquestions.
+- [ ] Add preview-before-insertion.
+- [ ] Add one repair attempt.
+- [ ] Preserve AI transaction conflict protection.
+- [ ] Show actionable errors.
+- [ ] Add regression tests for previous AI bugs.
+Completion gate: AI produces structurally valid results across the supported question types, with invalid output blocked or clearly identified.
+Phase 4: Make print output dependable
+- [ ] Physical paper dimensions.
+- [ ] Orientation-aware pagination.
+- [ ] Reliable margins.
+- [ ] Page numbering.
+- [ ] Overflow warnings.
+- [ ] Keep question blocks together.
+- [ ] Bengali print test.
+- [ ] Arabic print test.
+- [ ] Equation print test.
+- [ ] PDF comparison.
+- [ ] Word comparison.
+- [ ] Answer-key consistency.
+Completion gate: Preview, PDF and Word agree on essential content, marks, order and language rendering.
+Phase 5: Persistence and resilience
+- [ ] Verify local draft saving.
+- [ ] Honest save status.
+- [ ] Recovery after reload.
+- [ ] Offline editing.
+- [ ] Remote draft persistence.
+- [ ] Conflict recovery.
+- [ ] Version history.
+- [ ] Export backup.
+Completion gate: Losing connectivity or closing the browser does not casually destroy a teacher's work.
+Phase 6: Polish and release
+- [ ] First-use tour.
+- [ ] Accessible keyboard navigation.
+- [ ] Touch target sizing.
+- [ ] Reduced-motion support.
+- [ ] Dark workspace if desired.
+- [ ] Print-focused light paper.
+- [ ] Performance profiling.
+- [ ] Mobile real-device testing.
+- [ ] Teacher acceptance testing.
+20. Acceptance tests that actually matter
+I would measure success through teacher tasks, not through how many features are listed in the repository.
+Task	Target
+Open blank paper	1 action
+Edit institution name	1 click
+Add a question	1–2 actions
+Generate questions	1 prompt + review
+Change orientation	1 action
+Change paper size	2 actions
+Edit marks	1 click
+Reorder questions	Drag
+Recover saved paper	Automatic or obvious
+Export PDF	2 actions
+Start on mobile	Under 10 seconds target
+Understand workspace	Under 30 seconds target
+Create basic 10-question paper	Under 5 minutes target
+These are design targets, not measured current performance.
+Test with five representative teachers
+Teacher	Test
+Primary teacher	Bengali short questions
+Secondary teacher	MCQ + CQ paper
+Arabic teacher	RTL paper with harakat
+Mathematics teacher	Equations and structured answers
+Mobile-only teacher	Full paper from phone
+Observe silently.
+
+Don't explain the interface to them.
+
+Every time you have to explain where a button is, the interface has failed a small usability test. Teachers are not supposed to reverse-engineer your software.
+21. Final product direction
+If I were taking ownership of Question Maker now, I would define the product as follows:
+Question Maker
+A calm, intelligent, multilingual paper editor for teachers.
+
+Not an AI dashboard.
+
+Not a complex exam management system.
+
+Not a form generator.
+
+Not a miniature version of Microsoft Word.
+
+A purpose-built examination paper workspace.
+The non-negotiable principles
+1. The paper is always the main surface.
+2. Manual editing always works without AI.
+3. Every visible control must justify its presence.
+4. AI operates on the teacher's selection and context.
+5. AI results are reviewable and reversible.
+6. Paper settings live near the paper.
+7. Mobile is a first-class experience.
+8. Printing is the primary output.
+9. Saving is automatic but honest.
+10. One canonical document model powers everything.
+My final priority decision
+I would spend the next development cycle approximately like this:
+AI and deployment
+30%
+
+Paper workspace
+35%
+
+Mobile usability
+15%
+
+Print and export
+15%
+
+Other features
+5%
+
+
+These are my proposed engineering allocations, not existing project statistics.
+
+Do not build another major feature until a teacher can open the application, write directly on a paper, ask AI to add questions, rotate the paper, and export it successfully.
+
+That single loop is the product's foundation. Everything else can wait.
+What remains unverified in this audit
+- The live application was inaccessible through the retrieval available for this check.
+- I could not confirm that commit 4cdf8564 is deployed.
+- I could not execute a real provider-backed generation request.
+- I could not inspect Vercel runtime logs or secret configuration.
+- I did not verify PDF/Word output on real mobile devices.
+- The proposed interface mockups are design concepts, not screenshots of implemented features.
+- No repository changes were made.
+I can carry out a deeper browser and repository verification, trace the AI failure, and prepare a concrete implementation plan for replacing the noisy workspace with this paper-first editor.
+ Verify AI and audit the paper editor

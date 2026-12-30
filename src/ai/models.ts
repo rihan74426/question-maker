@@ -7,12 +7,12 @@ export interface SuggestedModelOption {
 
 export const DEFAULT_TEXT_FALLBACK_MODELS: string[] = [
   'google/gemma-4-26b-a4b-it:free',
-  'google/gemma-4-31b-it:free',
   'particle-ai/particle-1:free',
+  'openrouter/free',
+  'google/gemma-4-31b-it:free',
   'recursive/flint-v1.1:free',
   'z-ai/glm-5.3:free',
   'prime-intellect/intellect-4:free',
-  'openrouter/free',
   'nvidia/nemotron-3.5-lightning:free',
   'nvidia/nemotron-3-ultra-550b-a55b:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
@@ -21,10 +21,10 @@ export const DEFAULT_TEXT_FALLBACK_MODELS: string[] = [
 
 export const DEFAULT_VISION_FALLBACK_MODELS: string[] = [
   'google/gemma-4-26b-a4b-it:free',
-  'google/gemma-4-31b-it:free',
   'particle-ai/particle-1:free',
-  'nvidia/nemotron-3.5-super-vl:free',
   'openrouter/free',
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
 ];
 

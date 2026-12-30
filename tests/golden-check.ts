@@ -1193,4 +1193,97 @@ Here is the paper:
   assert.equal(bpHtml.includes('Exam Blueprint Summary'), true);
 }
 
+// 16. Cross-script leak rejection (observed Hangul token in Bangla free-model output) & provider alternation
+{
+  const { validateGeneratedPaper } = await import('../src/ai/contract.ts');
+  const leakRes = validateGeneratedPaper(
+    {
+      questions: [
+        {
+          id: 'q_1',
+          type: 'mcq',
+          text: 'খানা শব্দটির অর্থ 무엇?',
+          options: ['খাবার', 'পানি', 'বই', 'কলম'],
+          correctIndex: 0,
+          marks: 1,
+        },
+      ],
+    },
+    {
+      class: 'ষষ্ঠ শ্রেণি',
+      subject: 'বাংলা',
+      topic: 'শব্দার্থ',
+      language: 'bn',
+      difficulty: 'easy',
+      questionTypes: ['mcq'],
+      counts: { mcq: 1, short: 0, fill: 0, cq: 0 },
+      marksPerQuestion: { mcq: 1, short: 2, fill: 1, cq: 10 },
+      paperPurpose: 'question-paper',
+      examStyle: 'institution',
+    }
+  );
+  assert.equal(leakRes.ok, false, 'Korean/Hangul leak in Bangla question must be rejected');
+
+  const gluedRes = validateGeneratedPaper(
+    {
+      questions: [
+        {
+          id: 'q_1',
+          type: 'mcq',
+          text: 'একletterful^ word দাঁড়ায় হলো কোনটি?',
+          options: ['ক', 'খ', 'গ', 'ঘ'],
+          correctIndex: 0,
+          marks: 1,
+        },
+      ],
+    },
+    {
+      class: 'ষষ্ঠ শ্রেণি',
+      subject: 'বাংলা',
+      topic: 'ব্যাকরণ',
+      language: 'bn',
+      difficulty: 'easy',
+      questionTypes: ['mcq'],
+      counts: { mcq: 1, short: 0, fill: 0, cq: 0 },
+      marksPerQuestion: { mcq: 1, short: 2, fill: 1, cq: 10 },
+      paperPurpose: 'question-paper',
+      examStyle: 'institution',
+    }
+  );
+  assert.equal(gluedRes.ok, false, 'Glued Bangla-Latin token splice must be rejected');
+
+  const spacedAcronymOk = validateGeneratedPaper(
+    {
+      questions: [
+        {
+          id: 'q_1',
+          type: 'mcq',
+          text: 'HTML এর পূর্ণরূপ কী?',
+          options: ['HyperText Markup Language', 'HighText Machine Language', 'Hyperlink Tool Mode', 'Home Tool Markup'],
+          correctIndex: 0,
+          marks: 1,
+        },
+      ],
+    },
+    {
+      class: 'ষষ্ঠ শ্রেণি',
+      subject: 'তথ্য ও যোগাযোগ প্রযুক্তি',
+      topic: 'ওয়েব ডিজাইন',
+      language: 'bn',
+      difficulty: 'easy',
+      questionTypes: ['mcq'],
+      counts: { mcq: 1, short: 0, fill: 0, cq: 0 },
+      marksPerQuestion: { mcq: 1, short: 2, fill: 1, cq: 10 },
+      paperPurpose: 'question-paper',
+      examStyle: 'institution',
+    }
+  );
+  assert.equal(spacedAcronymOk.ok, true, 'Spaced English acronym inside Bangla question must remain valid');
+
+  const { DEFAULT_TEXT_FALLBACK_MODELS: txAlt } = await import('../src/ai/models.ts');
+  assert.equal(txAlt[0], 'google/gemma-4-26b-a4b-it:free');
+  assert.equal(txAlt[1], 'particle-ai/particle-1:free', 'Second fallback should be an independent provider');
+  assert.equal(txAlt[2], 'openrouter/free');
+}
+
 console.log('ALL_GOLDEN_CHECKS_PASSED');

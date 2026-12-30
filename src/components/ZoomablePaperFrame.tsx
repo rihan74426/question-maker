@@ -67,7 +67,7 @@ export default function ZoomablePaperFrame({
 
   const [viewportWidth, setViewportWidth] = useState<number>(640);
   const [contentHeightPx, setContentHeightPx] = useState<number>(sheetMinHeightPx);
-  const [mode, setMode] = useState<'fit' | 'manual'>('fit');
+  const [mode, setMode] = useState<'fit' | 'width' | 'manual'>('fit');
   const [manualZoom, setManualZoom] = useState<number>(1);
   const [cleanPrintView, setCleanPrintView] = useState(false);
 
@@ -77,7 +77,14 @@ export default function ZoomablePaperFrame({
     return Math.max(MIN_ZOOM, Math.min(1.25, avail / sheetWidthPx));
   }, [viewportWidth, sheetWidthPx]);
 
-  const activeScale = mode === 'fit' ? fitScale : manualZoom;
+  // Readable edit width scale: slightly zoomed in on narrow phones so text stays legible
+  const editWidthScale = useMemo(() => {
+    if (viewportWidth >= 640) return Math.max(fitScale, 0.92);
+    return clampZoomScale(Math.max(fitScale, Math.min(0.88, (viewportWidth * 1.45) / sheetWidthPx)));
+  }, [viewportWidth, fitScale, sheetWidthPx]);
+
+  const activeScale =
+    mode === 'fit' ? fitScale : mode === 'width' ? editWidthScale : manualZoom;
   const percent = Math.round(activeScale * 100);
 
   useLayoutEffect(() => {
@@ -132,13 +139,17 @@ export default function ZoomablePaperFrame({
   const stepZoom = useCallback(
     (delta: number) => {
       setMode('manual');
-      setManualZoom((prev) => clampZoomScale((mode === 'fit' ? fitScale : prev) + delta));
+      setManualZoom((prev) => clampZoomScale((mode === 'manual' ? prev : activeScale) + delta));
     },
-    [mode, fitScale]
+    [mode, activeScale]
   );
 
   const resetFit = useCallback(() => {
     setMode('fit');
+  }, []);
+
+  const setEditWidth = useCallback(() => {
+    setMode('width');
   }, []);
 
   const setActualSize = useCallback(() => {
@@ -157,7 +168,7 @@ export default function ZoomablePaperFrame({
     if (e.touches.length === 2) {
       pinchRef.current = {
         startDist: getTouchDist(e),
-        startZoom: mode === 'fit' ? fitScale : manualZoom,
+        startZoom: activeScale,
       };
     }
   };
@@ -289,6 +300,17 @@ export default function ZoomablePaperFrame({
           >
             <Maximize2 className="h-3 w-3" />
             {fitLabel}
+          </button>
+          <button
+            type="button"
+            onClick={setEditWidth}
+            className={`inline-flex h-7 items-center rounded-md border px-2 text-[11px] font-medium sm:hidden ${
+              mode === 'width'
+                ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                : 'border-[#DCE1E8] bg-white text-[#475569] hover:border-[#0F5E4D]'
+            }`}
+          >
+            {uiLang === 'bn' ? 'পড়ার মাপ' : uiLang === 'ar' ? 'عرض القراءة' : 'Read'}
           </button>
           <button
             type="button"

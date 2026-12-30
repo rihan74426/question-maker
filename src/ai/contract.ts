@@ -559,6 +559,25 @@ export function isPlaceholderMcqOption(raw: string): boolean {
 }
 
 function hasScriptMismatch(text: string, expectedLang: PaperLang): boolean {
+  // Reject unexpected cross-script leaks (e.g. Korean/Chinese/Japanese/Cyrillic
+  // tokens observed from smaller free models inside Bangla/English/Arabic exams)
+  if (/[\u1100-\u11FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u0400-\u04FF]/.test(text)) {
+    return true;
+  }
+  // Reject corrupted in-word script splices (e.g. "একletterful^") while keeping
+  // spaced English terms/acronyms and single-letter variables like "x-এর" valid.
+  if (
+    expectedLang === 'bn' &&
+    /[\u0980-\u09FF][A-Za-z]{2,}|[A-Za-z]{2,}[\u0980-\u09FF]/.test(text)
+  ) {
+    return true;
+  }
+  if (
+    expectedLang === 'ar' &&
+    /[\u0600-\u06FF][A-Za-z]{2,}|[A-Za-z]{2,}[\u0600-\u06FF]/.test(text)
+  ) {
+    return true;
+  }
   const bnCount = (text.match(/[\u0980-\u09FF]/g) ?? []).length;
   const arCount = (text.match(/[\u0600-\u06FF]/g) ?? []).length;
   const latinCount = (text.match(/[A-Za-z]/g) ?? []).length;

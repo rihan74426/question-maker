@@ -229,7 +229,7 @@ export function loadWorkspaceMode(): WorkspaceMode {
   } catch {
     // ignore
   }
-  return 'guided';
+  return 'full';
 }
 
 export function saveWorkspaceMode(mode: WorkspaceMode): void {

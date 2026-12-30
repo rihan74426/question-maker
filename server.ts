@@ -27,7 +27,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
+const cliPortIdx = process.argv.indexOf('--port');
+const cliPort = cliPortIdx !== -1 ? Number(process.argv[cliPortIdx + 1]) : NaN;
+const PORT = (Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process.env.PORT)) || 3000;
 
 app.set('trust proxy', 1);
 
@@ -551,8 +553,13 @@ function createAIResponder(req: express.Request, res: express.Response, startedA
     res.flushHeaders?.();
   }
   let closed = false;
-  req.on('close', () => {
-    closed = true;
+  // IMPORTANT: In Node.js 18+/22+, `req.on('close')` fires as soon as the POST body
+  // finishes being read — NOT when the client disconnects! That caused `isClosed()`
+  // to abort AI requests before the first model call. Listen on `res` instead.
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      closed = true;
+    }
   });
 
   const emit = (payload: Omit<AIProgressPayload, 'elapsedMs'>) => {
@@ -756,6 +763,7 @@ async function callOpenRouterSequential<T>(
     maxTokens?: number;
     perModelTimeoutMs?: number;
     totalBudgetMs?: number;
+    maxAttempts?: number;
     jsonMode?: boolean;
     onProgress?: (evt: Omit<AIProgressPayload, 'elapsedMs'>) => void;
     isAborted?: () => boolean;
@@ -773,21 +781,25 @@ async function callOpenRouterSequential<T>(
     }
 > {
   const ordered = orderModelsByHealth(models);
-  const deadline = Date.now() + (options.totalBudgetMs ?? 52_000);
-  const totalPlanned = Math.min(ordered.length, 6);
+  const deadline = Date.now() + (options.totalBudgetMs ?? 38_000);
+  const maxAttempts = Math.max(1, Math.min(ordered.length, options.maxAttempts ?? 6));
+  const maxSlowFailures = 2;
+  const totalPlanned = maxAttempts;
   let attempts = 0;
   let validationFailures = 0;
   let rateLimitFailures = 0;
+  let slowFailures = 0;
   let dailyQuotaReached = false;
   let lastUpstreamStatus = 503;
 
-  for (let i = 0; i < ordered.length; i++) {
+  for (let i = 0; i < maxAttempts; i++) {
     if (options.isAborted?.()) break;
+    if (slowFailures >= maxSlowFailures) break;
     const remaining = deadline - Date.now();
-    if (remaining < 4_000) break;
+    if (remaining < 3_500) break;
     const model = ordered[i];
     attempts += 1;
-    const timeoutMs = Math.min(options.perModelTimeoutMs ?? 18_000, remaining);
+    const timeoutMs = Math.min(options.perModelTimeoutMs ?? 15_000, remaining);
 
     options.onProgress?.({
       stage: i === 0 ? 'trying' : 'fallback',
@@ -894,12 +906,27 @@ app.get('/api/health', (_req, res) => {
     : (visionModels[0] ?? DEFAULT_VISION_FALLBACK_MODELS[0]);
   const extraProviders = (geminiKey && xaiKey ? 1 : 0) + ((geminiKey || xaiKey) && openRouterKey ? textModels.length : 0);
   const fallbackCount = geminiKey || xaiKey ? extraProviders : Math.max(0, textModels.length - 1);
+  const aiConfigured = Boolean(geminiKey || xaiKey || openRouterKey);
+  const activeProvider = geminiKey
+    ? 'gemini'
+    : xaiKey
+    ? 'xai'
+    : openRouterKey
+    ? 'openrouter'
+    : 'none';
   res.json({
     ok: true,
+    api: 'online',
+    aiConfigured,
+    provider: activeProvider,
+    generation: aiConfigured ? 'ready' : 'not_configured',
+    vision: aiConfigured ? 'not_checked' : 'not_configured',
+    maxFallbackAttempts: 6,
+    maxSlowFailures: 2,
     smtpConfigured: Boolean(
       process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.FEEDBACK_TO_EMAIL
     ),
-    builtInAiConfigured: Boolean(geminiKey || xaiKey || openRouterKey),
+    builtInAiConfigured: aiConfigured,
     builtInAiModel: primaryText,
     builtInFallbackCount: fallbackCount,
     builtInVisionModel: primaryVision,
@@ -2085,6 +2112,7 @@ async function start() {
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
       },
       appType: 'spa',
     });
