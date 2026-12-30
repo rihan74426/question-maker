@@ -3342,6 +3342,10 @@ export default function PaperEditorWorkspace({
               paper={activePaper}
               uiLang={uiLang}
               pageCountOverride={previewPageCount}
+              canUndo={canUndo}
+              onUndo={onUndo}
+              canRedo={canRedo}
+              onRedo={onRedo}
             >
               <PaperPreview
                 paper={activePaper}
@@ -3625,6 +3629,32 @@ export default function PaperEditorWorkspace({
           </span>
         </button>
       </nav>
+      {/* Compact floating Up / Down jump buttons to avoid endless scrolling */}
+      <div
+        aria-label={uiLang === 'bn' ? 'উপরে বা নিচে যান' : uiLang === 'ar' ? 'الانتقال للأعلى أو الأسفل' : 'Jump top or bottom'}
+        className="no-print fixed bottom-[72px] end-3 z-30 flex flex-col overflow-hidden rounded-full border border-[#DCE1E8] bg-white/95 shadow-md backdrop-blur-sm lg:bottom-6 lg:end-5"
+      >
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          title={uiLang === 'bn' ? 'একেবারে উপরে যান' : uiLang === 'ar' ? 'الانتقال إلى الأعلى' : 'Go to top'}
+          aria-label={uiLang === 'bn' ? 'উপরে যান' : uiLang === 'ar' ? 'للأعلى' : 'Go to top'}
+          className="inline-flex h-9 w-9 items-center justify-center border-b border-[#EEF1F5] text-[#334155] transition-colors hover:bg-[#F0FDF9] hover:text-[#0F5E4D] active:bg-[#E1F7F1]"
+        >
+          <ArrowUp className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
+          }
+          title={uiLang === 'bn' ? 'একেবারে নিচে যান' : uiLang === 'ar' ? 'الانتقال إلى الأسفل' : 'Go to bottom'}
+          aria-label={uiLang === 'bn' ? 'নিচে যান' : uiLang === 'ar' ? 'للأسفل' : 'Go to bottom'}
+          className="inline-flex h-9 w-9 items-center justify-center text-[#334155] transition-colors hover:bg-[#F0FDF9] hover:text-[#0F5E4D] active:bg-[#E1F7F1]"
+        >
+          <ArrowDown className="h-4 w-4" />
+        </button>
+      </div>
     </div>
   );
 }

@@ -94,11 +94,18 @@
 
 @media print {
   html,
-  body {
+  body,
+  #root,
+  main {
     background: #ffffff !important;
     color: #000000 !important;
     margin: 0 !important;
     padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    width: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -115,11 +122,14 @@
   .qpm-zoom-sizer,
   .qpm-zoom-canvas {
     border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
     background: #ffffff !important;
     padding: 0 !important;
     margin: 0 !important;
     width: auto !important;
     height: auto !important;
+    max-width: none !important;
     max-height: none !important;
     overflow: visible !important;
     transform: none !important;
@@ -128,10 +138,11 @@
   .print-show {
     display: block !important;
     position: static !important;
-    width: 100% !important;
+    width: auto !important;
     max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
+    background: #ffffff !important;
   }
 
   .print-flat {
@@ -140,13 +151,14 @@
     padding: 0 !important;
     max-width: none !important;
     gap: 0 !important;
+    background: #ffffff !important;
   }
 
   .print-only-container {
     display: block !important;
     margin: 0 !important;
     padding: 0 !important;
-    width: 100% !important;
+    width: auto !important;
     max-width: none !important;
     background: #ffffff !important;
     overflow: visible !important;
@@ -157,21 +169,45 @@
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
-    width: 100% !important;
-    max-width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .paper-sheet-paginated {
+    width: var(--sheet-w, 210mm) !important;
+    max-width: var(--sheet-w, 210mm) !important;
+    height: var(--sheet-h, 297mm) !important;
+    max-height: var(--sheet-h, 297mm) !important;
+    overflow: hidden !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .paper-sheet-answer-key {
+    width: var(--sheet-w, 210mm) !important;
+    max-width: var(--sheet-w, 210mm) !important;
+    min-height: var(--sheet-h, 297mm) !important;
     height: auto !important;
-    min-height: 0 !important;
-    padding: 0 !important;
+    max-height: none !important;
     overflow: visible !important;
   }
 
   .paper-page-stack {
+    display: block !important;
     gap: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
   }
 
   .paper-sheet-paginated:not(:last-child) {
     break-after: page !important;
     page-break-after: always !important;
+  }
+
+  .paper-sheet-paginated:last-child {
+    break-after: auto !important;
+    page-break-after: auto !important;
   }
 
   .paper-cols-2 {
@@ -502,6 +538,14 @@
     transform: translateY(2px);
     transition: opacity 130ms ease, transform 130ms ease;
   }
+  .preview-hover-bar::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 10px;
+  }
   .preview-hover-host:hover > .preview-hover-bar,
   .preview-hover-host:focus-within > .preview-hover-bar,
   .preview-selected > .preview-hover-bar,
@@ -515,9 +559,9 @@
   }
   .paper-line-align-bar {
     position: absolute;
-    top: -22px;
+    bottom: calc(100% + 2px);
     inset-inline-start: 0;
-    z-index: 35;
+    z-index: 40;
     display: inline-flex;
     align-items: center;
     gap: 1px;
@@ -532,6 +576,15 @@
     transform: translateY(2px);
     transition: opacity 120ms ease, transform 120ms ease;
     font-family: var(--font-sans);
+  }
+  /* Invisible bridge so moving the pointer from the line into the bar never drops hover */
+  .paper-line-align-bar::after {
+    content: "";
+    position: absolute;
+    left: -2px;
+    right: -2px;
+    top: 100%;
+    height: 10px;
   }
   .preview-line-host:hover > .paper-line-align-bar,
   .preview-line-host:focus-within > .paper-line-align-bar,

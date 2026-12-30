@@ -403,6 +403,7 @@ export default function PaperPreview({
       <button
         key={opt.id}
         type="button"
+        onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();
           onSelect(opt.id);
@@ -687,7 +688,7 @@ export default function PaperPreview({
               className="absolute start-0 top-0 h-16 w-16 rounded-full border border-[#1E293B]/30 object-contain p-0.5"
             />
           )}
-          <div className="px-16 text-center">
+          <div className={`w-full text-center ${settings.showLogo && schoolProfile.logoDataUrl ? 'px-16' : 'px-2'}`}>
             {paper.schoolName.trim() && (
               <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.schoolName ?? 'center')}`}>
                 {canEdit && renderLineAlignBar(paper.headerAligns?.schoolName ?? 'center', (a) => setHeaderAlign('schoolName', a))}
@@ -813,7 +814,7 @@ export default function PaperPreview({
               className="h-12 w-12 shrink-0 object-contain"
             />
           )}
-          <div className={settings.headerTemplate === 'minimal' ? 'flex-1 text-start' : 'text-center'}>
+          <div className={settings.headerTemplate === 'minimal' ? 'min-w-0 flex-1 w-full text-start' : 'min-w-0 flex-1 w-full text-center'}>
             {paper.schoolName.trim() && (
               <div className={`preview-line-host ${alignClassFor(paper.headerAligns?.schoolName ?? (settings.headerTemplate === 'minimal' ? 'start' : 'center'))}`}>
                 {canEdit && renderLineAlignBar(paper.headerAligns?.schoolName ?? (settings.headerTemplate === 'minimal' ? 'start' : 'center'), (a) => setHeaderAlign('schoolName', a))}
@@ -959,6 +960,8 @@ export default function PaperPreview({
     const sliceKey = placement?.subRange ? `${q.id}:${placement.subRange.start}-${placement.subRange.end}` : q.id;
 
     if (q.kind === 'section') {
+      const secAlign: TextAlignOption = q.align ?? 'center';
+      const secAlignClass = alignClassFor(secAlign);
       const secTarget: PreviewTarget = { kind: 'section', questionId: q.id };
       const isSecSelected = isInteractive && sameTarget(selectedTarget, secTarget);
       const isSecEditing = !measureOnly && sameTarget(editingTarget, secTarget);
@@ -982,10 +985,11 @@ export default function PaperPreview({
                 }
               : undefined
           }
-          className={`paper-section-head relative pb-1 pt-3 border-b border-[#475569] mb-2 first:pt-0 ${alignClass} ${
-            isInteractive ? 'preview-editable preview-hover-host' : ''
+          className={`paper-section-head preview-line-host relative pb-1.5 pt-4 border-b border-[#475569] mb-3 first:pt-0 ${secAlignClass} ${
+            interactive ? 'preview-editable preview-hover-host' : ''
           } ${isSecSelected ? 'preview-selected' : ''} ${isInteractive ? getDragClasses(q.id) : ''}`}
         >
+          {isCanEdit && !isSecEditing && renderLineAlignBar(secAlign, (a) => setQuestionAlign(q.id, a))}
           {renderBreakBadge(q.breakBefore, isCanEdit)}
           {isCanDrag && !isSecEditing && (
             <span
@@ -1004,7 +1008,7 @@ export default function PaperPreview({
           )}
           {isCanEdit && !isSecEditing && (
             <div
-              className="no-print preview-quick-bar preview-hover-bar absolute -top-6 end-0 z-30 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-sans text-[10px] font-medium"
+              className="no-print preview-quick-bar preview-hover-bar absolute -top-6 end-0 z-40 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-sans text-[10px] font-medium"
               onClick={(e) => e.stopPropagation()}
             >
               <button
@@ -1016,7 +1020,7 @@ export default function PaperPreview({
                 {tEdit}
               </button>
               <div className="inline-flex items-center border-x border-[#CBD5E1] px-0.5">
-                {renderAlignButtons(q.align, (a) => setQuestionAlign(q.id, a))}
+                {renderAlignButtons(secAlign, (a) => setQuestionAlign(q.id, a))}
               </div>
               <button
                 type="button"
@@ -1069,7 +1073,17 @@ export default function PaperPreview({
               )}
             </div>
           )}
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div
+              className={`w-full ${
+                secAlign === 'center'
+                  ? 'flex flex-col items-center gap-0.5 text-center'
+                  : secAlign === 'end'
+                  ? 'flex flex-col items-end gap-0.5 text-end'
+                  : secAlign === 'justify'
+                  ? 'flex flex-col items-stretch gap-0.5 text-justify'
+                  : 'flex flex-wrap items-baseline justify-between gap-2 text-start'
+              }`}
+            >
               {isSecEditing ? (
                 <div className="no-print flex w-full items-center gap-1" onClick={(e) => e.stopPropagation()}>
                   <input
@@ -1106,7 +1120,7 @@ export default function PaperPreview({
                   </button>
                 </div>
               ) : (
-                <h2 className="text-[1.05em] font-bold text-[#0F172A]">{q.text}</h2>
+                <h2 className="text-[1.06em] font-bold text-[#0F172A]">{q.text}</h2>
               )}
               {q.subtitle && !isSecEditing && (
                 <span className="text-[0.85em] italic text-[#334155]">{q.subtitle}</span>
@@ -1131,8 +1145,8 @@ export default function PaperPreview({
                   }
                 : undefined
             }
-            className={`paper-q-item relative pb-3 ${alignClass} ${
-              isInteractive ? 'preview-editable preview-hover-host px-1 py-0.5' : ''
+            className={`paper-q-item relative pb-4 text-[1em] leading-[1.72] ${alignClass} ${
+              interactive ? 'preview-editable preview-hover-host px-1 py-0.5' : ''
             } ${isPassageSelected ? 'preview-selected' : ''} ${isInteractive ? getDragClasses(q.id) : ''}`}
           >
             {renderBreakBadge(q.breakBefore, isCanEdit)}
@@ -1251,8 +1265,8 @@ export default function PaperPreview({
                 }
               : undefined
           }
-          className={`paper-q-item relative pb-3 text-[1em] leading-relaxed ${alignClass} ${qFontClass} ${
-            isInteractive ? 'preview-editable preview-hover-host px-1 py-0.5' : ''
+          className={`paper-q-item relative pb-4 text-[1em] leading-[1.72] ${alignClass} ${qFontClass} ${
+            interactive ? 'preview-editable preview-hover-host px-1 py-0.5' : ''
           } ${isQSelected ? 'preview-selected' : ''} ${isInteractive ? getDragClasses(q.id) : ''}`}
         >
           {renderBreakBadge(q.breakBefore, isCanEdit)}
@@ -1410,14 +1424,15 @@ export default function PaperPreview({
 
           {/* MCQ optional stem above the question number */}
           {q.kind === 'mcq' && q.stem?.trim() && (
-            <div className="mb-1.5 rounded-[2px] border border-[#CBD5E1] bg-[#FAFAFA] px-2.5 py-1.5 text-[0.93em] text-[#111827]">
+            <div className="mb-2 rounded-[2px] border border-[#CBD5E1] bg-[#FAFAFA] px-2.5 py-1.5 text-[0.93em] leading-[1.68] text-[#111827]">
               <MathText text={q.stem} />
             </div>
           )}
 
           {/* Main prompt + right-aligned marks */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
+          <div className={`preview-line-host flex items-start justify-between gap-2 ${alignClass}`}>
+            {isCanEdit && !isQEditing && renderLineAlignBar(q.align ?? 'start', (a) => setQuestionAlign(q.id, a))}
+            <div className="min-w-0 flex-1 break-words">
               {numLabel && <span className="me-1.5 font-bold">{numLabel}</span>}
               {isQEditing ? (
                 <div
@@ -1476,8 +1491,8 @@ export default function PaperPreview({
 
           {/* MCQ Multi-statement i), ii), iii) */}
           {q.kind === 'mcq' && q.statements && q.statements.length > 0 && (
-            <div className="mt-1 ps-5 text-[0.93em] text-[#111827]">
-              <div className="space-y-0.5">
+            <div className="mt-1.5 ps-5 text-[0.93em] text-[#111827]">
+              <div className="space-y-1">
                 {q.statements.map((st, sIdx) => (
                   <div key={sIdx}>
                     <span className="me-1.5 font-medium">{ROMAN_LOWER[sIdx] ?? sIdx + 1})</span>
@@ -1486,7 +1501,7 @@ export default function PaperPreview({
                 ))}
               </div>
               {q.statementPrompt?.trim() && (
-                <div className="mt-0.5 font-medium">{q.statementPrompt}</div>
+                <div className="mt-1 font-medium">{q.statementPrompt}</div>
               )}
             </div>
           )}
@@ -1494,7 +1509,7 @@ export default function PaperPreview({
           {/* MCQ Options */}
           {q.kind === 'mcq' && q.options && q.options.length > 0 && (
             <div
-              className={`mt-1 grid gap-x-4 gap-y-0.5 ps-5 text-[0.94em] ${
+              className={`mt-2 grid gap-x-5 gap-y-2 ps-5 text-[0.94em] ${
                 mcqGridCols === 4
                   ? 'grid-cols-4'
                   : mcqGridCols === 1
@@ -1627,7 +1642,7 @@ export default function PaperPreview({
             const endIdx = placement?.subRange?.end ?? allSubs.length;
             const visibleSubs = allSubs.slice(startIdx, endIdx);
             return (
-              <div className="mt-1.5 ps-5">
+              <div className="mt-2 ps-5">
                 {isContinuation && (
                   <div className="mb-1 text-[0.78em] italic text-[#64748B]">
                     {lang === 'bn'
@@ -1650,7 +1665,7 @@ export default function PaperPreview({
                 )}
                 {visibleSubs.length > 0 && (
                   <div
-                    className={`grid gap-x-5 gap-y-1 text-[0.94em] ${
+                    className={`grid gap-x-5 gap-y-1.5 text-[0.94em] ${
                       q.subCols === 3
                         ? 'grid-cols-3'
                         : q.subCols === 2
@@ -1691,7 +1706,7 @@ export default function PaperPreview({
 
           {/* CQ Sub-parts */}
           {q.kind === 'cq' && q.parts && q.parts.length > 0 && (
-            <div className="mt-1.5 space-y-1 ps-5 text-[0.95em]">
+            <div className="mt-2 space-y-2 ps-5 text-[0.95em]">
               {q.parts.map((part) => {
                 const partTarget: PreviewTarget = {
                   kind: 'cqPart',
@@ -1719,7 +1734,7 @@ export default function PaperPreview({
                           }
                         : undefined
                     }
-                    className={`preview-line-host relative flex items-start justify-between gap-3 ${alignClassFor(
+                    className={`preview-line-host relative flex items-start justify-between gap-2 ${alignClassFor(
                       q.lineAligns?.[`part:${part.id}`] ?? q.align ?? 'start'
                     )} ${interactive ? 'preview-editable px-1' : ''} ${isPartSelected ? 'preview-selected' : ''}`}
                   >
@@ -1727,7 +1742,7 @@ export default function PaperPreview({
                       renderLineAlignBar(q.lineAligns?.[`part:${part.id}`] ?? q.align ?? 'start', (a) =>
                         setQuestionLineAlign(q.id, `part:${part.id}`, a)
                       )}
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 break-words">
                       <span className="me-1.5 font-semibold">({part.label})</span>
                       {isPartEditing ? (
                         <span
@@ -1966,7 +1981,7 @@ export default function PaperPreview({
   const innerHeightMm = Math.max(100, sizeMeta.height - settings.marginMm * 2);
   const innerWidthPx = innerWidthMm * MM_TO_PX;
   const colGapPx = COL_GAP_MM * MM_TO_PX;
-  const footerReservePx = 18;
+  const footerReservePx = 38;
   const pageContentHeightPx = Math.max(120, innerHeightMm * MM_TO_PX - footerReservePx);
   const measureHeaderWidthPx =
     settings.columns === 2 && settings.columnScope === 'page'
@@ -2014,6 +2029,7 @@ export default function PaperPreview({
       columnScope: settings.columnScope,
       headerHeightPx: headerH,
       pageContentHeightPx,
+      tolerancePx: 0,
     });
     lastStablePagesRef.current = nextPages;
     setMeasuredPages((prev) => {
@@ -2299,8 +2315,8 @@ export default function PaperPreview({
   );
 
   const pageRule = twoUp
-    ? `@media print { @page { size: A4 landscape; margin: 6mm; } }`
-    : `@media print { @page { size: ${sizeMeta.width}mm ${sizeMeta.height}mm; margin: ${settings.marginMm}mm; } }`;
+    ? `@media print { @page { size: A4 landscape; margin: 0; } }`
+    : `@media print { @page { size: ${sizeMeta.width}mm ${sizeMeta.height}mm; margin: 0; } }`;
 
   return (
     <div className="print-only-container relative w-full">
@@ -2342,18 +2358,26 @@ export default function PaperPreview({
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
           onClick={interactive ? () => onSelectTarget?.(null) : undefined}
-          className={`paper-sheet paper-sheet-paginated mx-auto box-border ${fontClass}`}
+          className={`paper-sheet paper-sheet-paginated mx-auto box-border flex flex-col ${fontClass}`}
           style={{
             width: compactScale ? '100%' : '297mm',
             maxWidth: compactScale ? '100%' : 'none',
             minHeight: compactScale ? undefined : '210mm',
             padding: compactScale ? '14px' : '6mm',
             fontSize: `${Math.max(8.5, settings.fontSizePt - 1)}pt`,
+            ['--sheet-w' as string]: '297mm',
+            ['--sheet-h' as string]: '210mm',
           }}
         >
-          <div className="grid grid-cols-2 divide-x divide-dashed divide-[#64748B]">
+          <div className="grid flex-1 grid-cols-2 divide-x divide-dashed divide-[#64748B]">
             <div className="pe-4">{renderTwoUpContent()}</div>
             <div className="ps-4">{renderTwoUpContent()}</div>
+          </div>
+          <div
+            dir="ltr"
+            className="paper-sheet-footer mt-auto flex items-end justify-end pt-2 text-[8.5pt] italic text-[#475569]"
+          >
+            Prepared by thy teacher
           </div>
         </div>
       ) : compactScale ? (
@@ -2422,6 +2446,8 @@ export default function PaperPreview({
                   minHeight: `${sizeMeta.height}mm`,
                   padding: `${settings.marginMm}mm`,
                   fontSize: `${settings.fontSizePt}pt`,
+                  ['--sheet-w' as string]: `${sizeMeta.width}mm`,
+                  ['--sheet-h' as string]: `${sizeMeta.height}mm`,
                 }}
               >
                 {/* Faint screen-only margin guide frame on every page */}
@@ -2553,15 +2579,18 @@ export default function PaperPreview({
                   </div>
                 )}
 
-                {/* Subtle bottom-corner page number badge (screen-only when 1 page; subtle on multi-page) */}
-                {totalSheetCount > 1 && (
-                  <div
-                    dir="ltr"
-                    className="paper-page-footer-badge mt-auto flex items-center justify-end pt-1 font-mono text-[8.5pt] text-[#64748B] tabular-nums"
-                  >
-                    {pageLabel}
-                  </div>
-                )}
+                {/* Bottom-right printed attribution; subtle screen-only page badge on multi-page */}
+                <div
+                  dir="ltr"
+                  className="paper-sheet-footer mt-auto flex items-end justify-between pt-2 text-[8.5pt] text-[#475569]"
+                >
+                  <span className="no-print paper-page-footer-badge font-mono text-[8pt] text-[#64748B] tabular-nums">
+                    {totalSheetCount > 1 ? pageLabel : ''}
+                  </span>
+                  <span className="ms-auto italic tracking-[0.01em] text-[#475569]">
+                    Prepared by thy teacher
+                  </span>
+                </div>
               </div>
             );
           })}
@@ -2572,13 +2601,15 @@ export default function PaperPreview({
       {hasAnswerKeySheet && (
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
-          className={`paper-sheet paper-sheet-paginated print-page-break mx-auto mt-5 box-border ${fontClass}`}
+          className={`paper-sheet paper-sheet-paginated paper-sheet-answer-key print-page-break mx-auto mt-5 box-border flex flex-col ${fontClass}`}
           style={{
             width: compactScale ? '100%' : `${sizeMeta.width}mm`,
             maxWidth: compactScale ? '100%' : 'none',
             minHeight: compactScale ? undefined : `${sizeMeta.height}mm`,
             padding: compactScale ? '20px' : `${settings.marginMm}mm`,
             fontSize: `${settings.fontSizePt}pt`,
+            ['--sheet-w' as string]: `${sizeMeta.width}mm`,
+            ['--sheet-h' as string]: `${sizeMeta.height}mm`,
           }}
         >
           <h2 className="border-b-2 border-[#1E293B] pb-2 text-center text-[1.25em] font-bold">
@@ -2642,6 +2673,12 @@ export default function PaperPreview({
               </table>
             </div>
           )}
+          <div
+            dir="ltr"
+            className="paper-sheet-footer mt-auto flex items-end justify-end pt-3 text-[8.5pt] italic text-[#475569]"
+          >
+            Prepared by thy teacher
+          </div>
         </div>
       )}
     </div>

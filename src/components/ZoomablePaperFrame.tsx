@@ -1,5 +1,5 @@
 import { ReactNode, TouchEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, Maximize2, Minus, Plus } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, EyeOff, Maximize2, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
 import { PAPER_SIZES_MM, QuestionPaper, UILang } from '../types';
 import { toLocalDigits } from '../utils/numbering';
 
@@ -46,6 +46,11 @@ interface ZoomablePaperFrameProps {
   pageCountOverride?: number;
   /** True when PaperPreview renders discrete physical page sheets (default: true) */
   paginatedMode?: boolean;
+  /** Optional Undo / Redo actions pinned on the sticky previewer top bar */
+  canUndo?: boolean;
+  onUndo?: () => void;
+  canRedo?: boolean;
+  onRedo?: () => void;
 }
 
 export default function ZoomablePaperFrame({
@@ -55,6 +60,10 @@ export default function ZoomablePaperFrame({
   maxViewportHeightClass = 'lg:max-h-[calc(100vh-10.5rem)]',
   pageCountOverride,
   paginatedMode = true,
+  canUndo = false,
+  onUndo,
+  canRedo = false,
+  onRedo,
 }: ZoomablePaperFrameProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -157,6 +166,16 @@ export default function ZoomablePaperFrame({
     setManualZoom(1);
   }, []);
 
+  const scrollPreviewTop = useCallback(() => {
+    viewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const scrollPreviewBottom = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, []);
+
   const getTouchDist = (e: TouchEvent<HTMLDivElement>) => {
     if (e.touches.length < 2) return 0;
     const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -221,9 +240,9 @@ export default function ZoomablePaperFrame({
     uiLang === 'bn' ? 'প্রিন্ট রূপ' : uiLang === 'ar' ? 'عرض الطباعة' : 'Print view';
 
   return (
-    <div className="qpm-zoom-stage overflow-hidden rounded-xl border border-[#DCE1E8] bg-[#E8ECF2]">
-      {/* Compact zoom, page-count & print-view toolbar */}
-      <div className="no-print qpm-zoom-toolbar flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE1E8] bg-white px-2.5 py-1.5 text-[11px] text-[#475569] sm:px-3">
+    <div className="qpm-zoom-stage overflow-x-clip rounded-xl border border-[#DCE1E8] bg-[#E8ECF2]">
+      {/* Compact zoom, undo, jump, page-count & print-view toolbar */}
+      <div className="no-print qpm-zoom-toolbar sticky top-14 z-20 flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-[#DCE1E8] bg-white px-2.5 py-1.5 text-[11px] text-[#475569] sm:px-3 lg:static">
         <div className="flex min-w-0 items-center gap-1.5 truncate font-mono tabular-nums">
           <span className="truncate font-semibold text-[#17202A]">{dims.label}</span>
           <span className="text-[#94A3B8]">·</span>
@@ -245,6 +264,49 @@ export default function ZoomablePaperFrame({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {onUndo && (
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              title={uiLang === 'bn' ? 'পিছনে যান (Undo)' : uiLang === 'ar' ? 'تراجع' : 'Undo'}
+              aria-label={uiLang === 'bn' ? 'পিছনে যান' : uiLang === 'ar' ? 'تراجع' : 'Undo'}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-[#DCE1E8] bg-[#F8FAFC] px-2 text-[11px] font-medium text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D] disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Undo2 className="h-3 w-3" />
+              <span className="hidden sm:inline">{uiLang === 'bn' ? 'পিছনে' : uiLang === 'ar' ? 'تراجع' : 'Undo'}</span>
+            </button>
+          )}
+          {onRedo && (
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              title={uiLang === 'bn' ? 'সামনে যান (Redo)' : uiLang === 'ar' ? 'إعادة' : 'Redo'}
+              aria-label={uiLang === 'bn' ? 'সামনে যান' : uiLang === 'ar' ? 'إعادة' : 'Redo'}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D] disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Redo2 className="h-3 w-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={scrollPreviewTop}
+            title={uiLang === 'bn' ? 'প্রিভিউয়ের উপরে যান' : uiLang === 'ar' ? 'الانتقال للأعلى' : 'Jump to top of preview'}
+            aria-label={uiLang === 'bn' ? 'উপরে যান' : uiLang === 'ar' ? 'للأعلى' : 'Jump to top'}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+          >
+            <ArrowUp className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={scrollPreviewBottom}
+            title={uiLang === 'bn' ? 'প্রিভিউয়ের নিচে যান' : uiLang === 'ar' ? 'الانتقال للأسفل' : 'Jump to bottom of preview'}
+            aria-label={uiLang === 'bn' ? 'নিচে যান' : uiLang === 'ar' ? 'للأسفل' : 'Jump to bottom'}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+          >
+            <ArrowDown className="h-3 w-3" />
+          </button>
           <button
             type="button"
             onClick={() => setCleanPrintView((v) => !v)}
