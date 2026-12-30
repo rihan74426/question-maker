@@ -107,6 +107,16 @@ export default function PaperPreview({
   const { settings } = paper;
   const lang = settings.paperLang;
   const isRtl = lang === 'ar';
+  const lineHeightVal =
+    typeof settings.lineSpacing === 'number' && Number.isFinite(settings.lineSpacing)
+      ? Math.max(1.2, Math.min(2.6, settings.lineSpacing))
+      : 1.72;
+  const questionGapVal =
+    typeof settings.questionGapPx === 'number' && Number.isFinite(settings.questionGapPx)
+      ? Math.max(4, Math.min(48, settings.questionGapPx))
+      : 16;
+  const mcqRowGapPx = Math.max(4, Math.round(questionGapVal * 0.45));
+  const cqPartGapPx = Math.max(3, Math.round(questionGapVal * 0.35));
 
   const [editingTarget, setEditingTarget] = useState<PreviewTarget | null>(null);
   const [draftValue, setDraftValue] = useState('');
@@ -1145,7 +1155,8 @@ export default function PaperPreview({
                   }
                 : undefined
             }
-            className={`paper-q-item relative pb-4 text-[1em] leading-[1.72] ${alignClass} ${
+            style={{ lineHeight: lineHeightVal, paddingBottom: `${questionGapVal}px` }}
+            className={`paper-q-item relative text-[1em] ${alignClass} ${
               interactive ? 'preview-editable preview-hover-host px-1 py-0.5' : ''
             } ${isPassageSelected ? 'preview-selected' : ''} ${isInteractive ? getDragClasses(q.id) : ''}`}
           >
@@ -1265,7 +1276,8 @@ export default function PaperPreview({
                 }
               : undefined
           }
-          className={`paper-q-item relative pb-4 text-[1em] leading-[1.72] ${alignClass} ${qFontClass} ${
+          style={{ lineHeight: lineHeightVal, paddingBottom: `${questionGapVal}px` }}
+          className={`paper-q-item relative text-[1em] ${alignClass} ${qFontClass} ${
             interactive ? 'preview-editable preview-hover-host px-1 py-0.5' : ''
           } ${isQSelected ? 'preview-selected' : ''} ${isInteractive ? getDragClasses(q.id) : ''}`}
         >
@@ -1509,7 +1521,8 @@ export default function PaperPreview({
           {/* MCQ Options */}
           {q.kind === 'mcq' && q.options && q.options.length > 0 && (
             <div
-              className={`mt-2 grid gap-x-5 gap-y-2 ps-5 text-[0.94em] ${
+              style={{ rowGap: `${mcqRowGapPx}px`, marginTop: `${mcqRowGapPx}px` }}
+              className={`grid gap-x-5 ps-5 text-[0.94em] ${
                 mcqGridCols === 4
                   ? 'grid-cols-4'
                   : mcqGridCols === 1
@@ -1706,7 +1719,15 @@ export default function PaperPreview({
 
           {/* CQ Sub-parts */}
           {q.kind === 'cq' && q.parts && q.parts.length > 0 && (
-            <div className="mt-2 space-y-2 ps-5 text-[0.95em]">
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                rowGap: `${cqPartGapPx}px`,
+                marginTop: `${Math.max(5, Math.round(questionGapVal * 0.4))}px`,
+              }}
+              className="ps-5 text-[0.95em]"
+            >
               {q.parts.map((part) => {
                 const partTarget: PreviewTarget = {
                   kind: 'cqPart',
@@ -2075,6 +2096,8 @@ export default function PaperPreview({
     runPaginationMeasure,
     paper,
     settings.fontSizePt,
+    settings.lineSpacing,
+    settings.questionGapPx,
     settings.marginMm,
     settings.size,
     settings.orientation,
@@ -2336,6 +2359,7 @@ export default function PaperPreview({
               left: '-99999px',
               visibility: 'hidden',
               fontSize: `${settings.fontSizePt}pt`,
+              lineHeight: lineHeightVal,
               width: `${innerWidthPx}px`,
               zIndex: -1,
             }}
@@ -2365,6 +2389,7 @@ export default function PaperPreview({
             minHeight: compactScale ? undefined : '210mm',
             padding: compactScale ? '14px' : '6mm',
             fontSize: `${Math.max(8.5, settings.fontSizePt - 1)}pt`,
+            lineHeight: lineHeightVal,
             ['--sheet-w' as string]: '297mm',
             ['--sheet-h' as string]: '210mm',
           }}
@@ -2388,6 +2413,7 @@ export default function PaperPreview({
           style={{
             width: '100%',
             fontSize: `${settings.fontSizePt}pt`,
+            lineHeight: lineHeightVal,
           }}
         >
           {headerNode}
@@ -2446,6 +2472,7 @@ export default function PaperPreview({
                   minHeight: `${sizeMeta.height}mm`,
                   padding: `${settings.marginMm}mm`,
                   fontSize: `${settings.fontSizePt}pt`,
+                  lineHeight: lineHeightVal,
                   ['--sheet-w' as string]: `${sizeMeta.width}mm`,
                   ['--sheet-h' as string]: `${sizeMeta.height}mm`,
                 }}
@@ -2608,6 +2635,7 @@ export default function PaperPreview({
             minHeight: compactScale ? undefined : `${sizeMeta.height}mm`,
             padding: compactScale ? '20px' : `${settings.marginMm}mm`,
             fontSize: `${settings.fontSizePt}pt`,
+            lineHeight: lineHeightVal,
             ['--sheet-w' as string]: `${sizeMeta.width}mm`,
             ['--sheet-h' as string]: `${sizeMeta.height}mm`,
           }}

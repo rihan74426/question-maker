@@ -991,6 +991,65 @@ export default function PaperEditorWorkspace({
               <option value="14">{uiLang === 'bn' ? 'স্বাভাবিক' : uiLang === 'ar' ? 'عادي' : 'Normal'}</option>
               <option value="20">{uiLang === 'bn' ? 'প্রশস্ত' : uiLang === 'ar' ? 'واسع' : 'Wide'}</option>
             </select>
+            <span className="h-4 w-px bg-[#DCE1E8]" aria-hidden="true" />
+            <label
+              title={
+                uiLang === 'bn'
+                  ? 'লাইনের দূরত্ব (Line spacing)'
+                  : uiLang === 'ar'
+                  ? 'تباعد الأسطر'
+                  : 'Line spacing (1.2 – 2.6)'
+              }
+              className="inline-flex items-center gap-1 px-1 text-[11px] font-medium text-[#475569]"
+            >
+              <span>{uiLang === 'bn' ? 'লাইন' : uiLang === 'ar' ? 'سطر' : 'Line'}</span>
+              <input
+                type="number"
+                aria-label={uiLang === 'bn' ? 'লাইনের দূরত্ব' : uiLang === 'ar' ? 'تباعد الأسطر' : 'Line spacing'}
+                min={1.2}
+                max={2.6}
+                step={0.05}
+                value={activePaper.settings.lineSpacing ?? 1.72}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (Number.isFinite(n)) {
+                    updateSettings({
+                      lineSpacing: Math.max(1.2, Math.min(2.6, Math.round(n * 100) / 100)),
+                    });
+                  }
+                }}
+                className="w-12 rounded border border-[#DCE1E8] bg-white px-1 py-0.5 text-center font-mono text-[11px] font-semibold text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
+              />
+            </label>
+            <label
+              title={
+                uiLang === 'bn'
+                  ? 'প্রশ্নের ফাঁকা জায়গা (Question gap px)'
+                  : uiLang === 'ar'
+                  ? 'المسافة بين الأسئلة'
+                  : 'Space between questions (px)'
+              }
+              className="inline-flex items-center gap-1 px-1 text-[11px] font-medium text-[#475569]"
+            >
+              <span>{uiLang === 'bn' ? 'ফাঁকা' : uiLang === 'ar' ? 'فراغ' : 'Gap'}</span>
+              <input
+                type="number"
+                aria-label={uiLang === 'bn' ? 'প্রশ্নের ফাঁকা জায়গা' : uiLang === 'ar' ? 'المسافة بين الأسئلة' : 'Question gap'}
+                min={4}
+                max={48}
+                step={2}
+                value={activePaper.settings.questionGapPx ?? 16}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (Number.isFinite(n)) {
+                    updateSettings({
+                      questionGapPx: Math.max(4, Math.min(48, Math.round(n))),
+                    });
+                  }
+                }}
+                className="w-11 rounded border border-[#DCE1E8] bg-white px-1 py-0.5 text-center font-mono text-[11px] font-semibold text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
+              />
+            </label>
           </div>
 
           {/* Right: View Switch (lg), AI, Export Menu, More Menu, Print CTA */}
@@ -1643,6 +1702,44 @@ export default function PaperEditorWorkspace({
                 step={1}
                 value={activePaper.settings.marginMm}
                 onChange={(e) => updateSettings({ marginMm: Number(e.target.value) })}
+                className="mt-2 w-full accent-[#0F5E4D]"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium text-[#475569]">
+                {uiLang === 'bn'
+                  ? `লাইনের দূরত্ব (${(activePaper.settings.lineSpacing ?? 1.72).toFixed(2)})`
+                  : uiLang === 'ar'
+                  ? `تباعد الأسطر (${(activePaper.settings.lineSpacing ?? 1.72).toFixed(2)})`
+                  : `Line Spacing (${(activePaper.settings.lineSpacing ?? 1.72).toFixed(2)})`}
+              </span>
+              <input
+                type="range"
+                min={1.2}
+                max={2.6}
+                step={0.05}
+                value={activePaper.settings.lineSpacing ?? 1.72}
+                onChange={(e) => updateSettings({ lineSpacing: Number(e.target.value) })}
+                className="mt-2 w-full accent-[#0F5E4D]"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium text-[#475569]">
+                {uiLang === 'bn'
+                  ? `প্রশ্নের ফাঁকা (${activePaper.settings.questionGapPx ?? 16}px)`
+                  : uiLang === 'ar'
+                  ? `فراغ الأسئلة (${activePaper.settings.questionGapPx ?? 16}px)`
+                  : `Question Gap (${activePaper.settings.questionGapPx ?? 16}px)`}
+              </span>
+              <input
+                type="range"
+                min={4}
+                max={48}
+                step={2}
+                value={activePaper.settings.questionGapPx ?? 16}
+                onChange={(e) => updateSettings({ questionGapPx: Number(e.target.value) })}
                 className="mt-2 w-full accent-[#0F5E4D]"
               />
             </label>
@@ -3346,6 +3443,7 @@ export default function PaperEditorWorkspace({
               onUndo={onUndo}
               canRedo={canRedo}
               onRedo={onRedo}
+              onUpdateSettings={updateSettings}
             >
               <PaperPreview
                 paper={activePaper}
@@ -3478,6 +3576,44 @@ export default function PaperEditorWorkspace({
                       <option value="14">Normal (14mm)</option>
                       <option value="20">Wide (20mm)</option>
                     </select>
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="space-y-1">
+                    <span className="font-medium text-[#475569]">
+                      {uiLang === 'bn'
+                        ? `লাইনের দূরত্ব (${(activePaper.settings.lineSpacing ?? 1.72).toFixed(2)})`
+                        : uiLang === 'ar'
+                        ? `تباعد الأسطر (${(activePaper.settings.lineSpacing ?? 1.72).toFixed(2)})`
+                        : `Line spacing (${(activePaper.settings.lineSpacing ?? 1.72).toFixed(2)})`}
+                    </span>
+                    <input
+                      type="range"
+                      min={1.2}
+                      max={2.6}
+                      step={0.05}
+                      value={activePaper.settings.lineSpacing ?? 1.72}
+                      onChange={(e) => updateSettings({ lineSpacing: Number(e.target.value) })}
+                      className="mt-2 w-full accent-[#0F5E4D]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-medium text-[#475569]">
+                      {uiLang === 'bn'
+                        ? `প্রশ্নের ফাঁকা (${activePaper.settings.questionGapPx ?? 16}px)`
+                        : uiLang === 'ar'
+                        ? `فراغ الأسئلة (${activePaper.settings.questionGapPx ?? 16}px)`
+                        : `Question gap (${activePaper.settings.questionGapPx ?? 16}px)`}
+                    </span>
+                    <input
+                      type="range"
+                      min={4}
+                      max={48}
+                      step={2}
+                      value={activePaper.settings.questionGapPx ?? 16}
+                      onChange={(e) => updateSettings({ questionGapPx: Number(e.target.value) })}
+                      className="mt-2 w-full accent-[#0F5E4D]"
+                    />
                   </label>
                 </div>
                 <div className="grid grid-cols-2 gap-2">

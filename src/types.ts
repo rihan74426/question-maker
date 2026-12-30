@@ -141,6 +141,8 @@ export interface PaperSettings {
   orientation?: PaperOrientation;
   marginMm: number;
   fontSizePt: number;
+  lineSpacing?: number; // Line height multiplier (default 1.72, range 1.2–2.6)
+  questionGapPx?: number; // Extra vertical space between questions in px (default 16, range 4–48)
   headerTemplate: HeaderTemplate;
   columns: 1 | 2;
   columnScope: ColumnScope;

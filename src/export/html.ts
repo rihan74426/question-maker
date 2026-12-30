@@ -91,6 +91,16 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
     ? { ...rawSize, width: rawSize.height, height: rawSize.width }
     : rawSize;
   const totalMarks = calculatePaperTotalMarks(paper);
+  const lineHeightVal =
+    typeof paper.settings.lineSpacing === 'number' && Number.isFinite(paper.settings.lineSpacing)
+      ? Math.max(1.2, Math.min(2.6, paper.settings.lineSpacing))
+      : 1.72;
+  const questionGapVal =
+    typeof paper.settings.questionGapPx === 'number' && Number.isFinite(paper.settings.questionGapPx)
+      ? Math.max(4, Math.min(48, paper.settings.questionGapPx))
+      : 16;
+  const subRowGap = Math.max(4, Math.round(questionGapVal * 0.45));
+  const cqPartGap = Math.max(3, Math.round(questionGapVal * 0.35));
 
   let qCounter = 0;
   const bodyHtml = paper.questions
@@ -340,7 +350,7 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
   <style>
     @page { size: ${twoUp ? 'A4 landscape' : `${sizeMeta.width}mm ${sizeMeta.height}mm`}; margin: 0; }
     * { box-sizing: border-box; }
-    body { font-family: "Noto Serif Bengali", "Amiri", "Plus Jakarta Sans", serif; font-size: ${twoUp ? Math.max(8.5, paper.settings.fontSizePt - 1) : paper.settings.fontSizePt}pt; color: #111; margin: 0 auto; max-width: ${twoUp ? '297mm' : `${sizeMeta.width}mm`}; padding: ${twoUp ? '6mm 6mm 12mm' : `${paper.settings.marginMm}mm ${paper.settings.marginMm}mm ${paper.settings.marginMm + 6}mm`}; line-height: 1.72; }
+    body { font-family: "Noto Serif Bengali", "Amiri", "Plus Jakarta Sans", serif; font-size: ${twoUp ? Math.max(8.5, paper.settings.fontSizePt - 1) : paper.settings.fontSizePt}pt; color: #111; margin: 0 auto; max-width: ${twoUp ? '297mm' : `${sizeMeta.width}mm`}; padding: ${twoUp ? '6mm 6mm 12mm' : `${paper.settings.marginMm}mm ${paper.settings.marginMm}mm ${paper.settings.marginMm + 6}mm`}; line-height: ${lineHeightVal}; }
     .q-ar { font-family: "Noto Naskh Arabic", "Amiri", serif; font-size: 1.08em; }
     .two-up { display: grid; grid-template-columns: 1fr 1fr; gap: 10mm; }
     .two-up > div:first-child { border-inline-end: 1px dashed #64748b; padding-inline-end: 5mm; }
@@ -350,22 +360,22 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
     .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 0.92em; margin-top: 6px; padding-top: 6px; border-top: 1px solid #cbd5e1; }
     .inst { font-style: italic; font-size: 0.9em; color: #334155; margin: 8px 0 12px; }
     .questions { ${paper.settings.columns === 2 ? `column-count: 2; column-gap: 7mm; column-fill: auto; ${colRuleCss}` : ''} }
-    .section { text-align: center; border-bottom: 1px solid #475569; margin: 16px 0 10px; padding-bottom: 4px; break-after: avoid; }
+    .section { text-align: center; border-bottom: 1px solid #475569; margin: ${Math.max(12, Math.round(questionGapVal * 1.1))}px 0 ${Math.max(8, Math.round(questionGapVal * 0.65))}px; padding-bottom: 4px; break-after: avoid; }
     .sub { display: block; font-size: 0.86em; color: #475569; font-weight: 400; font-style: italic; margin-top: 2px; }
-    .q-item { break-inside: avoid; margin-bottom: 15px; }
+    .q-item { break-inside: avoid; margin-bottom: ${questionGapVal}px; }
     .q-head { display: flex; justify-content: space-between; gap: 8px; }
     .choice { color: #334155; font-size: 0.93em; }
     .marks { white-space: nowrap; font-weight: 600; font-size: 0.92em; }
     .stem { border: 1px solid #cbd5e1; background: #fafafa; padding: 6px 8px; margin-bottom: 6px; font-size: 0.94em; }
     .statements { padding-inline-start: 16px; margin-top: 5px; font-size: 0.93em; }
     .st-prompt { font-weight: 600; margin-top: 3px; }
-    .mcq-grid { display: grid; gap: 7px 14px; margin-top: 7px; padding-inline-start: 16px; font-size: 0.94em; }
+    .mcq-grid { display: grid; gap: ${subRowGap}px 14px; margin-top: ${subRowGap}px; padding-inline-start: 16px; font-size: 0.94em; }
     .word-list { padding-inline-start: 16px; margin: 5px 0 7px; font-size: 0.94em; }
     .word-box { margin: 5px 0 7px 16px; border: 1px solid #1e293b; padding: 6px 10px; text-align: center; font-size: 0.94em; }
-    .sub-grid { display: grid; gap: 6px 16px; padding-inline-start: 16px; margin-top: 6px; font-size: 0.94em; }
+    .sub-grid { display: grid; gap: ${Math.max(4, Math.round(questionGapVal * 0.4))}px 16px; padding-inline-start: 16px; margin-top: 6px; font-size: 0.94em; }
     .sub-item { display: flex; justify-content: space-between; gap: 8px; }
-    .cq-parts { margin-top: 6px; padding-inline-start: 16px; }
-    .cq-part { display: flex; justify-content: space-between; gap: 8px; margin: 5px 0; }
+    .cq-parts { margin-top: ${Math.max(5, Math.round(questionGapVal * 0.4))}px; padding-inline-start: 16px; }
+    .cq-part { display: flex; justify-content: space-between; gap: 8px; margin: ${cqPartGap}px 0; }
     .passage-title { text-align: center; margin: 8px 0 4px; font-size: 1.05em; }
     .passage-prompt { font-weight: 600; margin-bottom: 4px; }
     .passage-body { border: 1px solid #cbd5e1; padding: 7px 10px; font-size: 0.93em; }
@@ -593,6 +603,12 @@ export function parsePaperJson(raw: string): QuestionPaper {
       orientation: rawSettings.orientation === 'landscape' ? 'landscape' : 'portrait',
       marginMm: numOr(rawSettings.marginMm, 12, 4, 35),
       fontSizePt: numOr(rawSettings.fontSizePt, 10.5, 7, 18),
+      ...(rawSettings.lineSpacing !== undefined
+        ? { lineSpacing: numOr(rawSettings.lineSpacing, 1.72, 1.2, 2.6) }
+        : {}),
+      ...(rawSettings.questionGapPx !== undefined
+        ? { questionGapPx: numOr(rawSettings.questionGapPx, 16, 4, 48) }
+        : {}),
       headerTemplate: (VALID_HEADERS.has(String(rawSettings.headerTemplate))
         ? rawSettings.headerTemplate
         : 'classic') as QuestionPaper['settings']['headerTemplate'],

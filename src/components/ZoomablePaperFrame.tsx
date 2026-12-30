@@ -1,6 +1,6 @@
 import { ReactNode, TouchEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Eye, EyeOff, Maximize2, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
-import { PAPER_SIZES_MM, QuestionPaper, UILang } from '../types';
+import { AlignJustify, ArrowDown, ArrowUp, Eye, EyeOff, Maximize2, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
+import { PAPER_SIZES_MM, PaperSettings, QuestionPaper, UILang } from '../types';
 import { toLocalDigits } from '../utils/numbering';
 
 const MM_TO_PX = 96 / 25.4;
@@ -51,6 +51,8 @@ interface ZoomablePaperFrameProps {
   onUndo?: () => void;
   canRedo?: boolean;
   onRedo?: () => void;
+  /** Optional settings updater for quick line/question spacing controls on the sticky bar */
+  onUpdateSettings?: (patch: Partial<PaperSettings>) => void;
 }
 
 export default function ZoomablePaperFrame({
@@ -64,6 +66,7 @@ export default function ZoomablePaperFrame({
   onUndo,
   canRedo = false,
   onRedo,
+  onUpdateSettings,
 }: ZoomablePaperFrameProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -79,6 +82,16 @@ export default function ZoomablePaperFrame({
   const [mode, setMode] = useState<'fit' | 'width' | 'manual'>('fit');
   const [manualZoom, setManualZoom] = useState<number>(1);
   const [cleanPrintView, setCleanPrintView] = useState(false);
+  const [spacingOpen, setSpacingOpen] = useState(false);
+
+  const lineSpacingVal =
+    typeof paper.settings.lineSpacing === 'number' && Number.isFinite(paper.settings.lineSpacing)
+      ? Math.max(1.2, Math.min(2.6, paper.settings.lineSpacing))
+      : 1.72;
+  const questionGapVal =
+    typeof paper.settings.questionGapPx === 'number' && Number.isFinite(paper.settings.questionGapPx)
+      ? Math.max(4, Math.min(48, paper.settings.questionGapPx))
+      : 16;
 
   const fitScale = useMemo(() => {
     const pad = viewportWidth < 640 ? 16 : 28;
@@ -288,6 +301,159 @@ export default function ZoomablePaperFrame({
             >
               <Redo2 className="h-3 w-3" />
             </button>
+          )}
+          {onUpdateSettings && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setSpacingOpen((v) => !v)}
+                aria-expanded={spacingOpen}
+                title={
+                  uiLang === 'bn'
+                    ? 'লাইন ও প্রশ্নের ফাঁকা জায়গা'
+                    : uiLang === 'ar'
+                    ? 'تباعد الأسطر والأسئلة'
+                    : `Spacing (${lineSpacingVal.toFixed(2)} / ${questionGapVal}px)`
+                }
+                aria-label={
+                  uiLang === 'bn'
+                    ? 'লাইন ও প্রশ্নের ফাঁকা জায়গা'
+                    : uiLang === 'ar'
+                    ? 'تباعد الأسطر والأسئلة'
+                    : 'Line and question spacing'
+                }
+                className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                  spacingOpen
+                    ? 'border-[#0F5E4D] bg-[#0F5E4D] text-white'
+                    : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] hover:border-[#0F5E4D] hover:text-[#0F5E4D]'
+                }`}
+              >
+                <AlignJustify className="h-3 w-3" />
+                <span className="hidden xl:inline">
+                  {uiLang === 'bn' ? 'ফাঁকা' : uiLang === 'ar' ? 'تباعد' : 'Spacing'}
+                </span>
+              </button>
+              {spacingOpen && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Close spacing panel"
+                    onClick={() => setSpacingOpen(false)}
+                    className="fixed inset-0 z-30 cursor-default"
+                  />
+                  <div className="absolute end-0 top-9 z-40 w-60 rounded-xl border border-[#DCE1E8] bg-white p-3 text-xs text-[#17202A] shadow-lg">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="font-semibold">
+                        {uiLang === 'bn'
+                          ? 'লাইন ও প্রশ্নের ফাঁকা জায়গা'
+                          : uiLang === 'ar'
+                          ? 'تباعد الأسطر والأسئلة'
+                          : 'Line & question spacing'}
+                      </span>
+                    </div>
+                    <div className="mb-2.5 grid grid-cols-3 gap-1">
+                      {[
+                        {
+                          label: uiLang === 'bn' ? 'কম' : uiLang === 'ar' ? 'ضيق' : 'Tight',
+                          ls: 1.45,
+                          gap: 10,
+                        },
+                        {
+                          label: uiLang === 'bn' ? 'স্বাভাবিক' : uiLang === 'ar' ? 'عادي' : 'Normal',
+                          ls: 1.72,
+                          gap: 16,
+                        },
+                        {
+                          label: uiLang === 'bn' ? 'বেশি' : uiLang === 'ar' ? 'واسع' : 'Roomy',
+                          ls: 2.05,
+                          gap: 26,
+                        },
+                      ].map((preset) => {
+                        const active =
+                          Math.abs(lineSpacingVal - preset.ls) < 0.04 &&
+                          Math.abs(questionGapVal - preset.gap) <= 1;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({ lineSpacing: preset.ls, questionGapPx: preset.gap })
+                            }
+                            className={`rounded-md border px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
+                              active
+                                ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                                : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#475569] hover:border-[#0F5E4D]'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <label className="block space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-[#475569]">
+                        <span>{uiLang === 'bn' ? 'লাইনের দূরত্ব' : uiLang === 'ar' ? 'تباعد الأسطر' : 'Line spacing'}</span>
+                        <input
+                          type="number"
+                          min={1.2}
+                          max={2.6}
+                          step={0.05}
+                          value={lineSpacingVal}
+                          onChange={(e) => {
+                            const n = Number(e.target.value);
+                            if (Number.isFinite(n)) {
+                              onUpdateSettings({
+                                lineSpacing: Math.max(1.2, Math.min(2.6, Math.round(n * 100) / 100)),
+                              });
+                            }
+                          }}
+                          className="w-14 rounded border border-[#DCE1E8] px-1 py-0.5 text-end font-mono text-[11px] text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={1.2}
+                        max={2.6}
+                        step={0.05}
+                        value={lineSpacingVal}
+                        onChange={(e) => onUpdateSettings({ lineSpacing: Number(e.target.value) })}
+                        className="w-full accent-[#0F5E4D]"
+                      />
+                    </label>
+                    <label className="mt-2.5 block space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-[#475569]">
+                        <span>{uiLang === 'bn' ? 'প্রশ্নের ফাঁকা' : uiLang === 'ar' ? 'فراغ الأسئلة' : 'Question gap (px)'}</span>
+                        <input
+                          type="number"
+                          min={4}
+                          max={48}
+                          step={2}
+                          value={questionGapVal}
+                          onChange={(e) => {
+                            const n = Number(e.target.value);
+                            if (Number.isFinite(n)) {
+                              onUpdateSettings({
+                                questionGapPx: Math.max(4, Math.min(48, Math.round(n))),
+                              });
+                            }
+                          }}
+                          className="w-14 rounded border border-[#DCE1E8] px-1 py-0.5 text-end font-mono text-[11px] text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={4}
+                        max={48}
+                        step={2}
+                        value={questionGapVal}
+                        onChange={(e) => onUpdateSettings({ questionGapPx: Number(e.target.value) })}
+                        className="w-full accent-[#0F5E4D]"
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
+            </div>
           )}
           <button
             type="button"
