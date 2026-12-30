@@ -1896,6 +1896,16 @@ export default function PaperEditorWorkspace({
               {quickError && (
                 <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1.5 text-[11px] font-medium text-[#B91C1C]">
                   <span>{quickError}</span>
+                  {!quickErrorNeedsKey && quickPrompt.trim() && (
+                    <button
+                      type="button"
+                      disabled={quickBusy}
+                      onClick={() => void handleQuickAsk()}
+                      className="font-semibold underline hover:text-[#991B1B] disabled:opacity-50"
+                    >
+                      {uiLang === 'bn' ? 'আবার চেষ্টা' : uiLang === 'ar' ? 'إعادة المحاولة' : 'Try Again'}
+                    </button>
+                  )}
                   {quickErrorNeedsKey && (
                     <button
                       type="button"

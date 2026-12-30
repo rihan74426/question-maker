@@ -332,23 +332,31 @@ function getActiveModelChains(): { textModels: string[]; visionModels: string[] 
   return { textModels, visionModels };
 }
 
-// Lightweight in-memory model health cooldown so stalled/429 models are skipped temporarily
+// Lightweight in-memory model health cooldown scoped by modality ('text' | 'vision')
+// so a model rejecting/failing an image never poisons it for text generation.
+type ModelCooldownScope = 'text' | 'vision';
 const modelCooldownUntil = new Map<string, number>();
 
-function markModelCooldown(model: string, ms: number): void {
-  modelCooldownUntil.set(model, Date.now() + ms);
+function cooldownKey(model: string, scope: ModelCooldownScope): string {
+  return `${scope}:${model}`;
 }
 
-function clearModelCooldown(model: string): void {
-  modelCooldownUntil.delete(model);
+function markModelCooldown(model: string, ms: number, scope: ModelCooldownScope = 'text'): void {
+  // Never sideline the auto-router for long because each request routes dynamically.
+  const effectiveMs = model === 'openrouter/free' ? Math.min(ms, 3_000) : ms;
+  modelCooldownUntil.set(cooldownKey(model, scope), Date.now() + effectiveMs);
 }
 
-function orderModelsByHealth(models: string[]): string[] {
+function clearModelCooldown(model: string, scope: ModelCooldownScope = 'text'): void {
+  modelCooldownUntil.delete(cooldownKey(model, scope));
+}
+
+function orderModelsByHealth(models: string[], scope: ModelCooldownScope = 'text'): string[] {
   const now = Date.now();
   const healthy: string[] = [];
   const cooling: Array<{ model: string; until: number }> = [];
   for (const model of models) {
-    const until = modelCooldownUntil.get(model) ?? 0;
+    const until = modelCooldownUntil.get(cooldownKey(model, scope)) ?? 0;
     if (until > now) {
       cooling.push({ model, until });
     } else {
@@ -364,10 +372,8 @@ function orderModelsByHealth(models: string[]): string[] {
   return cooling.map((c) => c.model);
 }
 
-function isAccountWideRateLimit(message: string): boolean {
-  return /free-models-per-(min|day)|credits|quota exceeded|rate limit exceeded for key|api key rate limit/i.test(
-    message
-  );
+function isDailyQuotaLimit(message: string): boolean {
+  return /free-models-per-day|insufficient credits|requires more credits/i.test(message);
 }
 
 function sanitizeOcrOutput(raw: string): string {
@@ -590,9 +596,11 @@ async function callOpenRouter(
     maxTokens?: number;
     fastReasoning?: boolean;
     jsonMode?: boolean;
+    scope?: ModelCooldownScope;
     signal?: AbortSignal;
   } = {}
 ): Promise<{ content: string; modelUsed: string; reasoningTokens?: number; finishReason?: string }> {
+  const scope: ModelCooldownScope = options.scope ?? 'text';
   const controller = new AbortController();
   let timedOut = false;
   const onExternalAbort = () => controller.abort();
@@ -664,14 +672,14 @@ async function callOpenRouter(
           } else {
             const err = new Error(`provider_http_400: ${secondErr.slice(0, 180).replace(/\s+/g, ' ')}`) as Error & { status?: number };
             err.status = 400;
-            markModelCooldown(model, 60_000);
+            markModelCooldown(model, 45_000, scope);
             throw err;
           }
         }
       } else {
         const err = new Error(`provider_http_400: ${errBody.slice(0, 180).replace(/\s+/g, ' ')}`) as Error & { status?: number };
         err.status = 400;
-        markModelCooldown(model, 90_000);
+        markModelCooldown(model, 45_000, scope);
         throw err;
       }
     }
@@ -681,12 +689,22 @@ async function callOpenRouter(
       const snippet = errBody.slice(0, 220).replace(/\s+/g, ' ');
       const err = new Error(`provider_rate_limited: ${snippet}`) as Error & {
         status?: number;
-        accountWide?: boolean;
+        dailyQuota?: boolean;
       };
       err.status = 429;
-      err.accountWide =
-        response.headers.get('x-ratelimit-remaining') === '0' && isAccountWideRateLimit(snippet);
-      markModelCooldown(model, err.accountWide ? 10_000 : 8_000);
+      err.dailyQuota = isDailyQuotaLimit(snippet);
+      markModelCooldown(model, err.dailyQuota ? 60_000 : 4_000, scope);
+      throw err;
+    }
+    if (response.status === 402) {
+      const errBody = await response.text().catch(() => '');
+      const snippet = errBody.slice(0, 180).replace(/\s+/g, ' ');
+      const err = new Error(`provider_credits_exhausted: ${snippet}`) as Error & {
+        status?: number;
+        dailyQuota?: boolean;
+      };
+      err.status = 402;
+      err.dailyQuota = true;
       throw err;
     }
     if (!response.ok) {
@@ -695,7 +713,7 @@ async function callOpenRouter(
       const err = new Error(`provider_http_${response.status}: ${snippet}`) as Error & { status?: number };
       err.status = response.status >= 500 ? 503 : response.status;
       if (response.status === 404 || response.status >= 500) {
-        markModelCooldown(model, 90_000);
+        markModelCooldown(model, 45_000, scope);
       }
       throw err;
     }
@@ -723,15 +741,15 @@ async function callOpenRouter(
 
     if (!content.trim()) {
       console.warn(
-        `[ai/or] empty content model=${model} finish=${finishReason ?? 'none'} reasoning_tokens=${reasoningTokens ?? 0}`
+        `[ai/or] empty content scope=${scope} model=${model} finish=${finishReason ?? 'none'} reasoning_tokens=${reasoningTokens ?? 0}`
       );
-      markModelCooldown(model, 45_000);
+      markModelCooldown(model, 20_000, scope);
       const err = new Error('provider_empty_response') as Error & { status?: number };
       err.status = 502;
       throw err;
     }
 
-    clearModelCooldown(model);
+    clearModelCooldown(model, scope);
     return {
       content,
       modelUsed: typeof data?.model === 'string' && data.model ? data.model : model,
@@ -740,7 +758,7 @@ async function callOpenRouter(
     };
   } catch (err) {
     if (timedOut) {
-      markModelCooldown(model, 45_000);
+      markModelCooldown(model, 20_000, scope);
     }
     throw err;
   } finally {
@@ -751,8 +769,27 @@ async function callOpenRouter(
   }
 }
 
-function isDailyQuotaLimit(message: string): boolean {
-  return /free-models-per-day/i.test(message);
+function formatFallbackSummary(stats: {
+  attempts: number;
+  rateLimitFailures: number;
+  timeoutFailures: number;
+  unavailableFailures: number;
+  validationFailures: number;
+}): string {
+  const parts: string[] = [];
+  if (stats.rateLimitFailures > 0) parts.push(`${stats.rateLimitFailures} rate-limited`);
+  if (stats.timeoutFailures > 0) parts.push(`${stats.timeoutFailures} timed out`);
+  if (stats.unavailableFailures > 0) parts.push(`${stats.unavailableFailures} unavailable`);
+  if (stats.validationFailures > 0) parts.push(`${stats.validationFailures} invalid format`);
+  if (stats.attempts <= 0) {
+    return 'No free backup models could be reached right now.';
+  }
+  const detail = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+  return `Tried ${stats.attempts} free model${stats.attempts === 1 ? '' : 's'}${detail}.`;
+}
+
+function shortModelLabel(model: string): string {
+  return model.split('/').pop()?.replace(/:free$/i, '') ?? model;
 }
 
 async function callOpenRouterSequential<T>(
@@ -765,6 +802,7 @@ async function callOpenRouterSequential<T>(
     totalBudgetMs?: number;
     maxAttempts?: number;
     jsonMode?: boolean;
+    scope?: ModelCooldownScope;
     onProgress?: (evt: Omit<AIProgressPayload, 'elapsedMs'>) => void;
     isAborted?: () => boolean;
   },
@@ -776,40 +814,53 @@ async function callOpenRouterSequential<T>(
       attempts: number;
       validationFailures: number;
       rateLimitFailures: number;
+      timeoutFailures: number;
+      unavailableFailures: number;
+      triedModels: string[];
+      summary: string;
       dailyQuotaReached: boolean;
       lastUpstreamStatus: number;
     }
 > {
-  const ordered = orderModelsByHealth(models);
-  const deadline = Date.now() + (options.totalBudgetMs ?? 38_000);
-  const maxAttempts = Math.max(1, Math.min(ordered.length, options.maxAttempts ?? 6));
-  const maxSlowFailures = 2;
+  const scope: ModelCooldownScope = options.scope ?? 'text';
+  const ordered = orderModelsByHealth(models, scope);
+  const deadline = Date.now() + (options.totalBudgetMs ?? 52_000);
+  // Walk the full fallback chain by default so instant 429 skips never starve later backups.
+  const maxAttempts = Math.max(1, Math.min(ordered.length, options.maxAttempts ?? ordered.length));
+  const maxSlowFailures = 3;
   const totalPlanned = maxAttempts;
   let attempts = 0;
   let validationFailures = 0;
   let rateLimitFailures = 0;
+  let timeoutFailures = 0;
+  let unavailableFailures = 0;
   let slowFailures = 0;
   let dailyQuotaReached = false;
   let lastUpstreamStatus = 503;
+  const triedModels: string[] = [];
 
-  for (let i = 0; i < maxAttempts; i++) {
-    if (options.isAborted?.()) break;
-    if (slowFailures >= maxSlowFailures) break;
+  const runModel = async (
+    model: string,
+    totalDisplay: number,
+    isRetryPass = false
+  ): Promise<{ ok: true; value: T; modelUsed: string } | { ok: false; stopChain?: boolean }> => {
     const remaining = deadline - Date.now();
-    if (remaining < 3_500) break;
-    const model = ordered[i];
+    if (remaining < 3_500 || options.isAborted?.()) return { ok: false, stopChain: true };
     attempts += 1;
-    const timeoutMs = Math.min(options.perModelTimeoutMs ?? 15_000, remaining);
+    triedModels.push(model);
+    const timeoutMs = Math.min(options.perModelTimeoutMs ?? 14_000, remaining);
+    const callStarted = Date.now();
 
     options.onProgress?.({
-      stage: i === 0 ? 'trying' : 'fallback',
+      stage: attempts === 1 ? 'trying' : 'fallback',
       model,
       attempt: attempts,
-      total: totalPlanned,
-      detail:
-        i === 0
-          ? `Trying ${model.split('/').pop()?.replace(/:free$/i, '') ?? model}…`
-          : `Backup ${attempts}: trying ${model.split('/').pop()?.replace(/:free$/i, '') ?? model}…`,
+      total: totalDisplay,
+      detail: isRetryPass
+        ? `Retrying ${shortModelLabel(model)} after brief pause…`
+        : attempts === 1
+        ? `Trying ${shortModelLabel(model)}…`
+        : `Backup ${attempts}/${totalDisplay}: trying ${shortModelLabel(model)}…`,
     });
 
     try {
@@ -818,74 +869,153 @@ async function callOpenRouterSequential<T>(
         timeoutMs,
         fastReasoning: true,
         jsonMode: options.jsonMode,
+        scope,
       });
       options.onProgress?.({
         stage: 'validating',
         model: raw.modelUsed,
         attempt: attempts,
-        total: totalPlanned,
-        detail: `Validating response from ${raw.modelUsed.split('/').pop()?.replace(/:free$/i, '') ?? raw.modelUsed}…`,
+        total: totalDisplay,
+        detail: `Validating response from ${shortModelLabel(raw.modelUsed)}…`,
       });
       const check = accept(raw);
       if (check.ok) {
-        return {
-          ok: true,
-          value: check.value,
-          modelUsed: raw.modelUsed,
-          attempts,
-          fallbacksUsed: i,
-        };
+        return { ok: true, value: check.value, modelUsed: raw.modelUsed };
       }
       validationFailures += 1;
-      console.warn(`[ai/seq] model=${model} rejected output (${check.reason})`);
+      if (Date.now() - callStarted >= 4_500) slowFailures += 1;
+      console.warn(`[ai/seq] scope=${scope} model=${model} rejected output (${check.reason})`);
       options.onProgress?.({
         stage: 'fallback',
         model,
         attempt: attempts,
-        total: totalPlanned,
-        detail: `Output didn't match requested format — trying next free model…`,
+        total: totalDisplay,
+        detail: `Output didn't match requested format — switching to next backup…`,
       });
+      return { ok: false };
     } catch (err) {
-      const typedErr = err as { status?: number; accountWide?: boolean } | null;
-      const reason =
-        err instanceof Error && err.name === 'AbortError'
-          ? 'timeout'
-          : err instanceof Error
-          ? err.message
-          : 'unknown';
-      if (typedErr?.status === 429) {
+      const elapsed = Date.now() - callStarted;
+      const typedErr = err as { status?: number; dailyQuota?: boolean } | null;
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      const reason = isTimeout ? 'timeout' : err instanceof Error ? err.message : 'unknown';
+
+      if (isTimeout) {
+        timeoutFailures += 1;
+        slowFailures += 1;
+        lastUpstreamStatus = 504;
+      } else if (typedErr?.status === 429 || typedErr?.status === 402) {
         rateLimitFailures += 1;
         lastUpstreamStatus = 429;
-        if (isDailyQuotaLimit(reason)) {
+        if (typedErr.dailyQuota || isDailyQuotaLimit(reason)) {
           dailyQuotaReached = true;
-          console.warn('[ai/seq] OpenRouter daily free quota reached; stopping fallback chain.');
-          break;
+          console.warn(`[ai/seq] scope=${scope} daily free quota/credits exhausted; stopping chain.`);
+          return { ok: false, stopChain: true };
         }
+      } else {
+        unavailableFailures += 1;
+        if (elapsed >= 4_500) slowFailures += 1;
+        lastUpstreamStatus = typedErr?.status && typedErr.status >= 500 ? 503 : lastUpstreamStatus;
       }
-      console.warn(`[ai/seq] model=${model} failed (${reason})`);
-      if (typedErr?.accountWide) break;
+
+      console.warn(`[ai/seq] scope=${scope} model=${model} failed (${elapsed}ms): ${reason}`);
       options.onProgress?.({
         stage: 'fallback',
         model,
         attempt: attempts,
-        total: totalPlanned,
-        detail:
-          reason === 'timeout'
-            ? `Model was slow (timed out) — switching to next backup…`
-            : typedErr?.status === 429
-            ? `Rate limited — switching to next free model…`
-            : `Provider unavailable — switching to next free model…`,
+        total: totalDisplay,
+        detail: isTimeout
+          ? `${shortModelLabel(model)} timed out — switching to next backup…`
+          : typedErr?.status === 429
+          ? `${shortModelLabel(model)} rate-limited — switching to next backup…`
+          : `${shortModelLabel(model)} unavailable — switching to next backup…`,
       });
+      return { ok: false };
+    }
+  };
+
+  for (let i = 0; i < maxAttempts; i++) {
+    if (options.isAborted?.()) break;
+    if (slowFailures >= maxSlowFailures) break;
+    if (deadline - Date.now() < 3_500) break;
+    const outcome = await runModel(ordered[i], totalPlanned, false);
+    if (outcome.ok) {
+      return {
+        ok: true,
+        value: outcome.value,
+        modelUsed: outcome.modelUsed,
+        attempts,
+        fallbacksUsed: Math.max(0, attempts - 1),
+      };
+    }
+    if (outcome.stopChain) break;
+  }
+
+  // Second-pass recovery: if pass 1 hit a transient 429 burst and time remains,
+  // pause briefly and retry the top independent providers instead of giving up right away.
+  if (
+    !dailyQuotaReached &&
+    !options.isAborted?.() &&
+    rateLimitFailures > 0 &&
+    slowFailures < maxSlowFailures &&
+    deadline - Date.now() >= 8_000
+  ) {
+    const retryCandidates = [
+      'particle-ai/particle-1:free',
+      'openrouter/free',
+      'google/gemma-4-26b-a4b-it:free',
+    ].filter((m) => ordered.includes(m));
+    const uniqueRetries = Array.from(new Set(retryCandidates)).slice(0, 3);
+    if (uniqueRetries.length > 0) {
+      options.onProgress?.({
+        stage: 'fallback',
+        model: uniqueRetries[0],
+        attempt: attempts,
+        total: totalPlanned + uniqueRetries.length,
+        detail: `Free models briefly busy — retrying top backups in 2s…`,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1_600));
+      for (const retryModel of uniqueRetries) {
+        if (options.isAborted?.() || slowFailures >= maxSlowFailures || deadline - Date.now() < 4_000) {
+          break;
+        }
+        const retryOutcome = await runModel(retryModel, totalPlanned + uniqueRetries.length, true);
+        if (retryOutcome.ok) {
+          return {
+            ok: true,
+            value: retryOutcome.value,
+            modelUsed: retryOutcome.modelUsed,
+            attempts,
+            fallbacksUsed: Math.max(0, attempts - 1),
+          };
+        }
+        if (retryOutcome.stopChain) break;
+      }
     }
   }
 
+  const summary = formatFallbackSummary({
+    attempts,
+    rateLimitFailures,
+    timeoutFailures,
+    unavailableFailures,
+    validationFailures,
+  });
   return {
     ok: false,
     attempts,
     validationFailures,
     rateLimitFailures,
+    timeoutFailures,
+    unavailableFailures,
+    triedModels,
+    summary,
     dailyQuotaReached,
-    lastUpstreamStatus,
+    lastUpstreamStatus:
+      timeoutFailures > 0 && timeoutFailures >= rateLimitFailures
+        ? 504
+        : rateLimitFailures > 0
+        ? 429
+        : lastUpstreamStatus,
   };
 }
 
@@ -921,8 +1051,9 @@ app.get('/api/health', (_req, res) => {
     provider: activeProvider,
     generation: aiConfigured ? 'ready' : 'not_configured',
     vision: aiConfigured ? 'not_checked' : 'not_configured',
-    maxFallbackAttempts: 6,
-    maxSlowFailures: 2,
+    maxFallbackAttempts: textModels.length,
+    maxSlowFailures: 3,
+    cooldownScope: 'per-modality',
     smtpConfigured: Boolean(
       process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.FEEDBACK_TO_EMAIL
     ),
@@ -1105,6 +1236,8 @@ app.post('/api/ai/generate', async (req, res) => {
 
   const responder = createAIResponder(req, res, startedAt);
   // Fallback: quota-safe sequential fallback across healthy OpenRouter free models
+  let fallbackSummary = '';
+  let fallbackMeta: Record<string, unknown> = {};
   if (apiKey) {
     const { textModels } = getActiveModelChains();
     const seqResult = await callOpenRouterSequential(
@@ -1116,9 +1249,10 @@ app.post('/api/ai/generate', async (req, res) => {
       ],
       {
         maxTokens: 2800,
-        perModelTimeoutMs: 18_000,
-        totalBudgetMs: Math.max(8_000, 52_000 - (Date.now() - startedAt)),
+        perModelTimeoutMs: 14_000,
+        totalBudgetMs: Math.max(10_000, 54_000 - (Date.now() - startedAt)),
         jsonMode: true,
+        scope: 'text',
         onProgress: responder.emit,
         isAborted: responder.isClosed,
       },
@@ -1161,13 +1295,23 @@ app.post('/api/ai/generate', async (req, res) => {
     }
     validationFailures += seqResult.validationFailures;
     rateLimitFailures += seqResult.rateLimitFailures;
-    if (seqResult.rateLimitFailures > 0) lastUpstreamStatus = 429;
+    lastUpstreamStatus = seqResult.lastUpstreamStatus;
+    fallbackSummary = seqResult.summary;
+    fallbackMeta = {
+      attempts,
+      rateLimitedCount: seqResult.rateLimitFailures,
+      timedOutCount: seqResult.timeoutFailures,
+      unavailableCount: seqResult.unavailableFailures,
+      validationCount: seqResult.validationFailures,
+      triedModels: seqResult.triedModels,
+    };
   }
 
   if (validationFailures > 0 && rateLimitFailures < validationFailures) {
     responder.finish(422, {
       error: 'generation_failed',
-      message: 'Could not format the AI response cleanly. Try fewer questions or tap Try Again.',
+      message: `${fallbackSummary ? `${fallbackSummary} ` : ''}Could not format the AI response cleanly. Try fewer questions or tap Try Again.`,
+      meta: fallbackMeta,
       retryable: true,
     });
     return;
@@ -1175,7 +1319,10 @@ app.post('/api/ai/generate', async (req, res) => {
 
   responder.finish(lastUpstreamStatus, {
     error: 'provider_busy',
-    message: 'The free AI service is busy or slow right now. Please tap Try Again in a moment.',
+    message: fallbackSummary
+      ? `Free AI backups are busy right now. ${fallbackSummary} Please tap Try Again in a moment.`
+      : 'The free AI service is busy or slow right now. Please tap Try Again in a moment.',
+    meta: fallbackMeta,
     retryable: true,
   });
 });
@@ -1371,6 +1518,8 @@ ${instruction}`;
 
   const responder = createAIResponder(req, res, startedAt);
   // Fallback: quota-safe sequential fallback across healthy OpenRouter free models
+  let fallbackSummary = '';
+  let fallbackMeta: Record<string, unknown> = {};
   if (apiKey) {
     const seqResult = await callOpenRouterSequential(
       apiKey,
@@ -1381,9 +1530,10 @@ ${instruction}`;
       ],
       {
         maxTokens: 2800,
-        perModelTimeoutMs: 18_000,
-        totalBudgetMs: Math.max(8_000, 52_000 - (Date.now() - startedAt)),
+        perModelTimeoutMs: 13_000,
+        totalBudgetMs: Math.max(10_000, 54_000 - (Date.now() - startedAt)),
         jsonMode: true,
+        scope: 'text',
         onProgress: responder.emit,
         isAborted: responder.isClosed,
       },
@@ -1425,13 +1575,23 @@ ${instruction}`;
     }
     parseFailures += seqResult.validationFailures;
     rateLimitFailures += seqResult.rateLimitFailures;
-    if (seqResult.rateLimitFailures > 0) lastUpstreamStatus = 429;
+    lastUpstreamStatus = seqResult.lastUpstreamStatus;
+    fallbackSummary = seqResult.summary;
+    fallbackMeta = {
+      attempts,
+      rateLimitedCount: seqResult.rateLimitFailures,
+      timedOutCount: seqResult.timeoutFailures,
+      unavailableCount: seqResult.unavailableFailures,
+      validationCount: seqResult.validationFailures,
+      triedModels: seqResult.triedModels,
+    };
   }
 
   if (parseFailures > 0 && rateLimitFailures < parseFailures) {
     responder.finish(422, {
       error: 'generation_failed',
-      message: 'Could not format the AI response cleanly. Try fewer questions or tap Try Again.',
+      message: `${fallbackSummary ? `${fallbackSummary} ` : ''}Could not format the AI response cleanly. Try fewer questions or tap Try Again.`,
+      meta: fallbackMeta,
       retryable: true,
     });
     return;
@@ -1439,7 +1599,10 @@ ${instruction}`;
 
   responder.finish(lastUpstreamStatus, {
     error: 'provider_busy',
-    message: 'The free AI service is busy or slow right now. Please tap Try Again in a moment.',
+    message: fallbackSummary
+      ? `Free AI backups are busy right now. ${fallbackSummary} Please tap Try Again in a moment.`
+      : 'The free AI service is busy or slow right now. Please tap Try Again in a moment.',
+    meta: fallbackMeta,
     retryable: true,
   });
 });
@@ -1579,8 +1742,9 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
     ],
     {
       maxTokens: 1500,
-      perModelTimeoutMs: 16_000,
-      totalBudgetMs: 46_000,
+      perModelTimeoutMs: 14_000,
+      totalBudgetMs: 48_000,
+      scope: 'vision',
       onProgress: responder.emit,
       isAborted: responder.isClosed,
     },
@@ -1612,10 +1776,17 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
     return;
   }
 
-  console.warn('[ai/vision] All vision models failed.');
-  responder.finish(seqResult.rateLimitFailures > 0 ? 429 : 503, {
+  console.warn('[ai/vision] All vision models failed:', seqResult.summary);
+  responder.finish(seqResult.lastUpstreamStatus, {
     error: 'provider_busy',
-    message: 'The photo reader is busy or slow right now. Please tap Try Again in a moment.',
+    message: `The photo reader is busy right now. ${seqResult.summary} Please tap Try Again in a moment.`,
+    meta: {
+      attempts: seqResult.attempts,
+      rateLimitedCount: seqResult.rateLimitFailures,
+      timedOutCount: seqResult.timeoutFailures,
+      unavailableCount: seqResult.unavailableFailures,
+      triedModels: seqResult.triedModels,
+    },
     retryable: true,
   });
 });

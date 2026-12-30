@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Loader2, Sparkles, X } from 'lucide-react';
 import { AISettings, PaperLang, PaperPurpose, PaperQuestion, UILang } from '../types';
-import { FriendlyAIError, generateQuestionsJSON } from '../ai/client';
+import { AIProgressEvent, FriendlyAIError, generateQuestionsJSON } from '../ai/client';
 import { PendingQuestionAIDiff, computeQuestionDiff } from '../domain/aiDiffs';
 
 type QuestionAIActionId = 'easier' | 'harder' | 'polish' | 'explain' | 'rewrite';
@@ -74,14 +74,22 @@ export default function QuestionAIActions({
 }: QuestionAIActionsProps) {
   const [open, setOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<QuestionAIActionId | null>(null);
+  const [progressDetail, setProgressDetail] = useState<string | null>(null);
   const [pendingDiff, setPendingDiff] = useState<PendingQuestionAIDiff | null>(null);
-  const [error, setError] = useState<{ msg: string; needsKey?: boolean } | null>(null);
+  const [error, setError] = useState<{ msg: string; needsKey?: boolean; action?: QuestionAIActionId } | null>(null);
 
   if (question.kind === 'section' || question.kind === 'drawing') return null;
 
   const runAction = async (action: QuestionAIActionId) => {
     setError(null);
     setBusyAction(action);
+    setProgressDetail(
+      uiLang === 'bn'
+        ? 'সার্ভারের সাথে সংযোগ হচ্ছে…'
+        : uiLang === 'ar'
+        ? 'جارٍ الاتصال بالخادم…'
+        : 'Connecting to AI server…'
+    );
     try {
       const useCustomKey = Boolean(aiSettings.apiKey.trim());
       const prompt = buildQuestionActionPrompt(question, action, qLang);
@@ -90,7 +98,17 @@ export default function QuestionAIActions({
         prompt,
         qLang,
         paperPurpose,
-        useCustomKey
+        useCustomKey,
+        {
+          onProgress: (evt: AIProgressEvent) => {
+            if (evt.detail) {
+              setProgressDetail(evt.detail);
+            } else if (evt.model && evt.attempt && evt.total) {
+              const label = evt.model.split('/').pop()?.replace(/:free$/i, '') ?? evt.model;
+              setProgressDetail(`Backup ${evt.attempt}/${evt.total}: ${label}…`);
+            }
+          },
+        }
       );
       const updated = res.questions[0];
       if (!updated) throw new Error('No updated question returned.');
@@ -182,9 +200,11 @@ export default function QuestionAIActions({
             ? 'تعذر تحديث هذا السؤال الآن.'
             : 'Could not update this question right now.',
         needsKey,
+        action,
       });
     } finally {
       setBusyAction(null);
+      setProgressDetail(null);
     }
   };
 
@@ -283,9 +303,25 @@ export default function QuestionAIActions({
         </div>
       )}
 
+      {busyAction && progressDetail && (
+        <div role="status" aria-live="polite" className="flex items-center gap-1.5 text-[11px] font-medium text-[#0F5E4D]">
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+          <span className="truncate">{progressDetail}</span>
+        </div>
+      )}
+
       {error && (
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#991B1B]">
           <span>{error.msg}</span>
+          {error.action && !error.needsKey && busyAction === null && (
+            <button
+              type="button"
+              onClick={() => void runAction(error.action!)}
+              className="font-semibold underline hover:text-[#7F1D1D]"
+            >
+              {uiLang === 'bn' ? 'আবার চেষ্টা' : uiLang === 'ar' ? 'إعادة المحاولة' : 'Try Again'}
+            </button>
+          )}
           {error.needsKey && onOpenAISettings && (
             <button
               type="button"
