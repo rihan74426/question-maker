@@ -19,6 +19,105 @@ export interface BuiltInAIStatus {
   builtInVisionModel?: string;
 }
 
+export interface AIProgressEvent {
+  stage: 'connecting' | 'trying' | 'fallback' | 'validating' | 'repairing';
+  model?: string;
+  attempt?: number;
+  total?: number;
+  detail?: string;
+  elapsedMs?: number;
+}
+
+export interface AIRequestOptions {
+  onProgress?: (evt: AIProgressEvent) => void;
+  signal?: AbortSignal;
+}
+
+async function fetchAIWithProgress<T = Record<string, unknown>>(
+  url: string,
+  payload: unknown,
+  opts?: AIRequestOptions
+): Promise<{ ok: boolean; status: number; data: T }> {
+  opts?.onProgress?.({ stage: 'connecting', elapsedMs: 0 });
+  const res = await fetch(url, {
+    method: 'POST',
+    signal: opts?.signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: opts?.onProgress ? 'application/x-ndjson, application/json' : 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const ctype = (res.headers.get('content-type') || '').toLowerCase();
+  if (ctype.includes('application/x-ndjson') && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalStatus = res.status;
+    let finalData: unknown = {};
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nlIdx = buffer.indexOf('\n');
+      while (nlIdx !== -1) {
+        const line = buffer.slice(0, nlIdx).trim();
+        buffer = buffer.slice(nlIdx + 1);
+        if (line) {
+          try {
+            const parsed = JSON.parse(line) as {
+              type?: string;
+              status?: number;
+              body?: unknown;
+              stage?: AIProgressEvent['stage'];
+              model?: string;
+              attempt?: number;
+              total?: number;
+              detail?: string;
+              elapsedMs?: number;
+            };
+            if (parsed.type === 'status' && parsed.stage) {
+              opts?.onProgress?.({
+                stage: parsed.stage,
+                model: parsed.model,
+                attempt: parsed.attempt,
+                total: parsed.total,
+                detail: parsed.detail,
+                elapsedMs: parsed.elapsedMs,
+              });
+            } else if (parsed.type === 'done') {
+              finalStatus = typeof parsed.status === 'number' ? parsed.status : 200;
+              finalData = parsed.body ?? {};
+            }
+          } catch {
+            // ignore malformed stream line
+          }
+        }
+        nlIdx = buffer.indexOf('\n');
+      }
+    }
+
+    if (buffer.trim()) {
+      try {
+        const parsed = JSON.parse(buffer.trim()) as { type?: string; status?: number; body?: unknown };
+        if (parsed.type === 'done') {
+          finalStatus = typeof parsed.status === 'number' ? parsed.status : 200;
+          finalData = parsed.body ?? {};
+        }
+      } catch {
+        // ignore trailing partial chunk
+      }
+    }
+
+    return { ok: finalStatus >= 200 && finalStatus < 300, status: finalStatus, data: finalData as T };
+  }
+
+  const data = (await res.json().catch(() => ({}))) as T;
+  return { ok: res.ok, status: res.status, data };
+}
+
 export class FriendlyAIError extends Error {
   code: 'generation_failed' | 'provider_busy' | 'rate_limited' | 'daily_quota_reached' | 'ai_not_configured' | 'invalid_request' | 'other';
   retryable: boolean;
@@ -342,20 +441,18 @@ export async function callAIChat(
 export async function generatePaperViaContract(
   request: GeneratePaperRequest,
   aiSettings: AISettings,
-  useCustomKey: boolean
+  useCustomKey: boolean,
+  opts?: AIRequestOptions
 ): Promise<{ questions: PaperQuestion[]; repaired: boolean; model: string }> {
   if (!useCustomKey) {
-    const res = await fetch('/api/ai/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request),
-    });
-
-    const data = (await res.json().catch(() => ({}))) as Partial<GeneratePaperResponse> & {
-      error?: string;
-      message?: string;
-      retryable?: boolean;
-    };
+    const res = await fetchAIWithProgress<
+      Partial<GeneratePaperResponse> & {
+        error?: string;
+        message?: string;
+        retryable?: boolean;
+      }
+    >('/api/ai/generate', request, opts);
+    const data = res.data;
 
     if (!res.ok) {
       const code =
@@ -448,21 +545,19 @@ export async function extractTextViaVision(
   imageDataUrl: string,
   paperLang: PaperLang,
   aiSettings: AISettings,
-  useCustomKey: boolean
-): Promise<{ text: string; blurry: boolean }> {
+  useCustomKey: boolean,
+  opts?: AIRequestOptions
+): Promise<{ text: string; blurry: boolean; model?: string }> {
   if (!useCustomKey) {
-    const res = await fetch('/api/ai/vision', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ imageDataUrl, language: paperLang }),
-    });
-    const data = (await res.json().catch(() => ({}))) as {
+    const res = await fetchAIWithProgress<{
       text?: string;
       blurry?: boolean;
+      meta?: { model?: string };
       error?: string;
       message?: string;
       retryable?: boolean;
-    };
+    }>('/api/ai/vision', { imageDataUrl, language: paperLang }, opts);
+    const data = res.data;
     if (!res.ok) {
       const code =
         data.error === 'provider_busy' ||
@@ -479,7 +574,11 @@ export async function extractTextViaVision(
       );
     }
     const text = typeof data.text === 'string' ? data.text.trim() : '';
-    return { text, blurry: typeof data.blurry === 'boolean' ? data.blurry : isBlurryOCRText(text) };
+    return {
+      text,
+      blurry: typeof data.blurry === 'boolean' ? data.blurry : isBlurryOCRText(text),
+      model: data.meta?.model,
+    };
   }
 
   const text = (await extractTextFromChapterPhoto(aiSettings, imageDataUrl, paperLang)).trim();
@@ -758,25 +857,26 @@ export async function generateQuestionsJSON(
   userInstruction: string,
   paperLang: PaperLang,
   paperPurpose: PaperPurpose = 'question-paper',
-  useCustomKey: boolean = Boolean(settings.apiKey.trim())
+  useCustomKey: boolean = Boolean(settings.apiKey.trim()),
+  opts?: AIRequestOptions
 ): Promise<GeneratedCheckResult> {
   if (!useCustomKey) {
-    const res = await fetch('/api/ai/prompt', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        instruction: userInstruction,
-        language: paperLang,
-        paperPurpose,
-      }),
-    });
-
-    const data = (await res.json().catch(() => ({}))) as {
+    const res = await fetchAIWithProgress<{
       questionsRaw?: unknown;
       error?: string;
       message?: string;
       retryable?: boolean;
-    };
+    }>(
+      '/api/ai/prompt',
+      {
+        instruction: userInstruction,
+        language: paperLang,
+        paperPurpose,
+      },
+      opts
+    );
+
+    const data = res.data;
 
     if (!res.ok) {
       const code =

@@ -57,12 +57,14 @@ import {
   GeneratePaperRequest,
 } from '../ai/contract';
 import {
+  AIProgressEvent,
   BuiltInAIStatus,
   FriendlyAIError,
   extractTextViaVision,
   generatePaperViaContract,
   generateQuestionsJSON,
 } from '../ai/client';
+import AIProgressBanner, { AIProgressState } from './AIProgressBanner';
 import {
   buildSlotPlanFromRequest,
   buildTargetedRepairPrompt,
@@ -84,6 +86,7 @@ import {
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
 import { evaluatePaperQuality } from '../utils/quality';
 import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/html';
+import { exportPaperByMode } from '../export/unifiedExport';
 import PaperPreview from './PaperPreview';
 import ZoomablePaperFrame from './ZoomablePaperFrame';
 import SaveStatusBadge from './SaveStatusBadge';
@@ -560,6 +563,8 @@ export default function GuidedWorkspace({
 
   const [intentDraft, setIntentDraft] = useState<IntentDraft | null>(null);
   const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
+  const [aiProgress, setAiProgress] = useState<AIProgressState | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!fundamentalsSeed) return;
@@ -851,8 +856,33 @@ export default function GuidedWorkspace({
     }
 
     const tx = beginAITransaction(activePaper, 'generate');
+    aiAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    aiAbortRef.current = ctrl;
+    const reqStartedAt = Date.now();
+    const onProgress = (evt: AIProgressEvent) => {
+      setAiProgress((prev) => ({
+        stage: evt.stage,
+        model: evt.model ?? prev?.model,
+        attempt: evt.attempt ?? prev?.attempt,
+        total: evt.total ?? prev?.total,
+        detail: evt.detail,
+        startedAt: prev?.startedAt ?? reqStartedAt,
+      }));
+      if (evt.detail) setAiStatusMsg(evt.detail);
+    };
     setAiError(null);
     setAiBusy(true);
+    setAiProgress({
+      stage: 'connecting',
+      startedAt: reqStartedAt,
+      detail:
+        uiLang === 'bn'
+          ? `${totalSelectedCount}টি প্রশ্ন তৈরি হচ্ছে...`
+          : uiLang === 'ar'
+          ? `جارٍ إنشاء ${totalSelectedCount} أسئلة...`
+          : `Generating ${totalSelectedCount} questions...`,
+    });
     setAiStatusMsg(
       uiLang === 'bn'
         ? `${totalSelectedCount}টি প্রশ্ন তৈরি হচ্ছে...`
@@ -866,20 +896,25 @@ export default function GuidedWorkspace({
         ...(bankQuestionTexts ?? []),
       ];
       const plan = buildSlotPlanFromRequest(request, { avoidTexts });
-      const result = await generatePaperViaContract(request, aiSettings, useCustomKey);
+      const result = await generatePaperViaContract(request, aiSettings, useCustomKey, {
+        onProgress,
+        signal: ctrl.signal,
+      });
 
       const evalFirst = evaluateSlotResults(plan, result.questions);
       let finalQuestions = evalFirst.validQuestions;
       const warnings: string[] = [t.aiBanner];
 
       if (!evalFirst.allSlotsSatisfied && evalFirst.failures.length > 0 && evalFirst.failures.length <= 8) {
-        setAiStatusMsg(
-          uiLang === 'bn'
-            ? `${result.questions.length}টি প্রশ্ন যাচাই হয়েছে · ${evalFirst.failures.length}টি ঠিক করা হচ্ছে...`
-            : uiLang === 'ar'
-            ? `جارٍ إصلاح ${evalFirst.failures.length} أسئلة...`
-            : `Checking ${plan.slots.length} questions · repairing ${evalFirst.failures.length}...`
-        );
+        onProgress({
+          stage: 'repairing',
+          detail:
+            uiLang === 'bn'
+              ? `${result.questions.length}টি প্রশ্ন যাচাই হয়েছে · ${evalFirst.failures.length}টি ঠিক করা হচ্ছে...`
+              : uiLang === 'ar'
+              ? `جارٍ إصلاح ${evalFirst.failures.length} أسئلة...`
+              : `Checking ${plan.slots.length} questions · repairing ${evalFirst.failures.length}...`,
+        });
         try {
           const repairPrompt = buildTargetedRepairPrompt(plan, evalFirst.failures);
           const repaired = await generateQuestionsJSON(
@@ -887,7 +922,8 @@ export default function GuidedWorkspace({
             repairPrompt,
             paperLang,
             paperPurpose,
-            useCustomKey
+            useCustomKey,
+            { onProgress, signal: ctrl.signal }
           );
           const repairPlan = { ...plan, slots: evalFirst.failures.map((f) => f.slot) };
           const evalRepair = evaluateSlotResults(repairPlan, repaired.questions);
@@ -899,7 +935,8 @@ export default function GuidedWorkspace({
                 : `${evalRepair.failures.length} slot(s) still need quick review.`
             );
           }
-        } catch {
+        } catch (repairErr) {
+          if (repairErr instanceof Error && repairErr.name === 'AbortError') throw repairErr;
           warnings.push(
             uiLang === 'bn'
               ? `${evalFirst.failures.length}টি প্রশ্ন মেরামত করা যায়নি — যাচাই করে সম্পাদনা করুন।`
@@ -922,10 +959,14 @@ export default function GuidedWorkspace({
           : `Added ${finalQuestions.length} questions`
       );
     } catch (err) {
-      setAiError(mapFriendlyError(err));
+      if (!(err instanceof Error && err.name === 'AbortError')) {
+        setAiError(mapFriendlyError(err));
+      }
     } finally {
       setAiBusy(false);
       setAiStatusMsg(null);
+      setAiProgress(null);
+      aiAbortRef.current = null;
     }
   };
 
@@ -971,18 +1012,42 @@ export default function GuidedWorkspace({
 
   const handleReadPhoto = async () => {
     if (!photoDataUrl) return;
+    aiAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    aiAbortRef.current = ctrl;
+    const reqStartedAt = Date.now();
     setPhotoError(null);
     setPhotoBlurry(false);
     setPhotoBusy(true);
+    setAiProgress({
+      stage: 'connecting',
+      startedAt: reqStartedAt,
+      detail: uiLang === 'bn' ? 'ছবির লেখা পড়া হচ্ছে…' : 'Reading photo text…',
+    });
     try {
-      const res = await extractTextViaVision(photoDataUrl, paperLang, aiSettings, useCustomKey);
+      const res = await extractTextViaVision(photoDataUrl, paperLang, aiSettings, useCustomKey, {
+        signal: ctrl.signal,
+        onProgress: (evt) =>
+          setAiProgress((prev) => ({
+            stage: evt.stage,
+            model: evt.model ?? prev?.model,
+            attempt: evt.attempt ?? prev?.attempt,
+            total: evt.total ?? prev?.total,
+            detail: evt.detail,
+            startedAt: prev?.startedAt ?? reqStartedAt,
+          })),
+      });
       setExtractedText(res.text);
       setPhotoBlurry(res.blurry);
     } catch (err) {
-      const mapped = mapFriendlyError(err);
-      setPhotoError(mapped.message);
+      if (!(err instanceof Error && err.name === 'AbortError')) {
+        const mapped = mapFriendlyError(err);
+        setPhotoError(mapped.message);
+      }
     } finally {
       setPhotoBusy(false);
+      setAiProgress(null);
+      aiAbortRef.current = null;
     }
   };
 
@@ -1014,8 +1079,17 @@ export default function GuidedWorkspace({
   const handleRecreateFromPhoto = async () => {
     if (!extractedText.trim()) return;
     const tx = beginAITransaction(activePaper, 'ocr');
+    aiAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    aiAbortRef.current = ctrl;
+    const reqStartedAt = Date.now();
     setPhotoError(null);
     setAiBusy(true);
+    setAiProgress({
+      stage: 'connecting',
+      startedAt: reqStartedAt,
+      detail: uiLang === 'bn' ? 'ছবি থেকে প্রশ্নপত্র তৈরি হচ্ছে…' : 'Recreating structured paper…',
+    });
     try {
       const prompt = `Recreate the photographed exam sheet below as structured editable questions. Preserve the original wording, section headings, question order, options, sub-parts, and marks faithfully. Do NOT invent new questions that are not in the OCR text:\n\n${extractedText}`;
       const result = await generateQuestionsJSON(
@@ -1023,7 +1097,19 @@ export default function GuidedWorkspace({
         prompt,
         paperLang,
         paperPurpose,
-        useCustomKey
+        useCustomKey,
+        {
+          signal: ctrl.signal,
+          onProgress: (evt) =>
+            setAiProgress((prev) => ({
+              stage: evt.stage,
+              model: evt.model ?? prev?.model,
+              attempt: evt.attempt ?? prev?.attempt,
+              total: evt.total ?? prev?.total,
+              detail: evt.detail,
+              startedAt: prev?.startedAt ?? reqStartedAt,
+            })),
+        }
       );
       onInsertAIQuestions(result.questions, replaceExisting, result.warnings, tx);
       setOpenBlock('review');
@@ -1033,9 +1119,13 @@ export default function GuidedWorkspace({
           : `Recreated ${result.questions.length} questions from photo`
       );
     } catch (err) {
-      setPhotoError(mapFriendlyError(err).message);
+      if (!(err instanceof Error && err.name === 'AbortError')) {
+        setPhotoError(mapFriendlyError(err).message);
+      }
     } finally {
       setAiBusy(false);
+      setAiProgress(null);
+      aiAbortRef.current = null;
     }
   };
 
@@ -2170,8 +2260,16 @@ export default function GuidedWorkspace({
                   ) : (
                     <Sparkles className="h-4 w-4" />
                   )}
-                  {aiBusy ? (aiStatusMsg ?? t.makingQuestions) : t.makeQuestions}
+                {aiBusy ? (aiStatusMsg ?? t.makingQuestions) : t.makeQuestions}
                 </button>
+
+                {(aiBusy || photoBusy) && aiProgress && (
+                  <AIProgressBanner
+                    uiLang={uiLang}
+                    progress={aiProgress}
+                    onCancel={() => aiAbortRef.current?.abort()}
+                  />
+                )}
 
                 {aiError && (
                   <div className="space-y-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3.5 py-2.5 text-xs leading-relaxed text-[#991B1B]">
@@ -2904,11 +3002,27 @@ export default function GuidedWorkspace({
                   >
                     <FileCode2 className="h-4 w-4 text-[#0F5E4D]" />
                     {uiLang === 'bn'
-                      ? 'HTML ফাইল ডাউনলোড'
+                      ? 'শিক্ষার্থীর প্রশ্নপত্র (HTML)'
                       : uiLang === 'ar'
-                      ? 'تنزيل HTML'
-                      : 'Download HTML'}
+                      ? 'ورقة الطالب (HTML)'
+                      : 'Student Paper (HTML)'}
                   </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => exportPaperByMode(activePaper, 'answer-key')}
+                      className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#0F5E4D]/35 bg-[#F0FDF9] px-3 text-xs font-semibold text-[#0F5E4D] hover:bg-[#CCFBF1]"
+                    >
+                      {uiLang === 'bn' ? 'উত্তরপত্র ও রুব্রিক' : uiLang === 'ar' ? 'مفتاح الحل' : 'Answer Key'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportPaperByMode(activePaper, 'blueprint')}
+                      className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#DCE1E8] bg-white px-3 text-xs font-medium text-[#334155] hover:border-[#0F5E4D]"
+                    >
+                      {uiLang === 'bn' ? 'পরীক্ষার ব্লুপ্রিন্ট' : uiLang === 'ar' ? 'مخطط الامتحان' : 'Exam Blueprint'}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {

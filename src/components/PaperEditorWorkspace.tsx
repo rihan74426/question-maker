@@ -64,6 +64,7 @@ import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/stora
 import { evaluatePaperQuality } from '../utils/quality';
 import { BuiltInAIStatus, FriendlyAIError, generateQuestionsJSON } from '../ai/client';
 import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/html';
+import { exportPaperByMode } from '../export/unifiedExport';
 import { DRAWING_SHAPE_OPTIONS } from './DrawingShape';
 import PaperPreview from './PaperPreview';
 import ZoomablePaperFrame from './ZoomablePaperFrame';
@@ -1049,6 +1050,20 @@ export default function PaperEditorWorkspace({
             >
               <FileCode2 className="h-3.5 w-3.5" />
               {s.exportHtml}
+            </button>
+            <button
+              type="button"
+              onClick={() => exportPaperByMode(activePaper, 'answer-key')}
+              className="inline-flex items-center gap-1 text-[#0F5E4D] hover:underline"
+            >
+              {uiLang === 'bn' ? 'উত্তরপত্র' : uiLang === 'ar' ? 'مفتاح الحل' : 'Answer Key'}
+            </button>
+            <button
+              type="button"
+              onClick={() => exportPaperByMode(activePaper, 'blueprint')}
+              className="inline-flex items-center gap-1 text-[#475569] hover:text-[#0F5E4D]"
+            >
+              {uiLang === 'bn' ? 'ব্লুপ্রিন্ট' : uiLang === 'ar' ? 'المخطط' : 'Blueprint'}
             </button>
             <button
               type="button"

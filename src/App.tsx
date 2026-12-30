@@ -75,6 +75,7 @@ import FeedbackModal from './components/FeedbackModal';
 import AIPanel from './components/AIPanel';
 import PatternsModal from './components/PatternsModal';
 import BankModal from './components/BankModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { ContractQuestionType } from './ai/contract';
 import TourOverlay from './components/TourOverlay';
 import LegalPage from './components/LegalPage';
@@ -820,6 +821,7 @@ export default function App() {
                 </button>
               ))}
             </div>
+            <PWAInstallButton uiLang={uiLang} />
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
@@ -1111,6 +1113,7 @@ export default function App() {
         />
       )}
       {route === 'app' && <FloatingTextToolbar uiLang={uiLang} />}
+      <OfflineIndicator uiLang={uiLang} />
     </div>
   );
 }

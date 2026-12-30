@@ -377,8 +377,8 @@ assert.equal(
   }
   assert.equal(
     DEFAULT_VISION_FALLBACK_MODELS[0],
-    'particle-ai/particle-1:free',
-    'Vision fallback chain should start with fast live-verified Particle 1'
+    'google/gemma-4-26b-a4b-it:free',
+    'Vision fallback chain should start with fast low-reasoning Gemma 4 26B A4B IT'
   );
   for (const slug of [
     'nvidia/nemotron-3.5-super-vl:free',
@@ -1152,6 +1152,45 @@ Here is the paper:
   assert.equal(diffs.some((d) => d.field === 'text'), true);
   assert.equal(diffs.some((d) => d.field === 'options'), true);
   assert.equal(diffs.some((d) => d.field === 'answerIndex'), true);
+}
+
+// 15. Fast OpenRouter Gemma 4 priority & Phase 4 unified document model / exports
+{
+  const { DEFAULT_TEXT_FALLBACK_MODELS: txModels, DEFAULT_VISION_FALLBACK_MODELS: vsModels } = await import(
+    '../src/ai/models.ts'
+  );
+  assert.equal(
+    txModels[0],
+    'google/gemma-4-26b-a4b-it:free',
+    'Primary text model must be fast low-reasoning Gemma 4 26B A4B IT'
+  );
+  assert.equal(
+    vsModels[0],
+    'google/gemma-4-26b-a4b-it:free',
+    'Primary vision OCR model must be fast Gemma 4 26B A4B IT'
+  );
+  assert.equal(
+    txModels.indexOf('google/gemma-4-26b-a4b-it:free') <
+      txModels.indexOf('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'),
+    true,
+    'Fast non-reasoning models must precede heavy reasoning models'
+  );
+
+  const { buildNormalizedPaperDocument } = await import('../src/domain/documentModel.ts');
+  const { renderUnifiedDocumentHtml } = await import('../src/export/unifiedExport.ts');
+  const sample = createSamplePaper();
+  const studentDoc = buildNormalizedPaperDocument(sample, 'student');
+  const keyDoc = buildNormalizedPaperDocument(sample, 'answer-key');
+  const bpDoc = buildNormalizedPaperDocument(sample, 'blueprint');
+
+  assert.equal(studentDoc.totalAvailableMarks, keyDoc.totalAvailableMarks);
+  assert.equal(studentDoc.maxObtainableMarks, bpDoc.maxObtainableMarks);
+  const studentHtml = renderUnifiedDocumentHtml(studentDoc);
+  const keyHtml = renderUnifiedDocumentHtml(keyDoc);
+  const bpHtml = renderUnifiedDocumentHtml(bpDoc);
+  assert.equal(studentHtml.includes('Answer Key &amp; Marking Guide'), false, 'Student export must not show answer-key title');
+  assert.equal(keyHtml.includes('Answer Key &amp; Marking Guide'), true);
+  assert.equal(bpHtml.includes('Exam Blueprint Summary'), true);
 }
 
 console.log('ALL_GOLDEN_CHECKS_PASSED');

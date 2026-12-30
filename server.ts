@@ -533,6 +533,46 @@ async function callXaiChat(
   }
 }
 
+interface AIProgressPayload {
+  stage: 'connecting' | 'trying' | 'fallback' | 'validating' | 'repairing';
+  model?: string;
+  attempt?: number;
+  total?: number;
+  detail?: string;
+  elapsedMs: number;
+}
+
+function createAIResponder(req: express.Request, res: express.Response, startedAt: number) {
+  const wantsStream = String(req.headers.accept || '').includes('application/x-ndjson') || req.query.stream === '1';
+  if (wantsStream) {
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+  }
+  let closed = false;
+  req.on('close', () => {
+    closed = true;
+  });
+
+  const emit = (payload: Omit<AIProgressPayload, 'elapsedMs'>) => {
+    if (!wantsStream || closed || res.writableEnded) return;
+    res.write(JSON.stringify({ type: 'status', ...payload, elapsedMs: Date.now() - startedAt }) + '\n');
+  };
+
+  const finish = (statusCode: number, body: Record<string, unknown>) => {
+    if (res.writableEnded) return;
+    if (wantsStream) {
+      res.write(JSON.stringify({ type: 'done', status: statusCode, body }) + '\n');
+      res.end();
+    } else {
+      res.status(statusCode).json(body);
+    }
+  };
+
+  return { emit, finish, wantsStream, isClosed: () => closed };
+}
+
 async function callOpenRouter(
   apiKey: string,
   model: string,
@@ -542,9 +582,10 @@ async function callOpenRouter(
     timeoutMs?: number;
     maxTokens?: number;
     fastReasoning?: boolean;
+    jsonMode?: boolean;
     signal?: AbortSignal;
   } = {}
-): Promise<{ content: string; modelUsed: string }> {
+): Promise<{ content: string; modelUsed: string; reasoningTokens?: number; finishReason?: string }> {
   const controller = new AbortController();
   let timedOut = false;
   const onExternalAbort = () => controller.abort();
@@ -557,21 +598,31 @@ async function callOpenRouter(
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, options.timeoutMs ?? 22_000);
-  try {
-    const buildBody = () => {
-      const payload: Record<string, unknown> = {
-        model,
-        messages,
-        max_tokens: options.maxTokens ?? 3500,
-      };
-      if (options.temperature !== undefined) {
-        payload.temperature = options.temperature;
-      }
-      return JSON.stringify(payload);
-    };
+  }, options.timeoutMs ?? 20_000);
 
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const sendOnce = async (
+    reasoningMode: 'off' | 'low' | 'omit',
+    useJsonFormat: boolean
+  ): Promise<Response> => {
+    const payload: Record<string, unknown> = {
+      model,
+      messages,
+      max_tokens: options.maxTokens ?? 3000,
+    };
+    if (options.temperature !== undefined) {
+      payload.temperature = options.temperature;
+    }
+    if (useJsonFormat) {
+      payload.response_format = { type: 'json_object' };
+    }
+    // Critical fix from OpenRouter activity telemetry:
+    // Free models otherwise burn 100% of the timeout budget in hidden reasoning_tokens!
+    if (reasoningMode === 'off') {
+      payload.reasoning = { enabled: false };
+    } else if (reasoningMode === 'low') {
+      payload.reasoning = { effort: 'low', max_tokens: 256 };
+    }
+    return fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       signal: controller.signal,
       headers: {
@@ -579,8 +630,44 @@ async function callOpenRouter(
         Authorization: `Bearer ${apiKey}`,
         'X-Title': 'Question Paper Maker',
       },
-      body: buildBody(),
+      body: JSON.stringify(payload),
     });
+  };
+
+  try {
+    let reasoningMode: 'off' | 'low' | 'omit' =
+      options.fastReasoning === false ? 'omit' : /reasoning/i.test(model) ? 'low' : 'off';
+    let useJsonFormat = Boolean(options.jsonMode) && !/nemotron-3\.5-lightning|nemotron-3-ultra|nemotron-3-nano-omni/i.test(model);
+
+    let response = await sendOnce(reasoningMode, useJsonFormat);
+
+    // Gracefully adapt if a mandatory-reasoning or non-JSON-mode provider rejects optional params with 400
+    if (response.status === 400) {
+      const errBody = await response.text().catch(() => '');
+      const mentionsReasoning = /reasoning|effort|thinking/i.test(errBody);
+      const mentionsJson = /response_format|json_object|structured/i.test(errBody);
+      if (mentionsReasoning || mentionsJson) {
+        if (mentionsReasoning) reasoningMode = reasoningMode === 'off' ? 'low' : 'omit';
+        if (mentionsJson) useJsonFormat = false;
+        response = await sendOnce(reasoningMode, useJsonFormat);
+        if (response.status === 400 && reasoningMode !== 'omit') {
+          const secondErr = await response.text().catch(() => '');
+          if (/reasoning|effort|thinking/i.test(secondErr)) {
+            response = await sendOnce('omit', useJsonFormat);
+          } else {
+            const err = new Error(`provider_http_400: ${secondErr.slice(0, 180).replace(/\s+/g, ' ')}`) as Error & { status?: number };
+            err.status = 400;
+            markModelCooldown(model, 60_000);
+            throw err;
+          }
+        }
+      } else {
+        const err = new Error(`provider_http_400: ${errBody.slice(0, 180).replace(/\s+/g, ' ')}`) as Error & { status?: number };
+        err.status = 400;
+        markModelCooldown(model, 90_000);
+        throw err;
+      }
+    }
 
     if (response.status === 429) {
       const errBody = await response.text().catch(() => '');
@@ -600,7 +687,7 @@ async function callOpenRouter(
       const snippet = errBody.slice(0, 180).replace(/\s+/g, ' ');
       const err = new Error(`provider_http_${response.status}: ${snippet}`) as Error & { status?: number };
       err.status = response.status >= 500 ? 503 : response.status;
-      if (response.status === 404 || response.status === 400 || response.status >= 500) {
+      if (response.status === 404 || response.status >= 500) {
         markModelCooldown(model, 90_000);
       }
       throw err;
@@ -608,8 +695,11 @@ async function callOpenRouter(
 
     const data = (await response.json()) as {
       model?: string;
-      choices?: Array<{ message?: { content?: unknown } }>;
+      usage?: { completion_tokens_details?: { reasoning_tokens?: number } };
+      choices?: Array<{ finish_reason?: string; message?: { content?: unknown } }>;
     };
+    const reasoningTokens = data?.usage?.completion_tokens_details?.reasoning_tokens;
+    const finishReason = data?.choices?.[0]?.finish_reason;
     const rawContent = data?.choices?.[0]?.message?.content;
     const content =
       typeof rawContent === 'string'
@@ -625,17 +715,25 @@ async function callOpenRouter(
         : '';
 
     if (!content.trim()) {
-      markModelCooldown(model, 30_000);
+      console.warn(
+        `[ai/or] empty content model=${model} finish=${finishReason ?? 'none'} reasoning_tokens=${reasoningTokens ?? 0}`
+      );
+      markModelCooldown(model, 45_000);
       const err = new Error('provider_empty_response') as Error & { status?: number };
       err.status = 502;
       throw err;
     }
 
     clearModelCooldown(model);
-    return { content, modelUsed: typeof data?.model === 'string' && data.model ? data.model : model };
+    return {
+      content,
+      modelUsed: typeof data?.model === 'string' && data.model ? data.model : model,
+      reasoningTokens,
+      finishReason,
+    };
   } catch (err) {
     if (timedOut) {
-      markModelCooldown(model, 35_000);
+      markModelCooldown(model, 45_000);
     }
     throw err;
   } finally {
@@ -654,7 +752,14 @@ async function callOpenRouterSequential<T>(
   apiKey: string,
   models: string[],
   messages: Array<{ role: 'system' | 'user'; content: unknown }>,
-  options: { maxTokens?: number; perModelTimeoutMs?: number; totalBudgetMs?: number },
+  options: {
+    maxTokens?: number;
+    perModelTimeoutMs?: number;
+    totalBudgetMs?: number;
+    jsonMode?: boolean;
+    onProgress?: (evt: Omit<AIProgressPayload, 'elapsedMs'>) => void;
+    isAborted?: () => boolean;
+  },
   accept: (raw: { content: string; modelUsed: string }) => { ok: true; value: T } | { ok: false; reason: string }
 ): Promise<
   | { ok: true; value: T; modelUsed: string; attempts: number; fallbacksUsed: number }
@@ -668,7 +773,8 @@ async function callOpenRouterSequential<T>(
     }
 > {
   const ordered = orderModelsByHealth(models);
-  const deadline = Date.now() + (options.totalBudgetMs ?? 50_000);
+  const deadline = Date.now() + (options.totalBudgetMs ?? 52_000);
+  const totalPlanned = Math.min(ordered.length, 6);
   let attempts = 0;
   let validationFailures = 0;
   let rateLimitFailures = 0;
@@ -676,16 +782,37 @@ async function callOpenRouterSequential<T>(
   let lastUpstreamStatus = 503;
 
   for (let i = 0; i < ordered.length; i++) {
+    if (options.isAborted?.()) break;
     const remaining = deadline - Date.now();
     if (remaining < 4_000) break;
     const model = ordered[i];
     attempts += 1;
-    const timeoutMs = Math.min(options.perModelTimeoutMs ?? 20_000, remaining);
+    const timeoutMs = Math.min(options.perModelTimeoutMs ?? 18_000, remaining);
+
+    options.onProgress?.({
+      stage: i === 0 ? 'trying' : 'fallback',
+      model,
+      attempt: attempts,
+      total: totalPlanned,
+      detail:
+        i === 0
+          ? `Trying ${model.split('/').pop()?.replace(/:free$/i, '') ?? model}…`
+          : `Backup ${attempts}: trying ${model.split('/').pop()?.replace(/:free$/i, '') ?? model}…`,
+    });
 
     try {
       const raw = await callOpenRouter(apiKey, model, messages, {
         maxTokens: options.maxTokens ?? 2800,
         timeoutMs,
+        fastReasoning: true,
+        jsonMode: options.jsonMode,
+      });
+      options.onProgress?.({
+        stage: 'validating',
+        model: raw.modelUsed,
+        attempt: attempts,
+        total: totalPlanned,
+        detail: `Validating response from ${raw.modelUsed.split('/').pop()?.replace(/:free$/i, '') ?? raw.modelUsed}…`,
       });
       const check = accept(raw);
       if (check.ok) {
@@ -699,6 +826,13 @@ async function callOpenRouterSequential<T>(
       }
       validationFailures += 1;
       console.warn(`[ai/seq] model=${model} rejected output (${check.reason})`);
+      options.onProgress?.({
+        stage: 'fallback',
+        model,
+        attempt: attempts,
+        total: totalPlanned,
+        detail: `Output didn't match requested format — trying next free model…`,
+      });
     } catch (err) {
       const typedErr = err as { status?: number; accountWide?: boolean } | null;
       const reason =
@@ -718,6 +852,18 @@ async function callOpenRouterSequential<T>(
       }
       console.warn(`[ai/seq] model=${model} failed (${reason})`);
       if (typedErr?.accountWide) break;
+      options.onProgress?.({
+        stage: 'fallback',
+        model,
+        attempt: attempts,
+        total: totalPlanned,
+        detail:
+          reason === 'timeout'
+            ? `Model was slow (timed out) — switching to next backup…`
+            : typedErr?.status === 429
+            ? `Rate limited — switching to next free model…`
+            : `Provider unavailable — switching to next free model…`,
+      });
     }
   }
 
@@ -760,6 +906,8 @@ app.get('/api/health', (_req, res) => {
     geminiConfigured: Boolean(geminiKey),
     xaiConfigured: Boolean(xaiKey),
     openRouterConfigured: Boolean(openRouterKey),
+    mongoConfigured: Boolean((process.env.MONGODB_URI || '').trim()),
+    adminStorageBackend: (process.env.MONGODB_URI || '').trim() ? 'mongodb-ready' : 'file',
   });
 });
 
@@ -928,6 +1076,7 @@ app.post('/api/ai/generate', async (req, res) => {
     }
   }
 
+  const responder = createAIResponder(req, res, startedAt);
   // Fallback: quota-safe sequential fallback across healthy OpenRouter free models
   if (apiKey) {
     const { textModels } = getActiveModelChains();
@@ -938,7 +1087,14 @@ app.post('/api/ai/generate', async (req, res) => {
         { role: 'system', content: system },
         { role: 'user', content: user },
       ],
-      { maxTokens: 2800, perModelTimeoutMs: 22_000, totalBudgetMs: Math.max(8_000, 50_000 - (Date.now() - startedAt)) },
+      {
+        maxTokens: 2800,
+        perModelTimeoutMs: 18_000,
+        totalBudgetMs: Math.max(8_000, 52_000 - (Date.now() - startedAt)),
+        jsonMode: true,
+        onProgress: responder.emit,
+        isAborted: responder.isClosed,
+      },
       (raw) => {
         try {
           const parsed = extractJsonObjectFromText(raw.content);
@@ -956,7 +1112,7 @@ app.post('/api/ai/generate', async (req, res) => {
 
     attempts += seqResult.attempts;
     if (seqResult.ok) {
-      res.json({
+      responder.finish(200, {
         paper: seqResult.value,
         meta: {
           model: seqResult.modelUsed,
@@ -969,7 +1125,7 @@ app.post('/api/ai/generate', async (req, res) => {
       return;
     }
     if (seqResult.dailyQuotaReached) {
-      res.status(429).json({
+      responder.finish(429, {
         error: 'daily_quota_reached',
         message: 'Today’s built-in free AI daily quota is used up. You can add your own free API key in Settings or try again tomorrow.',
         retryable: false,
@@ -982,7 +1138,7 @@ app.post('/api/ai/generate', async (req, res) => {
   }
 
   if (validationFailures > 0 && rateLimitFailures < validationFailures) {
-    res.status(422).json({
+    responder.finish(422, {
       error: 'generation_failed',
       message: 'Could not format the AI response cleanly. Try fewer questions or tap Try Again.',
       retryable: true,
@@ -990,7 +1146,7 @@ app.post('/api/ai/generate', async (req, res) => {
     return;
   }
 
-  res.status(lastUpstreamStatus).json({
+  responder.finish(lastUpstreamStatus, {
     error: 'provider_busy',
     message: 'The free AI service is busy or slow right now. Please tap Try Again in a moment.',
     retryable: true,
@@ -1186,6 +1342,7 @@ ${instruction}`;
     }
   }
 
+  const responder = createAIResponder(req, res, startedAt);
   // Fallback: quota-safe sequential fallback across healthy OpenRouter free models
   if (apiKey) {
     const seqResult = await callOpenRouterSequential(
@@ -1195,7 +1352,14 @@ ${instruction}`;
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      { maxTokens: 2800, perModelTimeoutMs: 22_000, totalBudgetMs: Math.max(8_000, 50_000 - (Date.now() - startedAt)) },
+      {
+        maxTokens: 2800,
+        perModelTimeoutMs: 18_000,
+        totalBudgetMs: Math.max(8_000, 52_000 - (Date.now() - startedAt)),
+        jsonMode: true,
+        onProgress: responder.emit,
+        isAborted: responder.isClosed,
+      },
       (raw) => {
         try {
           const parsed = extractJsonObjectFromText(raw.content) as Record<string, unknown>;
@@ -1213,7 +1377,7 @@ ${instruction}`;
 
     attempts += seqResult.attempts;
     if (seqResult.ok) {
-      res.json({
+      responder.finish(200, {
         questionsRaw: seqResult.value,
         meta: {
           model: seqResult.modelUsed,
@@ -1225,7 +1389,7 @@ ${instruction}`;
       return;
     }
     if (seqResult.dailyQuotaReached) {
-      res.status(429).json({
+      responder.finish(429, {
         error: 'daily_quota_reached',
         message: 'Today’s built-in free AI daily quota is used up. You can add your own free API key in Settings or try again tomorrow.',
         retryable: false,
@@ -1238,7 +1402,7 @@ ${instruction}`;
   }
 
   if (parseFailures > 0 && rateLimitFailures < parseFailures) {
-    res.status(422).json({
+    responder.finish(422, {
       error: 'generation_failed',
       message: 'Could not format the AI response cleanly. Try fewer questions or tap Try Again.',
       retryable: true,
@@ -1246,7 +1410,7 @@ ${instruction}`;
     return;
   }
 
-  res.status(lastUpstreamStatus).json({
+  responder.finish(lastUpstreamStatus, {
     error: 'provider_busy',
     message: 'The free AI service is busy or slow right now. Please tap Try Again in a moment.',
     retryable: true,
@@ -1372,6 +1536,7 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
     return;
   }
 
+  const responder = createAIResponder(req, res, startedAt);
   const { visionModels } = getActiveModelChains();
   const seqResult = await callOpenRouterSequential(
     apiKey,
@@ -1385,14 +1550,20 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
         ],
       },
     ],
-    { maxTokens: 1500, perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 },
+    {
+      maxTokens: 1500,
+      perModelTimeoutMs: 16_000,
+      totalBudgetMs: 46_000,
+      onProgress: responder.emit,
+      isAborted: responder.isClosed,
+    },
     (raw) => ({ ok: true, value: sanitizeOcrOutput(raw.content) })
   );
 
   if (seqResult.ok) {
     const text = seqResult.value;
     const blurry = isBlurryOCRText(text);
-    res.json({
+    responder.finish(200, {
       text,
       blurry,
       meta: {
@@ -1406,7 +1577,7 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
   }
 
   if (seqResult.dailyQuotaReached) {
-    res.status(429).json({
+    responder.finish(429, {
       error: 'daily_quota_reached',
       message: 'Today’s built-in free daily photo-reading quota is used up. You can add your own free API key in Settings or try again tomorrow.',
       retryable: false,
@@ -1415,7 +1586,7 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
   }
 
   console.warn('[ai/vision] All vision models failed.');
-  res.status(seqResult.rateLimitFailures > 0 ? 429 : 503).json({
+  responder.finish(seqResult.rateLimitFailures > 0 ? 429 : 503, {
     error: 'provider_busy',
     message: 'The photo reader is busy or slow right now. Please tap Try Again in a moment.',
     retryable: true,

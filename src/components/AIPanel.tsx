@@ -2,11 +2,13 @@ import { ChangeEvent, useRef, useState } from 'react';
 import { Camera, ImagePlus, Sparkles, Wand2, X } from 'lucide-react';
 import { AISettings, PaperPattern, PaperQuestion, QuestionPaper, UILang } from '../types';
 import {
+  AIProgressEvent,
   BuiltInAIStatus,
   FriendlyAIError,
   extractTextViaVision,
   generateQuestionsJSON,
 } from '../ai/client';
+import AIProgressBanner, { AIProgressState } from './AIProgressBanner';
 import { getProviderInfo } from '../ai/providers';
 import { validateAndDownscaleOCRImage } from '../utils/image';
 import { AITransaction, beginAITransaction } from '../domain/paperEngine';
@@ -54,6 +56,8 @@ export default function AIPanel({
   const [extractedText, setExtractedText] = useState('');
   const [photoQuestionCount, setPhotoQuestionCount] = useState(5);
   const [busy, setBusy] = useState(false);
+  const [aiProgress, setAiProgress] = useState<AIProgressState | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorNeedsKey, setErrorNeedsKey] = useState(false);
   const galleryRef = useRef<HTMLInputElement>(null);
@@ -67,6 +71,10 @@ export default function AIPanel({
   const paperPurpose = activePaper.settings.paperPurpose ?? 'question-paper';
 
   const captureError = (err: unknown, fallback: string) => {
+    if (err instanceof Error && err.name === 'AbortError') {
+      setError(null);
+      return;
+    }
     setErrorNeedsKey(
       err instanceof FriendlyAIError &&
         (err.code === 'ai_not_configured' || err.code === 'daily_quota_reached')
@@ -74,25 +82,52 @@ export default function AIPanel({
     setError(err instanceof Error ? err.message : fallback);
   };
 
+  const startProgress = (stage: AIProgressEvent['stage'], detail?: string) => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    const startedAt = Date.now();
+    setAiProgress({ stage, detail, startedAt });
+    const onProgress = (evt: AIProgressEvent) => {
+      setAiProgress((prev) => ({
+        stage: evt.stage,
+        model: evt.model ?? prev?.model,
+        attempt: evt.attempt ?? prev?.attempt,
+        total: evt.total ?? prev?.total,
+        detail: evt.detail,
+        startedAt: prev?.startedAt ?? startedAt,
+      }));
+    };
+    return { signal: ctrl.signal, onProgress };
+  };
+
+  const clearProgress = () => {
+    setBusy(false);
+    setAiProgress(null);
+    abortRef.current = null;
+  };
+
   const handleQuickGenerate = async () => {
     const tx = beginAITransaction(activePaper, 'prompt');
     setError(null);
     setErrorNeedsKey(false);
     setBusy(true);
+    const reqOpts = startProgress('connecting');
     try {
       const result = await generateQuestionsJSON(
         aiSettings,
         quickPrompt,
         activePaper.settings.paperLang,
         paperPurpose,
-        useCustomKey
+        useCustomKey,
+        reqOpts
       );
       onInsertQuestions(result.questions, replaceExisting, result.warnings, tx);
       onClose();
     } catch (err) {
       captureError(err, 'Generation failed.');
     } finally {
-      setBusy(false);
+      clearProgress();
     }
   };
 
@@ -101,6 +136,7 @@ export default function AIPanel({
     setError(null);
     setErrorNeedsKey(false);
     setBusy(true);
+    const reqOpts = startProgress('connecting');
     try {
       const specText = activePattern
         ? activePattern.sections
@@ -114,14 +150,15 @@ export default function AIPanel({
         prompt,
         activePaper.settings.paperLang,
         paperPurpose,
-        useCustomKey
+        useCustomKey,
+        reqOpts
       );
       onInsertQuestions(result.questions, true, result.warnings, tx);
       onClose();
     } catch (err) {
       captureError(err, 'Pattern fill failed.');
     } finally {
-      setBusy(false);
+      clearProgress();
     }
   };
 
@@ -145,18 +182,20 @@ export default function AIPanel({
     setError(null);
     setErrorNeedsKey(false);
     setBusy(true);
+    const reqOpts = startProgress('connecting', uiLang === 'bn' ? 'ছবির লেখা পড়া হচ্ছে…' : 'Reading photo text…');
     try {
       const { text } = await extractTextViaVision(
         photoDataUrl,
         activePaper.settings.paperLang,
         aiSettings,
-        useCustomKey
+        useCustomKey,
+        reqOpts
       );
       setExtractedText(text);
     } catch (err) {
       captureError(err, 'Could not read text from photo.');
     } finally {
-      setBusy(false);
+      clearProgress();
     }
   };
 
@@ -172,6 +211,7 @@ export default function AIPanel({
     setError(null);
     setErrorNeedsKey(false);
     setBusy(true);
+    const reqOpts = startProgress('connecting');
     try {
       const prompt = `Based ONLY on this textbook text, create ${photoQuestionCount} mixed questions (MCQ with 4 options, fill-in, and short answer):\n\n${extractedText}`;
       const result = await generateQuestionsJSON(
@@ -179,14 +219,15 @@ export default function AIPanel({
         prompt,
         activePaper.settings.paperLang,
         paperPurpose,
-        useCustomKey
+        useCustomKey,
+        reqOpts
       );
       onInsertQuestions(result.questions, replaceExisting, result.warnings, tx);
       onClose();
     } catch (err) {
       captureError(err, 'Generation failed.');
     } finally {
-      setBusy(false);
+      clearProgress();
     }
   };
 
@@ -196,6 +237,7 @@ export default function AIPanel({
     setError(null);
     setErrorNeedsKey(false);
     setBusy(true);
+    const reqOpts = startProgress('connecting');
     try {
       const prompt = `Recreate the photographed exam sheet below as structured editable questions. Preserve the original wording, section headings, question order, options, sub-parts, and marks faithfully. Do NOT invent new questions that are not in the OCR text:\n\n${extractedText}`;
       const result = await generateQuestionsJSON(
@@ -203,14 +245,15 @@ export default function AIPanel({
         prompt,
         activePaper.settings.paperLang,
         paperPurpose,
-        useCustomKey
+        useCustomKey,
+        reqOpts
       );
       onInsertQuestions(result.questions, replaceExisting, result.warnings, tx);
       onClose();
     } catch (err) {
       captureError(err, 'Could not recreate paper from photo text.');
     } finally {
-      setBusy(false);
+      clearProgress();
     }
   };
 
@@ -488,6 +531,14 @@ export default function AIPanel({
                 </div>
               )}
             </div>
+          )}
+
+          {busy && aiProgress && (
+            <AIProgressBanner
+              uiLang={uiLang}
+              progress={aiProgress}
+              onCancel={() => abortRef.current?.abort()}
+            />
           )}
 
           {error && (
