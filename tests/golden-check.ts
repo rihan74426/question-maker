@@ -26,6 +26,31 @@ import {
   normalizeModelList,
   parseCsvModelList,
 } from '../src/ai/models.ts';
+import {
+  applyBlueprintToPaper,
+  createBlueprintFromPaper,
+  normalizeDifficultySplit,
+  syncBlueprintWithPaper,
+} from '../src/domain/examBlueprint.ts';
+import {
+  ensureQuestionInvariants,
+  isCreativeQuestion,
+  isMCQQuestion,
+  validateTypedQuestion,
+} from '../src/domain/questions.ts';
+import {
+  applyAITransaction,
+  applyQuestionAIPatch,
+  beginAITransaction,
+  deleteQuestionById,
+  duplicateQuestionById,
+  insertQuestionAt,
+  moveQuestionIndex,
+  reorderQuestionTo,
+  setSectionRequiredCount,
+  shuffleMcqOptions,
+  updateQuestionById,
+} from '../src/domain/paperEngine.ts';
 
 // 1. Golden fixture: Class-1 MCQ (English)
 {
@@ -801,6 +826,188 @@ Here is the paper:
   assert.equal(breakdown.maxObtainableMarks, 20, 'Maximum obtainable marks must be 20');
   const optReport = evaluatePaperQuality(optionalPaper);
   assert.equal(optReport.allPassed, true, 'Balanced optional-question paper must pass marks check');
+}
+
+// 13. Phase 2 Core Model & Shared Engine Suite
+{
+  // 13a. ExamBlueprint creation, sync, and apply
+  const basePaper = {
+    ...createFreshPaper('en'),
+    id: 'paper_bp_1',
+    className: 'Class 7',
+    subject: 'Science',
+    fullMarks: 12,
+    duration: '1 hour',
+    questions: [
+      { id: 'sec_a', kind: 'section' as const, text: 'Section A', marks: 0, requiredCount: 2 },
+      { id: 'q_m1', kind: 'mcq' as const, text: 'Water boils at?', options: ['80C', '90C', '100C', '110C'], answerIndex: 2, marks: 1 },
+      { id: 'q_m2', kind: 'mcq' as const, text: 'Earth orbits?', options: ['Sun', 'Moon', 'Mars', 'Venus'], answerIndex: 0, marks: 1 },
+      { id: 'q_c1', kind: 'cq' as const, text: 'Energy stem', marks: 10, parts: [{ id: 'p1', label: 'a', text: 'Define', marks: 4 }, { id: 'p2', label: 'b', text: 'Explain', marks: 6 }] },
+    ],
+  };
+  const bp = createBlueprintFromPaper(basePaper, {
+    counts: { mcq: 2, short: 0, fill: 0, cq: 1 },
+    topic: 'Heat, Energy',
+    difficultySplit: { easy: 30, standard: 50, challenging: 20 },
+  });
+  assert.deepEqual(bp.chapters, ['Heat', 'Energy']);
+  assert.equal(bp.sectionRules.length, 1);
+  assert.equal(bp.sectionRules[0].requiredCount, 2);
+
+  const alignedReport = syncBlueprintWithPaper(basePaper, bp);
+  assert.equal(alignedReport.maxObtainableMarks, 11, 'Optional rule in section A limits 2 of 3 questions (10+1=11)');
+  assert.equal(alignedReport.totalAvailableMarks, 12);
+  assert.equal(alignedReport.isAligned, false, 'Target 12 vs obtainable 11 must report mismatch');
+
+  const normalizedSplit = normalizeDifficultySplit({ easy: 2, standard: 2, challenging: 1 });
+  assert.equal(normalizedSplit.easy + normalizedSplit.standard + normalizedSplit.challenging, 100);
+
+  const appliedPaper = applyBlueprintToPaper(basePaper, { ...bp, fullMarks: 11 });
+  assert.equal(appliedPaper.fullMarks, 11);
+  assert.equal((appliedPaper.revisionId ?? 0) > 0, true, 'applyBlueprintToPaper must bump revisionId');
+
+  // 13b. Typed questions & non-destructive invariants
+  assert.equal(isMCQQuestion(basePaper.questions[1]), true);
+  assert.equal(isCreativeQuestion(basePaper.questions[3]), true);
+  const badMcqIssues = validateTypedQuestion({
+    id: 'bad_m',
+    kind: 'mcq',
+    text: 'Test?',
+    marks: 1,
+    options: ['Only one', ''],
+    answerIndex: 5,
+  });
+  assert.equal(badMcqIssues.some((i) => i.code === 'mcq_options_count'), true);
+  assert.equal(badMcqIssues.some((i) => i.code === 'mcq_empty_option'), true);
+  assert.equal(badMcqIssues.some((i) => i.code === 'mcq_missing_answer'), true);
+
+  const badFillIssues = validateTypedQuestion({
+    id: 'bad_f',
+    kind: 'fill',
+    text: 'No blank marker here',
+    marks: 1,
+  });
+  assert.equal(badFillIssues.some((i) => i.code === 'fill_missing_blank'), true);
+
+  const badCqIssues = validateTypedQuestion({
+    id: 'bad_c',
+    kind: 'cq',
+    text: 'Stem',
+    marks: 10,
+    parts: [{ id: 'p1', label: 'a', text: '', marks: 4 }],
+  });
+  assert.equal(badCqIssues.some((i) => i.code === 'cq_empty_part'), true);
+  assert.equal(badCqIssues.some((i) => i.code === 'cq_marks_mismatch'), true);
+
+  const normalizedMcq = ensureQuestionInvariants({
+    id: 'inv_m',
+    kind: 'mcq',
+    text: 'Q',
+    marks: -3,
+    options: ['A', 'B', 'C', 'D'],
+    answerIndex: 9,
+  });
+  assert.equal(normalizedMcq.marks, 0, 'Negative marks must clamp to 0');
+  assert.equal(normalizedMcq.answerIndex, undefined, 'Out-of-range answerIndex must clear instead of guessing 0');
+
+  // 13c. Shared paperEngine immutable CRUD, reorder, and shuffle key preservation
+  let engPaper = insertQuestionAt(basePaper, { id: 'q_s1', kind: 'short', text: 'Short 1', marks: 2 });
+  assert.equal(engPaper.questions.length, 5);
+  assert.equal(basePaper.questions.length, 4, 'insertQuestionAt must not mutate original paper');
+
+  engPaper = updateQuestionById(engPaper, 'q_s1', { text: 'Short 1 updated' });
+  assert.equal(engPaper.questions.find((q) => q.id === 'q_s1')?.text, 'Short 1 updated');
+
+  const dupRes = duplicateQuestionById(engPaper, 'q_c1');
+  assert.notEqual(dupRes.copy?.id, 'q_c1', 'Duplicated question must receive a fresh ID');
+  assert.notEqual(dupRes.copy?.parts?.[0].id, 'p1', 'Duplicated CQ parts must receive fresh IDs');
+  engPaper = dupRes.paper;
+
+  engPaper = moveQuestionIndex(engPaper, 0, 1);
+  assert.equal(engPaper.questions[1].id, 'sec_a');
+
+  engPaper = reorderQuestionTo(engPaper, 'q_s1', 'q_m1', 'before');
+  const s1Idx = engPaper.questions.findIndex((q) => q.id === 'q_s1');
+  const m1Idx = engPaper.questions.findIndex((q) => q.id === 'q_m1');
+  assert.equal(s1Idx < m1Idx, true, 'reorderQuestionTo before must place source before target');
+
+  engPaper = setSectionRequiredCount(engPaper, 'sec_a', 3);
+  assert.equal(engPaper.questions.find((q) => q.id === 'sec_a')?.requiredCount, 3);
+
+  engPaper = deleteQuestionById(engPaper, dupRes.copy!.id);
+  assert.equal(engPaper.questions.some((q) => q.id === dupRes.copy!.id), false);
+
+  const mcqOrig = { id: 'shf', kind: 'mcq' as const, text: 'Capital?', options: ['Dhaka', 'Delhi', 'Cairo', 'Paris'], answerIndex: 0, marks: 1 };
+  const shuffled = shuffleMcqOptions(mcqOrig, () => 0.1);
+  assert.equal(shuffled.options?.[shuffled.answerIndex!], 'Dhaka', 'Shuffle must preserve the correct answer text');
+
+  // 13d. Revision-safe AI transactions
+  const rev0 = { ...basePaper, revisionId: 2 };
+  const tx = beginAITransaction(rev0, 'generate');
+  const afterTeacherEdit = updateQuestionById(rev0, 'q_m1', { text: 'Teacher edited text' });
+
+  // Append merges safely and preserves teacher edit
+  const appendRes = applyAITransaction(
+    afterTeacherEdit,
+    tx,
+    [{ id: 'ai_1', kind: 'short', text: 'AI added question', marks: 2 }],
+    { replace: false }
+  );
+  assert.equal(appendRes.applied, true);
+  assert.equal(appendRes.conflict, false);
+  assert.equal(
+    appendRes.paper.questions.find((q) => q.id === 'q_m1')?.text,
+    'Teacher edited text',
+    'Append transaction must preserve concurrent teacher edits'
+  );
+  assert.equal(
+    appendRes.paper.questions.some((q) => q.id === 'ai_1'),
+    true,
+    'Append transaction must include new AI question'
+  );
+
+  // Replace detects concurrent edit conflict instead of silently wiping edits
+  const replaceConflict = applyAITransaction(
+    afterTeacherEdit,
+    tx,
+    [{ id: 'ai_2', kind: 'short', text: 'Replacement question', marks: 2 }],
+    { replace: true }
+  );
+  assert.equal(replaceConflict.applied, false);
+  assert.equal(replaceConflict.conflict, true);
+  assert.equal(replaceConflict.reason, 'revision_conflict');
+  assert.equal(replaceConflict.paper.questions.length, afterTeacherEdit.questions.length);
+
+  // Explicit forceReplace overrides conflict cleanly
+  const forcedReplace = applyAITransaction(
+    afterTeacherEdit,
+    tx,
+    [{ id: 'ai_2', kind: 'short', text: 'Replacement question', marks: 2 }],
+    { replace: true, forceReplace: true }
+  );
+  assert.equal(forcedReplace.applied, true);
+  assert.equal(forcedReplace.paper.questions.length, 1);
+
+  // Switched paper must be rejected
+  const switchedRes = applyAITransaction(
+    { ...afterTeacherEdit, id: 'different_paper' },
+    tx,
+    [{ id: 'ai_3', kind: 'short', text: 'Wrong paper', marks: 2 }],
+    { replace: false }
+  );
+  assert.equal(switchedRes.applied, false);
+  assert.equal(switchedRes.reason, 'paper_switched');
+
+  // Single-question AI patch rejects stale rewrite
+  const patchConflict = applyQuestionAIPatch(
+    afterTeacherEdit,
+    tx,
+    'q_m1',
+    'Water boils at?',
+    { ...rev0.questions[1], text: 'AI rewrite' }
+  );
+  assert.equal(patchConflict.applied, false);
+  assert.equal(patchConflict.reason, 'question_modified');
 }
 
 console.log('ALL_GOLDEN_CHECKS_PASSED');

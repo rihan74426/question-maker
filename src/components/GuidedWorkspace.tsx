@@ -81,6 +81,21 @@ import PaperPreview from './PaperPreview';
 import ZoomablePaperFrame from './ZoomablePaperFrame';
 import SaveStatusBadge from './SaveStatusBadge';
 import { SaveStatus } from '../utils/idb';
+import ExamBlueprintCard from './ExamBlueprintCard';
+import { getBlueprintPrimaryTypes } from '../domain/examBlueprint';
+import {
+  AITransaction,
+  AITransactionConflict,
+  beginAITransaction,
+  deleteQuestionById,
+  duplicateQuestionById,
+  insertQuestionAt,
+  moveQuestionById,
+  moveQuestionIndex,
+  reorderQuestionTo,
+  shufflePaperMcqOptions,
+  updateQuestionById,
+} from '../domain/paperEngine';
 import QuestionAIActions from './QuestionAIActions';
 
 interface SpeechRecognitionEventLike {
@@ -163,7 +178,14 @@ interface GuidedWorkspaceProps {
   onOpenPatterns: () => void;
   onOpenBank: () => void;
   onOpenSettings: (tab?: 'ai' | 'school' | 'fonts' | 'lang') => void;
-  onInsertAIQuestions: (questions: PaperQuestion[], replace: boolean, warnings: string[]) => void;
+  onInsertAIQuestions: (
+    questions: PaperQuestion[],
+    replace: boolean,
+    warnings: string[],
+    tx?: AITransaction
+  ) => void;
+  aiConflict?: AITransactionConflict | null;
+  onResolveAIConflict?: (action: 'append' | 'replace' | 'dismiss') => void;
   onOpenSetupWizard?: () => void;
   fundamentalsSeed?: {
     nonce: number;
@@ -483,6 +505,8 @@ export default function GuidedWorkspace({
   onOpenBank,
   onOpenSettings,
   onInsertAIQuestions,
+  aiConflict,
+  onResolveAIConflict,
   onOpenSetupWizard,
   fundamentalsSeed,
   saveStatus,
@@ -712,22 +736,13 @@ export default function GuidedWorkspace({
   };
 
   const handleInlineMoveQuestion = (questionId: string, dir: -1 | 1) => {
-    const idx = activePaper.questions.findIndex((q) => q.id === questionId);
-    if (idx === -1) return;
-    moveQuestion(idx, dir);
+    const next = moveQuestionById(activePaper, questionId, dir);
+    if (next !== activePaper) onUpdatePaper(next, true);
   };
 
   const handleInlineReorderQuestion = (fromId: string, toId: string, position: 'before' | 'after') => {
-    if (fromId === toId) return;
-    const fromIdx = activePaper.questions.findIndex((q) => q.id === fromId);
-    const toIdx = activePaper.questions.findIndex((q) => q.id === toId);
-    if (fromIdx === -1 || toIdx === -1) return;
-    const next = [...activePaper.questions];
-    const [moved] = next.splice(fromIdx, 1);
-    const adjustedTo = fromIdx < toIdx ? toIdx - 1 : toIdx;
-    const insertIdx = position === 'after' ? adjustedTo + 1 : adjustedTo;
-    next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, moved);
-    onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next }, true);
+    const next = reorderQuestionTo(activePaper, fromId, toId, position);
+    if (next !== activePaper) onUpdatePaper(next, true);
   };
 
   const handleClickBlock = (id: BlockId) => {
@@ -809,11 +824,12 @@ export default function GuidedWorkspace({
       return;
     }
 
+    const tx = beginAITransaction(activePaper, 'generate');
     setAiError(null);
     setAiBusy(true);
     try {
       const result = await generatePaperViaContract(request, aiSettings, useCustomKey);
-      onInsertAIQuestions(result.questions, replaceExisting, [t.aiBanner]);
+      onInsertAIQuestions(result.questions, replaceExisting, [t.aiBanner], tx);
       setOpenBlock('review');
       flash(
         uiLang === 'bn'
@@ -893,74 +909,31 @@ export default function GuidedWorkspace({
     handleGenerate(snippet);
   };
 
-  // Block 3 question editing helpers
+  // Block 3 question editing helpers (shared paperEngine)
   const updateQuestion = (id: string, patch: Partial<PaperQuestion>) => {
-    onUpdatePaper({
-      ...activePaper,
-      updatedAt: new Date().toISOString(),
-      questions: activePaper.questions.map((q) => (q.id === id ? { ...q, ...patch } : q)),
-    });
+    onUpdatePaper(updateQuestionById(activePaper, id, patch));
   };
 
   const removeQuestion = (id: string) => {
-    onUpdatePaper({
-      ...activePaper,
-      updatedAt: new Date().toISOString(),
-      questions: activePaper.questions.filter((q) => q.id !== id),
-    });
+    onUpdatePaper(deleteQuestionById(activePaper, id));
   };
 
   const moveQuestion = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= activePaper.questions.length) return;
-    const next = [...activePaper.questions];
-    [next[idx], next[target]] = [next[target], next[idx]];
-    onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next });
+    const next = moveQuestionIndex(activePaper, idx, idx + dir);
+    if (next !== activePaper) onUpdatePaper(next);
   };
 
   const duplicateQuestion = (idx: number) => {
     const src = activePaper.questions[idx];
     if (!src) return;
-    const copy: PaperQuestion = {
-      ...src,
-      id: createId(src.kind === 'section' ? 'sec' : src.kind === 'passage' ? 'psg' : 'q'),
-      options: src.options ? [...src.options] : undefined,
-      statements: src.statements ? [...src.statements] : undefined,
-      parts: src.parts ? src.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
-      subItems: src.subItems ? src.subItems.map((si) => ({ ...si, id: createId('si') })) : undefined,
-      gridCells: src.gridCells ? [...src.gridCells] : undefined,
-      tableHeaders: src.tableHeaders ? [...src.tableHeaders] : undefined,
-      tableRows: src.tableRows ? src.tableRows.map((r) => [...r]) : undefined,
-      drawings: src.drawings ? src.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
-    };
-    const next = [...activePaper.questions];
-    next.splice(idx + 1, 0, copy);
-    onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next });
+    const { paper: nextPaper, copy } = duplicateQuestionById(activePaper, src.id);
+    if (!copy) return;
+    onUpdatePaper(nextPaper);
     flash(uiLang === 'bn' ? 'প্রশ্নটি কপি হয়েছে' : uiLang === 'ar' ? 'تم نسخ السؤال' : 'Question duplicated');
   };
 
   const handleShuffleMcqOptions = () => {
-    const nextQuestions = activePaper.questions.map((q) => {
-      if (q.kind !== 'mcq' || !q.options || q.options.length < 2) return q;
-      const hasAns =
-        typeof q.answerIndex === 'number' && q.answerIndex >= 0 && q.answerIndex < q.options.length;
-      const tagged = q.options.map((text, idx) => ({ text, isAns: hasAns && idx === q.answerIndex }));
-      for (let i = tagged.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [tagged[i], tagged[j]] = [tagged[j], tagged[i]];
-      }
-      const nextAnsIdx = tagged.findIndex((t) => t.isAns);
-      return {
-        ...q,
-        options: tagged.map((t) => t.text),
-        answerIndex: hasAns && nextAnsIdx >= 0 ? nextAnsIdx : undefined,
-      };
-    });
-    onUpdatePaper({
-      ...activePaper,
-      updatedAt: new Date().toISOString(),
-      questions: nextQuestions,
-    });
+    onUpdatePaper(shufflePaperMcqOptions(activePaper));
     flash(
       uiLang === 'bn'
         ? 'MCQ অপশনগুলো এলোমেলো করা হয়েছে'
@@ -1124,27 +1097,13 @@ export default function GuidedWorkspace({
             lines: paperPurpose === 'write-on-sheet' ? 2 : 0,
           };
 
-    const nextQuestions = [...activePaper.questions];
-    if (typeof insertIndex === 'number' && insertIndex >= 0 && insertIndex <= nextQuestions.length) {
-      nextQuestions.splice(insertIndex, 0, q);
-    } else {
-      nextQuestions.push(q);
-    }
-    onUpdatePaper({
-      ...activePaper,
-      updatedAt: new Date().toISOString(),
-      questions: nextQuestions,
-    });
+    onUpdatePaper(insertQuestionAt(activePaper, q, insertIndex));
     focusNewlyAddedQuestion(q.id);
   };
 
   const addFromTemplate = (tplId: QuestionTemplateId) => {
     const q = buildQuestionFromTemplate(tplId, paperLang, paperPurpose);
-    onUpdatePaper({
-      ...activePaper,
-      updatedAt: new Date().toISOString(),
-      questions: [...activePaper.questions, q],
-    });
+    onUpdatePaper(insertQuestionAt(activePaper, q));
     focusNewlyAddedQuestion(q.id);
     flash(
       uiLang === 'bn'
@@ -1505,6 +1464,68 @@ export default function GuidedWorkspace({
               )}
             </div>
           )}
+
+          {/* Revision-safe AI conflict notice */}
+          {aiConflict && onResolveAIConflict && (
+            <div className="space-y-2 rounded-xl border border-[#D97706]/45 bg-[#FFFBEB] px-3.5 py-3 text-xs text-[#92400E]">
+              <div className="leading-relaxed">
+                {uiLang === 'bn'
+                  ? 'AI প্রশ্ন তৈরির সময় আপনি এই প্রশ্নপত্রে পরিবর্তন করেছেন। আপনার পরিবর্তন নিরাপদ রাখতে নতুন প্রশ্নগুলো নিচে যোগ করতে পারেন।'
+                  : uiLang === 'ar'
+                  ? 'تم تعديل هذه الورقة أثناء إنشاء الأسئلة بالذكاء الاصطناعي. للحفاظ على تعديلاتك يمكنك إضافة الأسئلة الجديدة في الأسفل.'
+                  : 'You edited this paper while AI was generating. Keep your edits safe by appending the new questions instead of replacing.'}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onResolveAIConflict('append')}
+                  className="min-h-[34px] rounded-lg bg-[#0F5E4D] px-3 py-1 font-medium text-white hover:bg-[#0B4A3C]"
+                >
+                  {uiLang === 'bn'
+                    ? 'আমার এডিট রেখে যোগ করুন'
+                    : uiLang === 'ar'
+                    ? 'احتفظ بتعديلاتي وأضف'
+                    : 'Keep edits & append'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onResolveAIConflict('replace')}
+                  className="min-h-[34px] rounded-lg border border-[#D97706]/45 bg-white px-3 py-1 font-medium text-[#92400E] hover:bg-[#FEF3C7]"
+                >
+                  {uiLang === 'bn' ? 'তবুও প্রতিস্থাপন' : uiLang === 'ar' ? 'استبدال على أي حال' : 'Replace anyway'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onResolveAIConflict('dismiss')}
+                  className="min-h-[34px] px-2 py-1 font-medium underline"
+                >
+                  {uiLang === 'bn' ? 'বাতিল' : uiLang === 'ar' ? 'إلغاء' : 'Dismiss'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Shared Exam Blueprint Summary */}
+          <ExamBlueprintCard
+            paper={activePaper}
+            uiLang={uiLang}
+            onUpdatePaper={onUpdatePaper}
+            onSyncToAI={(bp) => {
+              const primaryTypes = getBlueprintPrimaryTypes(bp);
+              setSelectedTypes(primaryTypes);
+              setCounts(bp.targetCounts);
+              setMarksPerQ(bp.marksPerType);
+              if (bp.chapters.length > 0) setTopic(bp.chapters.join(', '));
+              setOpenBlock('ai');
+              flash(
+                uiLang === 'bn'
+                  ? 'ব্লুপ্রিন্ট AI বিল্ডারে সিঙ্ক হয়েছে'
+                  : uiLang === 'ar'
+                  ? 'تمت مزامنة المخطط مع المولد'
+                  : 'Blueprint synced to AI builder'
+              );
+            }}
+          />
 
           {/* BLOCK 1: EXAM BASICS */}
           <section className="overflow-hidden rounded-xl border border-[#DCE1E8] bg-white">

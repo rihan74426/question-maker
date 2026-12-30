@@ -69,6 +69,21 @@ import PaperPreview from './PaperPreview';
 import ZoomablePaperFrame from './ZoomablePaperFrame';
 import SaveStatusBadge from './SaveStatusBadge';
 import { SaveStatus } from '../utils/idb';
+import ExamBlueprintCard from './ExamBlueprintCard';
+import {
+  AITransaction,
+  AITransactionConflict,
+  beginAITransaction,
+  deleteQuestionById,
+  duplicateQuestionById,
+  insertQuestionAt,
+  moveQuestionById,
+  moveQuestionIndex,
+  reorderQuestionTo,
+  setSectionRequiredCount,
+  shufflePaperMcqOptions,
+  updateQuestionById,
+} from '../domain/paperEngine';
 import QuestionTemplatePicker from './QuestionTemplatePicker';
 import QuestionAIActions from './QuestionAIActions';
 
@@ -153,21 +168,6 @@ const QUICK_ADD_KINDS: QuestionKind[] = [
   'fill',
 ];
 
-function cloneQuestionDeep(q: PaperQuestion): PaperQuestion {
-  return {
-    ...q,
-    id: createId(q.kind === 'section' ? 'sec' : 'q'),
-    options: q.options ? [...q.options] : undefined,
-    statements: q.statements ? [...q.statements] : undefined,
-    parts: q.parts ? q.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
-    subItems: q.subItems ? q.subItems.map((item) => ({ ...item, id: createId('si') })) : undefined,
-    gridCells: q.gridCells ? [...q.gridCells] : undefined,
-    tableHeaders: q.tableHeaders ? [...q.tableHeaders] : undefined,
-    tableRows: q.tableRows ? q.tableRows.map((row) => [...row]) : undefined,
-    drawings: q.drawings ? q.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
-  };
-}
-
 interface PaperEditorWorkspaceProps {
   uiLang: UILang;
   papers: QuestionPaper[];
@@ -192,7 +192,14 @@ interface PaperEditorWorkspaceProps {
   onOpenBank: () => void;
   onOpenAI: () => void;
   onOpenAISettings: () => void;
-  onInsertAIQuestions: (questions: PaperQuestion[], replace: boolean, warnings: string[]) => void;
+  onInsertAIQuestions: (
+    questions: PaperQuestion[],
+    replace: boolean,
+    warnings: string[],
+    tx?: AITransaction
+  ) => void;
+  aiConflict?: AITransactionConflict | null;
+  onResolveAIConflict?: (action: 'append' | 'replace' | 'dismiss') => void;
   onOpenTour: () => void;
   onSaveQuestionToBank: (q: PaperQuestion) => void;
   onSwitchToGuided?: () => void;
@@ -227,6 +234,8 @@ export default function PaperEditorWorkspace({
   onOpenAI,
   onOpenAISettings,
   onInsertAIQuestions,
+  aiConflict,
+  onResolveAIConflict,
   onOpenTour,
   onSaveQuestionToBank,
   onSwitchToGuided,
@@ -300,22 +309,13 @@ export default function PaperEditorWorkspace({
   };
 
   const handleInlineMoveQuestion = (questionId: string, dir: -1 | 1) => {
-    const fromIdx = activePaper.questions.findIndex((q) => q.id === questionId);
-    if (fromIdx === -1) return;
-    moveQuestion(fromIdx, fromIdx + dir);
+    const next = moveQuestionById(activePaper, questionId, dir);
+    if (next !== activePaper) onUpdatePaper(next, true);
   };
 
   const handleInlineReorderQuestion = (fromId: string, toId: string, position: 'before' | 'after') => {
-    if (fromId === toId) return;
-    const fromIdx = activePaper.questions.findIndex((q) => q.id === fromId);
-    const toIdx = activePaper.questions.findIndex((q) => q.id === toId);
-    if (fromIdx === -1 || toIdx === -1) return;
-    const next = [...activePaper.questions];
-    const [moved] = next.splice(fromIdx, 1);
-    const adjustedTo = fromIdx < toIdx ? toIdx - 1 : toIdx;
-    const insertIdx = position === 'after' ? adjustedTo + 1 : adjustedTo;
-    next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, moved);
-    onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next }, true);
+    const next = reorderQuestionTo(activePaper, fromId, toId, position);
+    if (next !== activePaper) onUpdatePaper(next, true);
   };
 
   const focusOriginField = (target: PreviewTarget | null) => {
@@ -515,17 +515,7 @@ export default function PaperEditorWorkspace({
       };
     }
 
-    const nextQuestions = [...activePaper.questions];
-    if (typeof insertIndex === 'number' && insertIndex >= 0 && insertIndex <= nextQuestions.length) {
-      nextQuestions.splice(insertIndex, 0, q);
-    } else {
-      nextQuestions.push(q);
-    }
-    onUpdatePaper({
-      ...activePaper,
-      updatedAt: new Date().toISOString(),
-      questions: nextQuestions,
-    });
+    onUpdatePaper(insertQuestionAt(activePaper, q, insertIndex));
     setFocusedQId(q.id);
     setCollapsedIds((prev) => {
       const next = new Set(prev);
@@ -535,60 +525,25 @@ export default function PaperEditorWorkspace({
   };
 
   const updateQuestion = (id: string, next: PaperQuestion) => {
-    onUpdatePaper({
-      ...activePaper,
-      updatedAt: new Date().toISOString(),
-      questions: activePaper.questions.map((item) => (item.id === id ? next : item)),
-    });
+    onUpdatePaper(updateQuestionById(activePaper, id, () => next));
   };
 
   const deleteQuestion = (id: string) => {
-    onUpdatePaper({
-      ...activePaper,
-      updatedAt: new Date().toISOString(),
-      questions: activePaper.questions.filter((item) => item.id !== id),
-    });
+    onUpdatePaper(deleteQuestionById(activePaper, id));
   };
 
   const duplicateQuestion = (id: string) => {
-    const idx = activePaper.questions.findIndex((q) => q.id === id);
-    if (idx === -1) return;
-    const copy = cloneQuestionDeep(activePaper.questions[idx]);
-    const next = [...activePaper.questions];
-    next.splice(idx + 1, 0, copy);
-    onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next });
+    const { paper: nextPaper, copy } = duplicateQuestionById(activePaper, id);
+    if (copy) onUpdatePaper(nextPaper);
   };
 
   const moveQuestion = (fromIdx: number, toIdx: number) => {
-    if (toIdx < 0 || toIdx >= activePaper.questions.length || fromIdx === toIdx) return;
-    const next = [...activePaper.questions];
-    const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
-    onUpdatePaper({ ...activePaper, updatedAt: new Date().toISOString(), questions: next });
+    const next = moveQuestionIndex(activePaper, fromIdx, toIdx);
+    if (next !== activePaper) onUpdatePaper(next);
   };
 
   const handleShuffleMcqOptions = () => {
-    const nextQuestions = activePaper.questions.map((q) => {
-      if (q.kind !== 'mcq' || !q.options || q.options.length < 2) return q;
-      const hasAns =
-        typeof q.answerIndex === 'number' && q.answerIndex >= 0 && q.answerIndex < q.options.length;
-      const tagged = q.options.map((text, idx) => ({ text, isAns: hasAns && idx === q.answerIndex }));
-      for (let i = tagged.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [tagged[i], tagged[j]] = [tagged[j], tagged[i]];
-      }
-      const nextAnsIdx = tagged.findIndex((t) => t.isAns);
-      return {
-        ...q,
-        options: tagged.map((t) => t.text),
-        answerIndex: hasAns && nextAnsIdx >= 0 ? nextAnsIdx : undefined,
-      };
-    });
-    onUpdatePaper({
-      ...activePaper,
-      updatedAt: new Date().toISOString(),
-      questions: nextQuestions,
-    });
+    onUpdatePaper(shufflePaperMcqOptions(activePaper));
     flash('MCQ options shuffled (answer keys updated).');
   };
 
@@ -720,6 +675,7 @@ export default function PaperEditorWorkspace({
     if (!query) return;
     setQuickError(null);
     setQuickErrorNeedsKey(false);
+    const tx = beginAITransaction(activePaper, 'prompt');
     const useCustomKey = Boolean(aiSettings.apiKey.trim());
     setQuickBusy(true);
     try {
@@ -730,7 +686,7 @@ export default function PaperEditorWorkspace({
         activePaper.settings.paperPurpose ?? 'question-paper',
         useCustomKey
       );
-      onInsertAIQuestions(res.questions, false, res.warnings);
+      onInsertAIQuestions(res.questions, false, res.warnings, tx);
       setQuickUndoReady(true);
       setQuickPrompt('');
       flash(
@@ -1162,6 +1118,40 @@ export default function PaperEditorWorkspace({
             )}
           </div>
         )}
+        {aiConflict && onResolveAIConflict && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D97706]/45 bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#92400E]">
+            <span>
+              {uiLang === 'bn'
+                ? 'AI প্রশ্ন তৈরির সময় আপনি প্রশ্নপত্রে পরিবর্তন করেছেন। আপনার এডিট রেখে নতুন প্রশ্ন যোগ করবেন?'
+                : uiLang === 'ar'
+                ? 'تم تعديل الورقة أثناء إنشاء الأسئلة. هل تريد الاحتفاظ بتعديلاتك وإضافة الأسئلة الجديدة؟'
+                : 'You edited this paper while AI was generating. Keep your edits and append instead of replacing?'}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onResolveAIConflict('append')}
+                className="min-h-[32px] rounded-md bg-[#0F5E4D] px-2.5 py-1 font-medium text-white hover:bg-[#0B4A3C]"
+              >
+                {uiLang === 'bn' ? 'এডিট রেখে যোগ' : uiLang === 'ar' ? 'احتفاظ وإضافة' : 'Keep & append'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onResolveAIConflict('replace')}
+                className="min-h-[32px] rounded-md border border-[#D97706]/45 bg-white px-2.5 py-1 font-medium text-[#92400E] hover:bg-[#FEF3C7]"
+              >
+                {uiLang === 'bn' ? 'প্রতিস্থাপন' : uiLang === 'ar' ? 'استبدال' : 'Replace'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onResolveAIConflict('dismiss')}
+                className="font-medium underline"
+              >
+                {uiLang === 'bn' ? 'বাতিল' : uiLang === 'ar' ? 'إلغاء' : 'Dismiss'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Collapsible Paper Settings Drawer */}
@@ -1496,6 +1486,13 @@ export default function PaperEditorWorkspace({
             ref={leftColumnRef}
             className={`no-print space-y-3.5 ${paneMode === 'split' ? 'lg:col-span-5' : 'mx-auto w-full max-w-3xl'}`}
           >
+            {/* Shared Exam Blueprint Summary */}
+            <ExamBlueprintCard
+              paper={activePaper}
+              uiLang={uiLang}
+              onUpdatePaper={onUpdatePaper}
+            />
+
             {/* Inline Natural-Language & Voice Quick-Ask Bar */}
             <div className="rounded-xl border border-[#0F5E4D]/30 bg-[#F0FDF9]/65 p-3">
               <div className="flex items-start gap-2">
@@ -2181,13 +2178,37 @@ export default function PaperEditorWorkspace({
                         )}
 
                         {q.kind === 'section' && (
-                          <input
-                            type="text"
-                            value={q.subtitle ?? ''}
-                            onChange={(e) => updateQuestion(q.id, { ...q, subtitle: e.target.value })}
-                            placeholder="Subtitle / marks note (optional)"
-                            className="w-full rounded-lg border border-[#EEF1F5] px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none"
-                          />
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <input
+                              type="text"
+                              value={q.subtitle ?? ''}
+                              onChange={(e) => updateQuestion(q.id, { ...q, subtitle: e.target.value })}
+                              placeholder="Subtitle / marks note (optional)"
+                              className="w-full rounded-lg border border-[#EEF1F5] px-2.5 py-1 text-xs focus:border-[#0F5E4D] focus:outline-none sm:col-span-2"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              max={50}
+                              value={q.requiredCount ?? ''}
+                              onChange={(e) => {
+                                const raw = e.target.value.trim();
+                                const num = raw === '' ? undefined : Math.max(0, Math.floor(Number(raw) || 0));
+                                onUpdatePaper(
+                                  setSectionRequiredCount(activePaper, q.id, num && num > 0 ? num : undefined)
+                                );
+                              }}
+                              aria-label="Required questions to answer"
+                              placeholder={
+                                uiLang === 'bn'
+                                  ? 'যেকোনো (টি)'
+                                  : uiLang === 'ar'
+                                  ? 'المطلوب'
+                                  : 'Answer any #'
+                              }
+                              className="w-full rounded-lg border border-[#EEF1F5] px-2.5 py-1 text-xs tabular-nums focus:border-[#0F5E4D] focus:outline-none"
+                            />
+                          </div>
                         )}
 
                         {q.kind !== 'section' && q.kind !== 'passage' && q.kind !== 'mcq' && (

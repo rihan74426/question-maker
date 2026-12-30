@@ -55,6 +55,18 @@ import {
   persistDocStoreKey,
 } from './utils/idb';
 import { BuiltInAIStatus, fetchBuiltInAIStatus } from './ai/client';
+import { createBlueprintFromPaper } from './domain/examBlueprint';
+import {
+  AITransaction,
+  AITransactionConflict,
+  PAPER_SCHEMA_VERSION,
+  applyAITransaction,
+  bumpPaperRevision,
+  cloneQuestionDeep,
+  getPaperRevision,
+  insertQuestionAt,
+  shufflePaperMcqOptions,
+} from './domain/paperEngine';
 import LandingPage from './components/LandingPage';
 import GuidedWorkspace from './components/GuidedWorkspace';
 import PaperEditorWorkspace from './components/PaperEditorWorkspace';
@@ -111,7 +123,10 @@ export default function App() {
   });
   const hydratedRef = useRef(false);
   const saveSeqRef = useRef(0);
+  const papersRef = useRef<QuestionPaper[]>(papers);
+  papersRef.current = papers;
   const [aiWarnings, setAIWarnings] = useState<string[]>([]);
+  const [aiConflict, setAIConflict] = useState<AITransactionConflict | null>(null);
   const [settingsTab, setSettingsTab] = useState<'ai' | 'school' | 'fonts' | 'lang' | 'admin'>('ai');
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => loadWorkspaceMode());
   const [builtInAi, setBuiltInAi] = useState<BuiltInAIStatus>({
@@ -348,21 +363,22 @@ export default function App() {
   };
 
   const handleUpdatePaper = (next: QuestionPaper, pushUndo = true) => {
+    const versioned = bumpPaperRevision(next);
     if (pushUndo && activePaper) {
       const now = Date.now();
       const sameStructure =
         activePaper.id === lastUndoPaperIdRef.current &&
-        activePaper.questions.length === next.questions.length &&
-        activePaper.questions.every((q, i) => q.id === next.questions[i]?.id && q.kind === next.questions[i]?.kind);
+        activePaper.questions.length === versioned.questions.length &&
+        activePaper.questions.every((q, i) => q.id === versioned.questions[i]?.id && q.kind === versioned.questions[i]?.kind);
       const shouldCoalesce = sameStructure && now - lastUndoAtRef.current < 1200;
       if (!shouldCoalesce) {
         setPast((prev) => [...prev.slice(-59), activePaper]);
         setFuture([]);
       }
       lastUndoAtRef.current = now;
-      lastUndoPaperIdRef.current = next.id;
+      lastUndoPaperIdRef.current = versioned.id;
     }
-    setPapers((prev) => prev.map((p) => (p.id === next.id ? next : p)));
+    setPapers((prev) => prev.map((p) => (p.id === versioned.id ? versioned : p)));
   };
 
   const handleUndo = () => {
@@ -433,12 +449,22 @@ export default function App() {
         examStyle: derivedExamStyle,
       },
       questions: buildQuestionsFromPattern(pattern),
+      schemaVersion: PAPER_SCHEMA_VERSION,
+      revisionId: 1,
     };
+    newPaper.blueprint = createBlueprintFromPaper(newPaper, {
+      fullMarks: pattern.totalMarks,
+      duration: pattern.duration,
+      examStyle: derivedExamStyle,
+      paperPurpose: isKg ? 'write-on-sheet' : 'question-paper',
+      paperLang: pattern.paperLang,
+    });
     setPapers((prev) => [newPaper, ...prev]);
     setActivePaperId(newPaper.id);
     setPast([]);
     setFuture([]);
     setAIWarnings([]);
+    setAIConflict(null);
     setRoute('app');
   };
 
@@ -501,11 +527,23 @@ export default function App() {
     }
 
     fresh.questions = [];
+    fresh.schemaVersion = PAPER_SCHEMA_VERSION;
+    fresh.revisionId = 1;
+    fresh.blueprint = createBlueprintFromPaper(fresh, {
+      counts: parsed.counts,
+      topic: parsed.topic,
+      fullMarks: fresh.fullMarks,
+      duration: fresh.duration,
+      examStyle: fresh.settings.examStyle,
+      paperPurpose: fresh.settings.paperPurpose,
+      paperLang: fresh.settings.paperLang,
+    });
     setPapers((prev) => [fresh, ...prev]);
     setActivePaperId(fresh.id);
     setPast([]);
     setFuture([]);
     setAIWarnings([]);
+    setAIConflict(null);
 
     if (parsed.suggestedTypes.length > 0 || parsed.topic) {
       const mergedCounts: Record<ContractQuestionType, number> = {
@@ -559,7 +597,16 @@ export default function App() {
   };
 
   const handleCompleteFundamentals = (res: FundamentalsResult) => {
-    handleUpdatePaper(res.paper, true);
+    const withBlueprint: QuestionPaper = {
+      ...res.paper,
+      blueprint: createBlueprintFromPaper(res.paper, {
+        counts: res.counts,
+        marksPerType: res.marksPerQ,
+        fullMarks: res.paper.fullMarks,
+        duration: res.paper.duration,
+      }),
+    };
+    handleUpdatePaper(withBlueprint, true);
     setFundamentalsSeed({
       nonce: Date.now(),
       selectedTypes: res.selectedTypes,
@@ -574,46 +621,16 @@ export default function App() {
     if (!activePaper) return;
     const isBn = activePaper.settings.paperLang === 'bn';
     const nextCode = isBn ? 'খ-সেট' : activePaper.settings.paperLang === 'ar' ? 'نموذج ب' : 'Set B';
-    const copy: QuestionPaper = {
+    const clonedBase: QuestionPaper = {
       ...activePaper,
       id: createId('paper'),
       title: `${activePaper.title} (${nextCode})`,
       paperCode: nextCode,
-      updatedAt: new Date().toISOString(),
-      questions: activePaper.questions.map((q) => {
-        const cloned: PaperQuestion = {
-          ...q,
-          id: createId(q.kind === 'section' ? 'sec' : 'q'),
-          options: q.options ? [...q.options] : undefined,
-          statements: q.statements ? [...q.statements] : undefined,
-          parts: q.parts ? q.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
-          subItems: q.subItems ? q.subItems.map((si) => ({ ...si, id: createId('si') })) : undefined,
-          gridCells: q.gridCells ? [...q.gridCells] : undefined,
-          tableHeaders: q.tableHeaders ? [...q.tableHeaders] : undefined,
-          tableRows: q.tableRows ? q.tableRows.map((r) => [...r]) : undefined,
-          drawings: q.drawings ? q.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
-        };
-        if (cloned.kind !== 'mcq' || !cloned.options) return cloned;
-        const hasAns =
-          typeof cloned.answerIndex === 'number' &&
-          cloned.answerIndex >= 0 &&
-          cloned.answerIndex < cloned.options.length;
-        const tagged = cloned.options.map((text, idx) => ({
-          text,
-          isAns: hasAns && idx === cloned.answerIndex,
-        }));
-        for (let i = tagged.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [tagged[i], tagged[j]] = [tagged[j], tagged[i]];
-        }
-        const nextAnsIdx = tagged.findIndex((t) => t.isAns);
-        return {
-          ...cloned,
-          options: tagged.map((t) => t.text),
-          answerIndex: hasAns && nextAnsIdx >= 0 ? nextAnsIdx : undefined,
-        };
-      }),
+      schemaVersion: PAPER_SCHEMA_VERSION,
+      revisionId: 0,
+      questions: activePaper.questions.map(cloneQuestionDeep),
     };
+    const copy = shufflePaperMcqOptions(clonedBase);
     setPapers((prev) => [copy, ...prev]);
     setActivePaperId(copy.id);
   };
@@ -628,23 +645,13 @@ export default function App() {
   };
 
   const handleSaveQuestionToBank = (q: PaperQuestion) => {
+    if (!activePaper) return;
     const item: BankQuestion = {
       id: createId('bq'),
       savedAt: new Date().toISOString(),
       paperLang: activePaper.settings.paperLang,
       topic: q.topic || activePaper.subject || '',
-      question: {
-        ...q,
-        id: createId('q'),
-        options: q.options ? [...q.options] : undefined,
-        statements: q.statements ? [...q.statements] : undefined,
-        parts: q.parts ? q.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
-        subItems: q.subItems ? q.subItems.map((si) => ({ ...si, id: createId('si') })) : undefined,
-        gridCells: q.gridCells ? [...q.gridCells] : undefined,
-        tableHeaders: q.tableHeaders ? [...q.tableHeaders] : undefined,
-        tableRows: q.tableRows ? q.tableRows.map((r) => [...r]) : undefined,
-        drawings: q.drawings ? q.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
-      },
+      question: cloneQuestionDeep(q),
     };
     setBank((prev) => [item, ...prev]);
   };
@@ -652,16 +659,68 @@ export default function App() {
   const handleInsertAIQuestions = (
     questions: PaperQuestion[],
     replace: boolean,
-    warnings: string[]
+    warnings: string[],
+    tx?: AITransaction
   ) => {
-    if (!activePaper) return;
-    handleUpdatePaper({
-      ...activePaper,
-      aiGenerated: true,
-      updatedAt: new Date().toISOString(),
-      questions: replace ? questions : [...activePaper.questions, ...questions],
-    });
+    const targetId = tx?.paperId ?? activePaper?.id;
+    if (!targetId) return;
+    const latest = papersRef.current.find((p) => p.id === targetId);
+    if (!latest) return;
+
+    const effectiveTx: AITransaction = tx ?? {
+      id: createId('aitx'),
+      paperId: latest.id,
+      baseRevisionId: getPaperRevision(latest),
+      operation: 'generate',
+      startedAt: new Date().toISOString(),
+    };
+
+    const result = applyAITransaction(latest, effectiveTx, questions, { replace });
+    if (result.conflict) {
+      setAIConflict({
+        tx: effectiveTx,
+        incomingQuestions: questions,
+        replace,
+        warnings,
+        latestRevisionId: getPaperRevision(latest),
+        reason: result.reason ?? 'revision_conflict',
+      });
+      return;
+    }
+
+    if (latest.id === activePaper?.id) {
+      setPast((prev) => [...prev.slice(-59), latest]);
+      setFuture([]);
+    }
+    setPapers((prev) => prev.map((p) => (p.id === result.paper.id ? result.paper : p)));
+    setAIConflict(null);
     setAIWarnings(warnings);
+  };
+
+  const handleResolveAIConflict = (action: 'append' | 'replace' | 'dismiss') => {
+    if (!aiConflict) return;
+    if (action === 'dismiss') {
+      setAIConflict(null);
+      return;
+    }
+    const latest = papersRef.current.find((p) => p.id === aiConflict.tx.paperId);
+    if (!latest) {
+      setAIConflict(null);
+      return;
+    }
+    const result = applyAITransaction(latest, aiConflict.tx, aiConflict.incomingQuestions, {
+      replace: action === 'replace',
+      forceReplace: action === 'replace',
+    });
+    if (result.applied) {
+      if (latest.id === activePaper?.id) {
+        setPast((prev) => [...prev.slice(-59), latest]);
+        setFuture([]);
+      }
+      setPapers((prev) => prev.map((p) => (p.id === result.paper.id ? result.paper : p)));
+      setAIWarnings(aiConflict.warnings);
+    }
+    setAIConflict(null);
   };
 
   return (
@@ -844,6 +903,8 @@ export default function App() {
             onOpenBank={() => setBankOpen(true)}
             onOpenSettings={openSettingsWithTab}
             onInsertAIQuestions={handleInsertAIQuestions}
+            aiConflict={aiConflict}
+            onResolveAIConflict={handleResolveAIConflict}
             onOpenSetupWizard={() => setWizardOpen(true)}
             fundamentalsSeed={fundamentalsSeed}
             saveStatus={saveStatus}
@@ -892,6 +953,8 @@ export default function App() {
             onOpenAI={() => setAIOpen(true)}
             onOpenAISettings={() => openSettingsWithTab('ai')}
             onInsertAIQuestions={handleInsertAIQuestions}
+            aiConflict={aiConflict}
+            onResolveAIConflict={handleResolveAIConflict}
             onOpenTour={() => setTourOpen(true)}
             onSaveQuestionToBank={handleSaveQuestionToBank}
             onSwitchToGuided={() => setWorkspaceMode('guided')}
@@ -987,25 +1050,7 @@ export default function App() {
         onClose={() => setBankOpen(false)}
         onInsertQuestion={(q) => {
           if (!activePaper) return;
-          handleUpdatePaper({
-            ...activePaper,
-            updatedAt: new Date().toISOString(),
-            questions: [
-              ...activePaper.questions,
-              {
-                ...q,
-                id: createId('q'),
-                options: q.options ? [...q.options] : undefined,
-                statements: q.statements ? [...q.statements] : undefined,
-                parts: q.parts ? q.parts.map((p) => ({ ...p, id: createId('p') })) : undefined,
-                subItems: q.subItems ? q.subItems.map((si) => ({ ...si, id: createId('si') })) : undefined,
-                gridCells: q.gridCells ? [...q.gridCells] : undefined,
-                tableHeaders: q.tableHeaders ? [...q.tableHeaders] : undefined,
-                tableRows: q.tableRows ? q.tableRows.map((r) => [...r]) : undefined,
-                drawings: q.drawings ? q.drawings.map((d) => ({ ...d, id: createId('dr') })) : undefined,
-              },
-            ],
-          });
+          handleUpdatePaper(insertQuestionAt(activePaper, cloneQuestionDeep(q)));
         }}
         onDeleteItem={(id) => setBank((prev) => prev.filter((item) => item.id !== id))}
       />

@@ -1,3 +1,5 @@
+import type { ExamBlueprint } from './domain/examBlueprint';
+
 export type UILang = 'bn' | 'en' | 'ar';
 export type ThemeMode = 'light' | 'dark';
 export type PaperLang = 'bn' | 'en' | 'ar';
@@ -188,6 +190,9 @@ export interface QuestionPaper {
   dateText: string;
   instructions: string;
   patternId?: string;
+  schemaVersion?: number;
+  revisionId?: number;
+  blueprint?: ExamBlueprint;
   aiGenerated?: boolean;
   updatedAt: string;
   settings: PaperSettings;

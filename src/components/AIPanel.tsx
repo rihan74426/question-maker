@@ -9,6 +9,7 @@ import {
 } from '../ai/client';
 import { getProviderInfo } from '../ai/providers';
 import { validateAndDownscaleOCRImage } from '../utils/image';
+import { AITransaction, beginAITransaction } from '../domain/paperEngine';
 import { STRINGS } from '../i18n/strings';
 
 interface AIPanelProps {
@@ -20,7 +21,12 @@ interface AIPanelProps {
   activePattern?: PaperPattern;
   onClose: () => void;
   onOpenSettings: () => void;
-  onInsertQuestions: (questions: PaperQuestion[], replace: boolean, warnings: string[]) => void;
+  onInsertQuestions: (
+    questions: PaperQuestion[],
+    replace: boolean,
+    warnings: string[],
+    tx?: AITransaction
+  ) => void;
 }
 
 export default function AIPanel({
@@ -69,6 +75,7 @@ export default function AIPanel({
   };
 
   const handleQuickGenerate = async () => {
+    const tx = beginAITransaction(activePaper, 'prompt');
     setError(null);
     setErrorNeedsKey(false);
     setBusy(true);
@@ -80,7 +87,7 @@ export default function AIPanel({
         paperPurpose,
         useCustomKey
       );
-      onInsertQuestions(result.questions, replaceExisting, result.warnings);
+      onInsertQuestions(result.questions, replaceExisting, result.warnings, tx);
       onClose();
     } catch (err) {
       captureError(err, 'Generation failed.');
@@ -90,6 +97,7 @@ export default function AIPanel({
   };
 
   const handleFillPattern = async () => {
+    const tx = beginAITransaction(activePaper, 'pattern');
     setError(null);
     setErrorNeedsKey(false);
     setBusy(true);
@@ -108,7 +116,7 @@ export default function AIPanel({
         paperPurpose,
         useCustomKey
       );
-      onInsertQuestions(result.questions, true, result.warnings);
+      onInsertQuestions(result.questions, true, result.warnings, tx);
       onClose();
     } catch (err) {
       captureError(err, 'Pattern fill failed.');
@@ -154,6 +162,7 @@ export default function AIPanel({
 
   const handleGenerateFromExtracted = async () => {
     if (!extractedText.trim()) return;
+    const tx = beginAITransaction(activePaper, 'ocr');
     setError(null);
     setErrorNeedsKey(false);
     setBusy(true);
@@ -166,7 +175,7 @@ export default function AIPanel({
         paperPurpose,
         useCustomKey
       );
-      onInsertQuestions(result.questions, replaceExisting, result.warnings);
+      onInsertQuestions(result.questions, replaceExisting, result.warnings, tx);
       onClose();
     } catch (err) {
       captureError(err, 'Generation failed.');
