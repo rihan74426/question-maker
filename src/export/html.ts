@@ -117,8 +117,7 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
   const cqPartGap = Math.max(3, Math.round(questionGapVal * 0.35));
 
   let qCounter = 0;
-  const bodyHtml = paper.questions
-    .map((q) => {
+  const bodyBlocks: string[] = paper.questions.map((q) => {
       if (q.kind === 'section') {
         if (paper.settings.restartNumbering) qCounter = 0;
         return `<div class="section"><strong>${escapeHtml(q.text)}</strong>${
@@ -295,8 +294,8 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
           ? `<span class="marks">${escapeHtml(marksText)}</span>`
           : ''
       }</div>${extra}</div>`;
-    })
-    .join('\n');
+    });
+  const bodyHtml = bodyBlocks.join('\n');
 
   const safeLogoUrl =
     paper.settings.showLogo &&
@@ -304,6 +303,31 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
     /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$/.test(logoDataUrl)
       ? logoDataUrl
       : '';
+
+  const activeRegion = paper.layout?.regions?.[0];
+  const exportGapMm = activeRegion ? activeRegion.gapMm : 7;
+  const exportColWeights =
+    activeRegion?.columns.length === 2
+      ? activeRegion.columns.map((c) => (Number.isFinite(c.widthWeight) && c.widthWeight > 0 ? c.widthWeight : 1))
+      : [1, 1];
+  const isExportIndep2Col =
+    paper.settings.columns === 2 &&
+    activeRegion?.mode === 'independent' &&
+    activeRegion.columns.length === 2;
+
+  let questionsContainerHtml = `<div class="questions">${bodyHtml}</div>`;
+  if (isExportIndep2Col && activeRegion) {
+    const col0Set = new Set(activeRegion.columns[0].questionIds);
+    const col1Set = new Set(activeRegion.columns[1].questionIds);
+    const c0: string[] = [];
+    const c1: string[] = [];
+    paper.questions.forEach((q, idx) => {
+      const chunk = bodyBlocks[idx] ?? '';
+      if (col0Set.has(q.id)) c0.push(chunk);
+      else if (col1Set.has(q.id)) c1.push(chunk);
+    });
+    questionsContainerHtml = `<div class="questions questions-indep"><div class="q-col">${c0.join('\n')}</div><div class="q-col">${c1.join('\n')}</div></div>`;
+  }
 
   const sheetInner = `
   <div class="head">
@@ -320,7 +344,7 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
     </div>
   </div>
   ${paper.instructions ? `<div class="inst">${escapeHtml(paper.instructions)}</div>` : ''}
-  <div class="questions">${bodyHtml}</div>`;
+  ${questionsContainerHtml}`;
 
   let answerKeyHtml = '';
   if (paper.settings.showAnswerKeyPage) {
@@ -373,7 +397,14 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
     .alt-name { font-size: 1.06em; font-weight: 600; margin-top: 2px; }
     .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 0.92em; margin-top: 6px; padding-top: 6px; border-top: 1px solid #cbd5e1; }
     .inst { font-style: italic; font-size: 0.9em; color: #334155; margin: 8px 0 12px; }
-    .questions { ${paper.settings.columns === 2 ? `column-count: 2; column-gap: 7mm; column-fill: auto; ${colRuleCss}` : ''} }
+    .questions { ${
+      isExportIndep2Col
+        ? `display: grid; grid-template-columns: ${exportColWeights[0]}fr ${exportColWeights[1]}fr; column-gap: ${exportGapMm}mm; align-items: start;`
+        : paper.settings.columns === 2
+        ? `column-count: 2; column-gap: ${exportGapMm}mm; column-fill: auto; ${colRuleCss}`
+        : ''
+    } }
+    .questions-indep > .q-col:first-child { ${paper.settings.columnRule === false ? '' : `border-inline-end: 0.5pt solid #cbd5e1; padding-inline-end: ${Math.max(1, exportGapMm / 2)}mm;`} }
     .section { text-align: center; border-bottom: 1px solid #475569; margin: ${Math.max(12, Math.round(questionGapVal * 1.1))}px 0 ${Math.max(8, Math.round(questionGapVal * 0.65))}px; padding-bottom: 4px; break-after: avoid; }
     .sub { display: block; font-size: 0.86em; color: #475569; font-weight: 400; font-style: italic; margin-top: 2px; }
     .q-item { break-inside: avoid; margin-bottom: ${questionGapVal}px; }

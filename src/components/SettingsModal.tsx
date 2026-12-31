@@ -15,6 +15,12 @@ import { AI_PROVIDERS, getProviderInfo } from '../ai/providers';
 import { testAIConnection } from '../ai/client';
 import { STRINGS } from '../i18n/strings';
 import AdminConsoleTab from './AdminConsoleTab';
+import {
+  createEmptyUserDefaults,
+  loadUserDefaults,
+  saveUserDefaults,
+  UserDefaults,
+} from '../domain/defaults';
 
 interface SettingsModalProps {
   open: boolean;
@@ -63,10 +69,14 @@ export default function SettingsModal({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [userDefaults, setUserDefaults] = useState<UserDefaults>(() => loadUserDefaults());
   const logoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) setTab(initialTab);
+    if (open) {
+      setTab(initialTab);
+      setUserDefaults(loadUserDefaults());
+    }
   }, [open, initialTab]);
 
   if (!open) return null;
@@ -642,6 +652,71 @@ export default function SettingsModal({
                     );
                   })}
                 </div>
+              </div>
+
+              <div className="space-y-3 border-t border-[#EEF1F5] pt-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-semibold text-[#17202A]">
+                      {uiLang === 'bn'
+                        ? 'নতুন প্রশ্নের জন্য পছন্দের সেটিংস মনে রাখুন'
+                        : uiLang === 'ar'
+                        ? 'تذكّر الإعدادات الافتراضية للأسئلة الجديدة'
+                        : 'Remember paper layout defaults'}
+                    </h3>
+                    <p className="mt-1 text-xs text-[#5B6575]">
+                      {uiLang === 'bn'
+                        ? 'চালু করলে শ্রেণি ও বিষয়ভেদে আপনার পেজ সাইজ, কলাম ও ফাঁকা জায়গার পছন্দ নতুন প্রশ্নপত্রে স্বয়ংক্রিয়ভাবে ব্যবহৃত হবে।'
+                        : uiLang === 'ar'
+                        ? 'عند التفعيل تُطبّق تفضيلاتك لحجم الورقة والأعمدة والتباعد تلقائياً على الأوراق الجديدة فقط.'
+                        : 'Opt-in only. When enabled, your size, column, and spacing preferences apply to newly created papers without overwriting existing ones.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={userDefaults.remember}
+                    onClick={() => {
+                      const next: UserDefaults = {
+                        ...userDefaults,
+                        remember: !userDefaults.remember,
+                      };
+                      setUserDefaults(next);
+                      saveUserDefaults(next);
+                    }}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                      userDefaults.remember ? 'bg-[#0F5E4D]' : 'bg-[#CBD5E1]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                        userDefaults.remember ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {Object.keys(userDefaults.perContext).length > 0 && (
+                  <div className="flex items-center justify-between rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] px-3 py-2 text-xs text-[#475569]">
+                    <span>
+                      {Object.keys(userDefaults.perContext).length} saved context preset(s)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleared: UserDefaults = {
+                          ...createEmptyUserDefaults(),
+                          remember: userDefaults.remember,
+                        };
+                        setUserDefaults(cleared);
+                        saveUserDefaults(cleared);
+                      }}
+                      className="font-medium text-[#B91C1C] hover:underline"
+                    >
+                      {uiLang === 'bn' ? 'রিসেট করুন' : uiLang === 'ar' ? 'إعادة ضبط' : 'Reset'}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}

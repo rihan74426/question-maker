@@ -23,6 +23,7 @@ import {
   SUGGESTED_FREE_MODELS,
   isValidModelSlug,
 } from '../ai/models';
+import { markTicketRead } from '../support/client';
 
 type TicketStatus = 'open' | 'in_progress' | 'solved';
 
@@ -46,6 +47,10 @@ interface ReportTicket {
   };
   hasPaperSnapshot: boolean;
   hasScreenshot: boolean;
+  incomingSeq?: number;
+  readThroughSeq?: number;
+  version?: number;
+  unread?: boolean;
 }
 
 interface TicketCounts {
@@ -53,6 +58,7 @@ interface TicketCounts {
   open: number;
   in_progress: number;
   solved: number;
+  unread?: number;
 }
 
 interface AdminConsoleTabProps {
@@ -112,9 +118,15 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
   const [modelsNotice, setModelsNotice] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // Tickets state
-  const [ticketFilter, setTicketFilter] = useState<'all' | TicketStatus>('all');
+  const [ticketFilter, setTicketFilter] = useState<'all' | 'unread' | TicketStatus>('all');
   const [tickets, setTickets] = useState<ReportTicket[]>([]);
-  const [counts, setCounts] = useState<TicketCounts>({ all: 0, open: 0, in_progress: 0, solved: 0 });
+  const [counts, setCounts] = useState<TicketCounts>({
+    all: 0,
+    open: 0,
+    in_progress: 0,
+    solved: 0,
+    unread: 0,
+  });
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [ticketBusyId, setTicketBusyId] = useState<string | null>(null);
@@ -247,7 +259,7 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
   }, [token, uiLang]);
 
   const loadTickets = useCallback(
-    async (filter: 'all' | TicketStatus) => {
+    async (filter: 'all' | 'unread' | TicketStatus) => {
       if (!token) return;
       setTicketsLoading(true);
       setTicketsNotice(null);
@@ -488,21 +500,45 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
     }
   };
 
+  const handleMarkTicketRead = async (ticket: ReportTicket) => {
+    setTicketBusyId(ticket.id);
+    try {
+      const res = await markTicketRead(token, ticket.id, ticket.incomingSeq);
+      if (res.ok) {
+        await loadTickets(ticketFilter);
+      }
+    } finally {
+      setTicketBusyId(null);
+    }
+  };
+
   const handleUpdateTicket = async (
     id: string,
     patch: { status?: TicketStatus; adminNote?: string }
   ) => {
     setTicketBusyId(id);
     setTicketsNotice(null);
+    const existing = tickets.find((t) => t.id === id);
     try {
       const res = await fetch(`/api/admin/tickets/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: authHeaders(),
-        body: JSON.stringify(patch),
+        body: JSON.stringify({
+          ...patch,
+          ...(typeof existing?.version === 'number' ? { version: existing.version } : {}),
+        }),
       });
       if (res.status === 401) {
         setToken('');
         setAuthError('Session expired. Please sign in again.');
+        return;
+      }
+      if (res.status === 409) {
+        setTicketsNotice({
+          ok: false,
+          msg: 'This ticket was updated elsewhere. Refreshed to latest version.',
+        });
+        await loadTickets(ticketFilter);
         return;
       }
       const data = (await res.json()) as { ok?: boolean; error?: string };
@@ -800,11 +836,18 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
           >
             <Ticket className="h-3.5 w-3.5" />
             Report Tickets
-            {counts.open > 0 && (
+            {(counts.unread ?? 0) > 0 ? (
+              <span
+                title={`${counts.unread} unread`}
+                className="rounded bg-[#DC2626] px-1.5 py-0.5 text-[10px] font-semibold text-white"
+              >
+                {counts.unread}
+              </span>
+            ) : counts.open > 0 ? (
               <span className="rounded bg-[#0F5E4D] px-1.5 py-0.5 text-[10px] font-semibold text-white">
                 {counts.open}
               </span>
-            )}
+            ) : null}
           </button>
         </div>
 
@@ -1112,6 +1155,7 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
               {(
                 [
                   { id: 'all', label: `All (${counts.all})` },
+                  { id: 'unread', label: `Unread (${counts.unread ?? 0})` },
                   { id: 'open', label: `Open (${counts.open})` },
                   { id: 'in_progress', label: `In Progress (${counts.in_progress})` },
                   { id: 'solved', label: `Solved (${counts.solved})` },
@@ -1183,6 +1227,22 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
                         <span className="font-mono font-semibold text-[#0F5E4D]">
                           {ticket.ticketCode}
                         </span>
+                        {ticket.unread && (
+                          <span className="inline-flex items-center gap-1 rounded bg-[#FEF2F2] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#B91C1C]">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" />
+                            Unread
+                          </span>
+                        )}
+                        {ticket.unread && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleMarkTicketRead(ticket)}
+                            className="rounded border border-[#DCE1E8] bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-[#0F5E4D] hover:bg-[#F0FDF9] disabled:opacity-50"
+                          >
+                            Mark read
+                          </button>
+                        )}
                         <span className="rounded border border-[#DCE1E8] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
                           {TYPE_LABELS[ticket.type] || ticket.type}
                         </span>

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { ArrowRightLeft, Columns2, X } from 'lucide-react';
 import type { PaperQuestion, QuestionPaper, UILang } from '../types';
 import { executePaperCommand, resolvePaperLayout } from '../domain/paperLayout';
@@ -8,6 +9,7 @@ interface MoveQuestionSheetProps {
   uiLang: UILang;
   onClose: () => void;
   onApplyPaper: (next: QuestionPaper) => void;
+  onMoved?: (message: string) => void;
 }
 
 const LABELS = {
@@ -18,6 +20,7 @@ const LABELS = {
     current: 'Current',
     countSuffix: 'items',
     switchHint: 'Moving to a specific column switches this paper to Independent column mode.',
+    movedTo: 'Moved to',
     cancel: 'Cancel',
   },
   bn: {
@@ -27,6 +30,7 @@ const LABELS = {
     current: 'বর্তমান',
     countSuffix: 'টি আইটেম',
     switchHint: 'নির্দিষ্ট কলামে সরালে স্বতন্ত্র কলাম মোড চালু হবে।',
+    movedTo: 'সরানো হয়েছে:',
     cancel: 'বাতিল',
   },
   ar: {
@@ -36,6 +40,7 @@ const LABELS = {
     current: 'الحالي',
     countSuffix: 'عناصر',
     switchHint: 'النقل إلى عمود محدد يفعّل وضع الأعمدة المستقلة.',
+    movedTo: 'تم النقل إلى',
     cancel: 'إلغاء',
   },
 } as const;
@@ -46,7 +51,26 @@ export default function MoveQuestionSheet({
   uiLang,
   onClose,
   onApplyPaper,
+  onMoved,
 }: MoveQuestionSheetProps) {
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const firstBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!question) return;
+    prevFocusRef.current = document.activeElement as HTMLElement | null;
+    window.requestAnimationFrame(() => firstBtnRef.current?.focus?.());
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      prevFocusRef.current?.focus?.();
+      prevFocusRef.current = null;
+    };
+  }, [question, onClose]);
+
   if (!question) return null;
   const t = LABELS[uiLang] ?? LABELS.en;
   const layout = resolvePaperLayout(paper);
@@ -76,6 +100,7 @@ export default function MoveQuestionSheet({
     });
     if (moved.ok) {
       onApplyPaper(moved.paper);
+      onMoved?.(`${t.movedTo} ${colIndex === 0 ? t.col1 : t.col2}`);
       onClose();
     }
   };
@@ -117,6 +142,7 @@ export default function MoveQuestionSheet({
             return (
               <button
                 key={col.id}
+                ref={idx === 0 ? firstBtnRef : undefined}
                 type="button"
                 disabled={isCurrent}
                 onClick={() => handleMoveToCol(idx)}

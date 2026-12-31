@@ -1,5 +1,5 @@
 import { ReactNode, TouchEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlignJustify, ArrowDown, ArrowUp, Eye, EyeOff, Maximize2, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
+import { AlignJustify, ArrowDown, ArrowUp, Command, Eye, EyeOff, Maximize2, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
 import { PAPER_SIZES_MM, PaperSettings, QuestionPaper, UILang } from '../types';
 import { toLocalDigits } from '../utils/numbering';
 import ColumnControls from './ColumnControls';
@@ -57,6 +57,8 @@ interface ZoomablePaperFrameProps {
   /** Optional atomic paper updater for column layout controls (with Undo support) */
   onApplyPaper?: (next: QuestionPaper) => void;
   onNotify?: (msg: string) => void;
+  /** Optional quick command menu launcher */
+  onOpenCommands?: () => void;
 }
 
 export default function ZoomablePaperFrame({
@@ -73,6 +75,7 @@ export default function ZoomablePaperFrame({
   onUpdateSettings,
   onApplyPaper,
   onNotify,
+  onOpenCommands,
 }: ZoomablePaperFrameProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -315,6 +318,24 @@ export default function ZoomablePaperFrame({
               onApplyPaper={onApplyPaper}
               onNotify={onNotify}
             />
+          )}
+          {onOpenCommands && (
+            <button
+              type="button"
+              onClick={onOpenCommands}
+              title={
+                uiLang === 'bn'
+                  ? 'কুইক কমান্ড (Ctrl+K)'
+                  : uiLang === 'ar'
+                  ? 'أوامر سريعة (Ctrl+K)'
+                  : 'Quick commands (Ctrl+K)'
+              }
+              aria-label="Quick commands"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-2 text-xs font-medium text-[#374151] transition hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+            >
+              <Command className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline text-[11px] text-[#64748B]">⌘K</span>
+            </button>
           )}
           {onUpdateSettings && (
             <div className="relative">

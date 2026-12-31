@@ -1,0 +1,2104 @@
+# **Question Maker — Implementation audit**
+
+I've rechecked your repository against the comprehensive product specification and implementation roadmap from our previous discussion.
+
+## **Overall verdict**
+
+**A significant part of the technical foundation has been implemented, but everything is not finished yet.**
+
+Your latest `main` branch is:
+
+- **Repository:** [rihan74426/question-maker](https://github.com/rihan74426/question-maker?utm_source=chatgpt.com)
+- **Latest commit:** [`fd5783c`](https://github.com/rihan74426/question-maker/commit/fd5783c0b87336403a9f53fe775a18530aa79b7d?utm_source=chatgpt.com)
+- **Commit:** `feat: add quick command menu, ticket summary endpoints, and layout controls`
+- **Progress since previous audit:** 1 commit, 25 changed files.
+
+[View the complete code changes since my previous audit](https://github.com/rihan74426/question-maker/compare/52a6d7535c2eb4dbad8813f79f030ce195439ab2...fd5783c0b87336403a9f53fe775a18530aa79b7d?utm_source=chatgpt.com)
+
+The good news: you didn't merely add decorative buttons. There is now a proper underlying layout engine, schema migration system, storage recovery mechanism, command registry and support-ticket summary API.
+
+The bad news: several of these systems have been built **without being fully connected to the user-facing application**. Engineers' favourite magic trick: building the engine and forgetting to connect the steering wheel.
+
+## **1. Feature-by-feature implementation status**
+
+## **Product implementation scorecard**
+
+Based on current source-code inspection, not estimated development hours or live production testing.
+
+Core layout engine
+
+85%
+
+Substantially implemented
+
+Column editing interface
+
+45%
+
+Partially integrated
+
+Mobile movement controls
+
+30%
+
+Incomplete
+
+Data migration and preservation
+
+80%
+
+Substantially implemented
+
+Autosave and recovery
+
+75%
+
+Improved
+
+Support notifications
+
+35%
+
+Backend partial
+
+Contextual AI
+
+40%
+
+Foundation implemented
+
+Quick commands
+
+80%
+
+Implemented in editor
+
+Smart defaults
+
+30%
+
+Foundation only
+
+Reusable question blocks
+
+55%
+
+Partially implemented
+
+Multilingual support
+
+75%
+
+Existing, needs QA
+
+Simplified settings
+
+20%
+
+Not completed
+
+Printing and export
+
+65%
+
+Improved, unverified
+
+Role-specific home screens
+
+5%
+
+Not implemented
+
+Regression testing
+
+70%
+
+Expanded, execution unverified
+
+These percentages are my **approximate implementation-completeness assessments**, not measured test coverage. I would estimate roughly **50–60% of the requested product scope** is implemented or structurally prepared. Production readiness is lower because the critical integrations have not been fully verified.
+
+| Requested feature                   | Status      | Assessment                                 |
+| ----------------------------------- | ----------- | ------------------------------------------ |
+| Movable paper columns               | Partial     | Engine exists, limited UI                  |
+| Resizable columns                   | Partial     | Presets and slider exist                   |
+| Independent column flow             | Partial     | Engine and preview logic exist             |
+| Cross-column question movement      | Partial     | Engine exists; editor wiring incomplete    |
+| Mobile move controls                | Incomplete  | Component exists but not connected         |
+| Settings notification badge         | Missing     | No badge on main settings button           |
+| Unread ticket counts                | Partial     | Backend summary exists                     |
+| Unresolved ticket counts            | Partial     | Backend summary exists                     |
+| Role-aware notifications            | Missing     | Single-admin architecture remains          |
+| Smart defaults                      | Partial     | Logic exists, integration absent           |
+| Reusable question blocks            | Partial     | Built-in templates exist                   |
+| Contextual AI                       | Partial     | Context builder exists, not connected      |
+| Quick commands                      | Implemented | Ctrl/Cmd+K and command menu                |
+| Bengali support                     | Existing    | Needs regression QA                        |
+| Arabic and RTL support              | Existing    | Needs regression QA                        |
+| Simplified settings                 | Incomplete  | Existing tab-heavy modal remains           |
+| Autosave                            | Improved    | Generation-aware storage added             |
+| Printing                            | Improved    | Physical output not verified               |
+| Role-specific home screens          | Missing     | Existing workspace navigation remains      |
+| Existing paper preservation         | Improved    | Migration and restore infrastructure added |
+| Product specification in repository | Added       | Stored under public assets                 |
+
+## **2. Complete movable and resizable columns**
+
+Partially completed
+
+This is the area with the biggest difference between backend progress and actual usability.
+
+### **What has been implemented**
+
+`src/domain/paperLayout.ts` — 793 lines of new layout logic.
+
+It introduces:
+
+- `column.move`
+- `column.resize`
+- `column.duplicate`
+- `column.merge`
+- `question.move`
+- `layout.changeMode`
+- `layout.toggleRule`
+- `layout.reset`
+- Column ownership validation.
+- Relative width weights.
+- Layout diagnostics.
+- Question ID synchronization.
+- Revision checking.
+
+`src/types.ts` now includes:
+
+```typescript
+export interface ColumnSpec {
+  id: ColumnId;
+  widthWeight: number;
+  questionIds: QuestionId[];
+}
+
+export interface LayoutRegion {
+  id: RegionId;
+  mode: 'continuous' | 'independent';
+  scope: ColumnScope;
+  gapMm: number;
+  rule: boolean;
+  columns: ColumnSpec[];
+  continuousQuestionIds?: QuestionId[];
+}
+```
+
+This is the correct architectural direction.
+
+### **What currently works at the code level**
+
+| Operation                        | Engine              | User interface         |
+| -------------------------------- | ------------------- | ---------------------- |
+| Change 50:50 to 60:40            | Implemented         | Implemented            |
+| Change 50:50 to 40:60            | Implemented         | Implemented            |
+| Adjust column gap                | Implemented         | Implemented            |
+| Swap two columns                 | Implemented         | Implemented            |
+| Continuous to independent flow   | Implemented         | Implemented            |
+| Duplicate column                 | Implemented         | Not exposed            |
+| Merge columns                    | Implemented         | Not exposed            |
+| Move column across regions       | Restricted          | Not exposed            |
+| Move question to specific column | Implemented         | Not properly connected |
+| Move multiple questions together | Engine supports IDs | Not exposed            |
+| Reset layout                     | Implemented         | Implemented            |
+
+### **What the current interface provides**
+
+**Column layout**
+
+Column widths
+
+50 : 50
+
+60 : 40
+
+40 : 60
+
+Column 1: 60%Column 2: 40%
+
+Swap columns
+
+Content flow
+
+Continuous
+
+Automatic flow
+
+Independent
+
+Control each column
+
+Reconstruction of the implemented control concepts from ColumnControls.tsx, not a live screenshot.
+
+### **The remaining problems**
+
+**1. Column controls only operate on the first layout region.**
+
+```typescript
+const region = layout.regions[0];
+```
+
+This appears in `ColumnControls.tsx`.
+
+Consequently, the engine supports regions, but the UI does not provide complete multi-region editing.
+
+**2. Only two columns are supported per region.**
+
+That is a reasonable initial constraint for examination papers, but it does not satisfy unrestricted column creation.
+
+**3. There is no direct column-edge dragging.**
+
+The current resize mechanism uses a slider and presets. You cannot yet grab the physical boundary on the paper and resize it directly.
+
+**4. Column duplication and merging are not accessible from the main interface.**
+
+The commands exist in the engine but are not exposed in `ColumnControls.tsx`.
+
+**5. Independent column ownership is not connected consistently to question dragging.**
+
+The preview still exposes:
+
+```typescript
+onInlineReorderQuestion(fromId, toId, position)
+```
+
+That is a question-order callback, not a destination-column callback.
+
+**6. GuidedWorkspace does not pass&#x20;**`onApplyPaper`**&#x20;to ZoomablePaperFrame.**
+
+The new column controls are conditionally rendered only when that callback exists. The advanced paper editor passes it; the guided workspace does not.
+
+This means the same feature is not available consistently across both editing experiences.
+
+### **My verdict**
+
+**The column engine is substantially ahead of the column interface.**
+
+Do not rewrite the engine. Complete its integration first.
+
+## **3. Cross-column question movement**
+
+Engine ready, integration incomplete
+
+The new layout engine supports this operation:
+
+```typescript
+{
+  type: 'question.move',
+  questionIds: ['q1'],
+  regionId: 'region_main',
+  columnId: 'col_2'
+}
+```
+
+It also supports moving multiple question IDs and specifying positions through `beforeId` and `afterId`.
+
+That is exactly the kind of foundation the editor needs.
+
+However, the actual preview still uses the older reorder callback, and the existing empty-column drop logic is based on sequential placement.
+
+### **What needs to change**
+
+The editor should pass a dedicated command handler:
+
+```typescript
+<PaperPreview
+  onMoveQuestion={(questionId, destination) =>
+    executePaperCommand(activePaper, {
+      type: 'question.move',
+      questionIds: [questionId],
+      regionId: destination.regionId,
+      columnId: destination.columnId,
+      beforeId: destination.beforeId,
+    })
+  }
+/>
+```
+
+Use the existing undo-enabled update pathway after successful execution.
+
+### **Desired behavior**
+
+BeforeMove Question 2
+
+AfterOther questions stay in place
+
+The important acceptance criterion is not merely moving the question visually. Its ownership must remain correct after:
+
+- Refresh.
+- Autosave.
+- Undo and redo.
+- JSON backup and restoration.
+- Printing.
+- Exporting.
+- Switching devices after manually transferring a backup.
+
+**Remaining implementation files:**
+
+- `src/components/PaperPreview.tsx`
+- `src/components/PaperEditorWorkspace.tsx`
+- `src/components/GuidedWorkspace.tsx`
+- `src/components/MoveQuestionSheet.tsx`
+- `src/domain/paperEngine.ts`
+- `src/utils/paginatePaper.ts`
+
+## **4. Mobile question and column movement**
+
+Not fully connected
+
+### **Existing work**
+
+A dedicated component has been created:
+
+`src/components/MoveQuestionSheet.tsx` — 149 lines.
+
+It contains:
+
+- Column destination selection.
+- Independent-mode conversion.
+- Localized labels.
+- A mobile-style bottom sheet.
+- Destination ownership through the new layout engine.
+
+The internal implementation is sensible.
+
+### **The integration problem**
+
+`PaperEditorWorkspace.tsx` still renders the existing `MobileQuestionSheet` with:
+
+```typescript
+<MobileQuestionSheet
+  onChange={...}
+  onDuplicate={...}
+  onDelete={...}
+  onOpenAI={...}
+/>
+```
+
+There is no connected `MoveQuestionSheet` in that editor path.
+
+The new movement component exists, but the teacher cannot reliably reach it through the current mobile question sheet.
+
+### **Recommended mobile experience**
+
+Question 4
+
+What is photosynthesis?
+
+Edit question
+
+Duplicate
+
+Move question
+
+Improve with AI
+
+Move question to
+
+Choose a destination
+
+Column 1
+
+Current
+
+Column 2
+
+New page
+
+No dragging required.
+
+Proposed final mobile interaction using the existing component as a foundation.
+
+### **Remaining acceptance criteria**
+
+- Move a question with three taps or fewer after opening its actions.
+- Move to an empty column.
+- Move before or after another question.
+- Move a section with its children as a group.
+- Support keyboard navigation.
+- Restore focus after closing the sheet.
+- Announce successful movement to screen readers.
+- Support 360px mobile screens.
+- Never require drag-and-drop.
+
+## **5. Settings notification badges and support tickets**
+
+Backend partially implemented, frontend incomplete
+
+### **What is now implemented**
+
+`server.ts` contains:
+
+```typescript
+app.get('/api/admin/tickets/summary', requireAdmin, ...)
+```
+
+The endpoint calculates:
+
+- Unread.
+- Unresolved.
+- Open.
+- In progress.
+- Solved.
+
+There is also unread watermark logic and a mark-as-read operation.
+
+`src/support/client.ts` provides:
+
+```typescript
+fetchAdminTicketSummary(...)
+markTicketRead(...)
+```
+
+This is meaningful progress. The application can now obtain the information needed for a notification badge.
+
+### **What is still missing**
+
+The main settings button in `src/App.tsx` does not display the notification count.
+
+`SettingsModal.tsx` does not display a notification badge on its Admin tab either.
+
+The current admin console shows an existing **open-ticket count** inside the console:
+
+```typescript
+{counts.open > 0 && (
+  <span>{counts.open}</span>
+)}
+```
+
+But **open is not the same as unread**.
+
+For example:
+
+| Ticket | Status      | Read? | Unread count | Unresolved count |
+| ------ | ----------- | ----- | ------------ | ---------------- |
+| A      | Open        | No    | 1            | 1                |
+| B      | In progress | Yes   | 0            | 1                |
+| C      | Solved      | Yes   | 0            | 0                |
+| D      | Solved      | No    | 1            | 0                |
+
+Correct summary:
+
+- **Unread: 2**
+- **Unresolved: 2**
+- **Open: 1**
+
+The settings badge should represent unread activity, while the admin console should separately display unresolved workload.
+
+### **Proposed interface**
+
+## **Settings**
+
+**Institution**
+
+Name, logo and paper defaults
+
+**Language and appearance**
+
+বাংলা · English · العربية
+
+**Backup and storage**
+
+Manage local paper data
+
+**Administration**
+
+2 unread · 5 unresolved
+
+2
+
+### **More serious blocker: ticket persistence**
+
+Your README explicitly documents that support tickets and admin settings use:
+
+```plaintext
+.data/admin-store.json
+```
+
+The repository also contains `docs/support-migration.md`.
+
+The server still contains:
+
+```typescript
+const adminSessions = new Map<string, number>();
+```
+
+and the health response reports MongoDB as:
+
+```typescript
+'mongodb-ready'
+```
+
+when an environment variable is configured. That does **not** establish that MongoDB is actually being used to store tickets.
+
+The package dependencies I inspected also do not include a MongoDB driver.
+
+Therefore:
+
+- Tickets may not survive serverless instance replacement.
+- Sessions may disappear between instances.
+- Notification counts may be inconsistent.
+- Multiple administrators are not supported as distinct identities.
+- Read receipts are not independently tracked per administrator.
+
+**Do not treat notification badges as production-ready until ticket persistence is moved to durable storage.**
+
+### **Role-aware design still required**
+
+| Role                  | Badge visibility                             | Can mark tickets read? |
+| --------------------- | -------------------------------------------- | ---------------------- |
+| Anonymous teacher     | No                                           | No                     |
+| Regular teacher       | Own support updates only, if identity exists | Own messages           |
+| Institution admin     | Assigned/institution tickets                 | Yes                    |
+| Support administrator | Assigned support tickets                     | Yes                    |
+| Super admin           | All permitted tickets                        | Yes                    |
+
+The current application has an admin-passcode model, not this full role system.
+
+### **Recommended files**
+
+```plaintext
+server.ts
+src/support/client.ts
+src/components/AdminConsoleTab.tsx
+src/components/SettingsModal.tsx
+src/App.tsx
+
+Proposed:
+src/support/repository.ts
+src/support/mongoRepository.ts
+src/support/useTicketSummary.ts
+src/components/NotificationBadge.tsx
+src/auth/permissions.ts
+```
+
+Keep the existing API routes. Replace their storage implementation behind a repository abstraction instead of rewriting the entire support system.
+
+## **6. Autosave and existing paper preservation**
+
+Significantly improved
+
+This is one of the strongest parts of the latest update.
+
+### **New storage mechanisms**
+
+`src/utils/idb.ts` now contains:
+
+```typescript
+export interface StorageEnvelope<T> {
+  __envelope: true;
+  version: number;
+  generation: number;
+  committedAt: string;
+  data: T;
+}
+```
+
+It also introduces:
+
+- Storage generation numbers.
+- Commit timestamps.
+- `createEnvelope()`.
+- `unwrapEnvelope()`.
+- `pickNewestDataset()`.
+- Per-key write queues.
+- Atomic IndexedDB batch migration.
+- LocalStorage recovery.
+- Stale IndexedDB self-healing.
+
+The previous implementation could prefer older IndexedDB data even when LocalStorage contained a newer successful fallback save.
+
+The new implementation explicitly compares generations and timestamps.
+
+### **Previous architecture versus current architecture**
+
+**Previous storage behavior**
+
+**New storage behavior**
+
+### **JSON import preservation has also improved**
+
+`src/export/html.ts` now distinguishes:
+
+```typescript
+mode?: 'copy' | 'restore';
+```
+
+- **Copy:** Generates fresh IDs.
+- **Restore:** Preserves original identities.
+
+The parser now includes newer fields such as:
+
+- `schemaVersion`
+- `revisionId`
+- `blueprint`
+- `headerAligns`
+- `layout`
+
+This addresses an important concern from my previous audit.
+
+### **Schema migration**
+
+`src/domain/paperMigration.ts` introduces:
+
+```typescript
+export const LEGACY_SCHEMA_VERSION = 2;
+export const LAYOUT_SCHEMA_VERSION = 3;
+export const MAX_SUPPORTED_SCHEMA_VERSION = 3;
+```
+
+Legacy papers receive a continuous layout derived from their existing settings, without immediately forcing independent ownership.
+
+This is the correct non-destructive migration strategy.
+
+### **Remaining risks**
+
+1. **I have not executed the full migration test suite against real existing user papers.**
+2. Storage is still browser-local, not cross-device synchronization.
+3. Per-key write queues are not automatically a complete multi-tab concurrency solution.
+4. Active-paper save status still needs to be distinguished carefully from bank/template persistence.
+5. A browser clearing site data can still delete locally stored papers.
+6. There is no automatic server-side version history.
+
+### **Recommended teacher-facing save indicator**
+
+**All changes saved**
+
+Saved on this device at 4:27 PM
+
+**Saving changes…**
+
+Keep editing normally
+
+**Couldn't save changes**
+
+Your current work is still open. Export a backup before closing.
+
+RetryBackup
+
+The status must describe actual durable local persistence, not merely successful React state updates.
+
+## **7. Contextual AI**
+
+Infrastructure added, integration incomplete
+
+### **What has been added**
+
+`src/ai/context.ts` — 173 lines.
+
+It defines:
+
+```typescript
+export type AIScope =
+  | 'paper'
+  | 'region'
+  | 'question';
+```
+
+The new `AIContext` includes:
+
+- Paper ID.
+- Base revision.
+- Scope.
+- Target IDs.
+- Subject.
+- Class.
+- Topic.
+- Language.
+- Paper purpose.
+- Prompt.
+- Selected question content.
+- Request ID.
+
+It also implements:
+
+```typescript
+buildAIContext(...)
+classifyAIError(...)
+```
+
+This is substantially better than sending an isolated prompt without knowing which paper, question or revision it belongs to.
+
+### **Remaining issue**
+
+I did not find `buildAIContext()` being called from the inspected editor, guided workspace or AI client integration paths.
+
+The context builder appears to be tested as an independent module, but not yet used as the shared source of real editor AI requests.
+
+In other words, the application knows how to construct good context. It still needs to actually send it.
+
+### **What contextual AI should become**
+
+**AI actions for Question 3**
+
+Arabic · Class 7 · 5 marks
+
+**Rewrite this question**
+
+Keep the same marks and format
+
+**Make it easier**
+
+Use simpler language
+
+**Make it harder**
+
+Increase difficulty without changing marks
+
+**Translate**
+
+Preserve meaning and numbering
+
+**Check quality**
+
+Identify mistakes and ambiguity
+
+### **Critical acceptance rules**
+
+- AI must not silently overwrite an edited question.
+- A response must be checked against the base revision.
+- Marks and question type must be validated.
+- Arabic and Bengali output must be checked.
+- The user must be able to preview and reject changes.
+- Provider failure must not disable manual editing.
+- Cancellation must stop pending application.
+- A failed request must produce a meaningful error.
+
+The existing AI transaction and conflict system should be reused, not replaced.
+
+### **Is AI completely fixed now?**
+
+**Cannot be confirmed from source inspection alone.**
+
+The new commit adds contextual infrastructure, but a live provider request, deployed API route, configured credentials and generated result still need testing.
+
+I would not mark AI reliability as completed based on the existence of `context.ts`.
+
+## **8. Quick commands**
+
+Implemented in advanced editor
+
+This feature has received proper integration.
+
+### **Existing files**
+
+- `src/commands/registry.ts` — 135 lines.
+- `src/components/QuickCommandMenu.tsx` — 130 lines.
+- `src/components/PaperEditorWorkspace.tsx`.
+
+The editor now listens for:
+
+```typescript
+if (
+  (e.metaKey || e.ctrlKey) &&
+  e.key.toLowerCase() === 'k'
+) {
+  e.preventDefault();
+  setCommandMenuOpen(prev => !prev);
+}
+```
+
+The command registry supports actions including:
+
+- Add MCQ.
+- Add short question.
+- Add creative question.
+- Add section.
+- Switch to one column.
+- Switch to two columns.
+- Change spacing.
+- Undo and redo.
+- Print.
+- Export.
+
+It also contains Bengali, English and Arabic labels.
+
+### **Recommended further improvements**
+
+Type a command…
+
+Ctrl K
+
+Recent commands
+
+Two columns
+
+Layout
+
+Add MCQ question
+
+Insert
+
+Suggested next commands
+
+Move selected question to column 2
+
+Save section to question bank
+
+Print student paper
+
+Remaining work:
+
+- Make the command palette accessible in guided mode.
+- Add a visible search/command button for mobile.
+- Add contextual movement commands.
+- Include Arabic search keywords, not only Arabic labels.
+- Add focus restoration and keyboard accessibility testing.
+- Avoid shortcut conflicts while typing.
+
+## **9. Smart defaults**
+
+Foundation implemented, not connected
+
+### **New file**
+
+`src/domain/defaults.ts` — 131 lines.
+
+It includes:
+
+```typescript
+loadUserDefaults()
+saveUserDefaults()
+resolveDefaultsForContext()
+recordContextDefaults()
+```
+
+The implementation supports context-specific preferences based on class and subject.
+
+For example:
+
+```plaintext
+Class 8 + Science
+Class 7 + Arabic
+Class 10 + Mathematics
+```
+
+This is more useful than a single global default.
+
+### **Current blocker**
+
+I found the default-management functions defined in `defaults.ts`, but not imported into `App.tsx` or the two main workspaces.
+
+Consequently, the new default system is not yet connected to normal paper creation.
+
+### **Desired behavior**
+
+**Remember my preferred paper setup**
+
+
+
+A4 portrait
+
+
+
+Two independent columns
+
+
+
+Bengali numbering
+
+
+
+My preferred spacing
+
+Apply these preferences next time I create a Class 8 Science paper.
+
+### **Remaining implementation**
+
+1. Load user defaults in `App.tsx`.
+2. Resolve defaults when creating a fresh paper.
+3. Add an explicit “Remember this setup” action.
+4. Never overwrite an existing paper's custom settings.
+5. Test precedence between global, class and subject defaults.
+
+**Do not automatically learn from every edit without user consent.** A one-time unusual exam layout should not become the teacher's permanent preference.
+
+## **10. Reusable question blocks**
+
+Existing question templates, missing custom blocks
+
+### **What already exists**
+
+- `src/data/questionTemplates.ts`
+- `src/components/QuestionTemplatePicker.tsx`
+- Question bank.
+- Built-in question types.
+- Pattern templates.
+
+The template file contains 537 lines and supports predefined structures for various examination styles.
+
+That means you already have a good question creation system.
+
+### **What is not implemented**
+
+The requested reusable blocks go further than built-in templates.
+
+A teacher should be able to create:
+
+```plaintext
+ক-বিভাগ: বহুনির্বাচনি প্রশ্ন
+খ-বিভাগ: সংক্ষিপ্ত প্রশ্ন
+গ-বিভাগ: সৃজনশীল প্রশ্ন
+```
+
+Then save that entire section for later.
+
+Currently, I did not find a dedicated user-created compound-block persistence model or block management interface.
+
+### **Recommended model**
+
+```typescript
+export interface ReusableBlock {
+  id: string;
+  title: string;
+  description?: string;
+  language: PaperLang;
+  subject?: string;
+  className?: string;
+  questions: PaperQuestion[];
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+Store it alongside the existing question bank, using the same persistence architecture.
+
+### **Desired workflow**
+
+**ক-বিভাগ**
+
+বহুনির্বাচনি প্রশ্ন · ১০টি · ১০ নম্বর
+
+1\. প্রশ্ন...
+
+2\. প্রশ্ন...
+
+3\. প্রশ্ন...
+
+\+ আরও ৭টি
+
+**Save as reusable block**
+
+MCQ Section · Class 8 Science
+
+**My saved blocks**
+
+Insert into any future paper
+
+Every insertion must deep-clone questions and generate new IDs so that editing one paper never changes another.
+
+## **11. Bengali and Arabic support**
+
+
+
+Existing foundation
+
+Full QA pending
+
+
+
+### **Already supported**
+
+`src/types.ts`:
+
+```typescript
+export type UILang = 'bn' | 'en' | 'ar';
+export type PaperLang = 'bn' | 'en' | 'ar';
+```
+
+Existing functionality includes:
+
+- Bengali interface.
+- English interface.
+- Arabic interface.
+- RTL rendering.
+- Per-question language.
+- Bengali and Arabic numbering.
+- Local digits.
+- Language-specific fonts.
+- Arabic harakat support.
+- Mixed-language questions.
+- KaTeX mathematics.
+
+The new column controls and movement sheet also contain localized labels.
+
+### **Remaining concerns**
+
+#### **A. Mixed-language paper behavior**
+
+A Bengali paper may contain Arabic Qur'an text:
+
+১। নিচের আয়াতটি শুদ্ধভাবে লিখ।
+
+# **بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ**
+
+অর্থ লিখ। (৫)
+
+The Arabic text must remain RTL while the Bengali numbering and instructions remain LTR.
+
+#### **B. New controls must follow the correct language**
+
+The paper language and interface language are different settings.
+
+For example:
+
+- Interface: Bengali.
+- Paper: Arabic.
+- Question: English.
+
+Column controls, commands and settings should use the interface language. Paper content should use its own effective language.
+
+#### **C. Printing and Word export**
+
+The Word exporter still contains traditional two-column configuration based on:
+
+```typescript
+paper.settings.columns === 2
+```
+
+and a fixed column spacing of approximately 7mm in inspected sections.
+
+I did not find equivalent independent ownership and custom width handling there.
+
+So the preview may eventually look correct while the exported Word document does not.
+
+That is not an acceptable final result.
+
+### **Required multilingual regression tests**
+
+| Scenario                    | Required result                    |
+| --------------------------- | ---------------------------------- |
+| Bengali-only paper          | Correct text and digits            |
+| Arabic-only paper           | Correct RTL and harakat            |
+| English-only paper          | Correct numbering                  |
+| Bengali with Arabic passage | Independent text directions        |
+| Arabic with English formula | Formula stays LTR                  |
+| Bengali UI, Arabic paper    | Correct interface/paper separation |
+| Arabic UI command search    | Searchable Arabic commands         |
+| Print Bengali paper         | No clipped glyphs                  |
+| Print Arabic paper          | No reversed punctuation            |
+| Word export                 | Preserved reading order            |
+
+## **12. Simplified settings**
+
+Not completed
+
+This is still one of the weakest areas relative to your original requirement.
+
+### **Current settings architecture**
+
+`src/components/SettingsModal.tsx` still defines:
+
+```typescript
+'ai' | 'school' | 'fonts' | 'lang' | 'admin'
+```
+
+It also defaults to:
+
+```typescript
+initialTab = 'ai'
+```
+
+The existing modal contains AI configuration, institution settings, fonts, language and admin tools.
+
+That means a normal teacher opening settings may encounter technical AI configuration before finding ordinary preferences.
+
+### **Recommended reorganization**
+
+| Main area         | Contents                                                        |
+| ----------------- | --------------------------------------------------------------- |
+| Institution       | Name, address, logo, default exam title                         |
+| Language          | Interface language, theme, accessibility                        |
+| Paper preferences | Default size, fonts, numbering                                  |
+| AI                | Simple enable/test status; advanced provider settings collapsed |
+| Backup            | Export, restore, storage health                                 |
+| Support           | Report a problem, ticket updates                                |
+| Administration    | Only visible to authorized administrators                       |
+
+Paper-specific controls such as margins, columns, orientation and spacing should remain directly accessible from the paper toolbar, not buried in global settings.
+
+### **Recommended design principle**
+
+**Settings should configure future behaviour. The paper toolbar should configure the current paper.**
+
+Do not duplicate the same controls across five different screens. That is how otherwise capable software turns into an archaeological excavation.
+
+## **13. Printing and exporting**
+
+Improved, not fully verified
+
+### **Existing strengths**
+
+- Physical page dimensions.
+- A4, A5, B5 and Legal.
+- Portrait and landscape.
+- Print CSS.
+- HTML export.
+- Word export.
+- JSON export.
+- Answer-key modes.
+- Exam blueprint.
+- Real pagination measurement.
+
+The latest changes modify:
+
+- `src/domain/documentModel.ts`
+- `src/export/html.ts`
+- `src/export/unifiedExport.ts`
+- `src/utils/paginatePaper.ts`
+
+The JSON preservation improvements are particularly important.
+
+### **Critical remaining issue: export parity**
+
+The paper editor now supports layout metadata that the traditional DOCX implementation does not appear to fully consume.
+
+| Capability            | Paper preview          | Word export             |
+| --------------------- | ---------------------- | ----------------------- |
+| One/two columns       | Existing               | Existing                |
+| Custom column width   | Partial implementation | Not confirmed           |
+| Independent ownership | Partial implementation | Not confirmed           |
+| Custom column gap     | Implemented in layout  | Fixed gap found         |
+| Mixed layout regions  | Incomplete             | Not confirmed           |
+| Physical page sizes   | Existing               | Existing                |
+| Bengali/Arabic        | Existing               | Existing, needs testing |
+
+### **Another potential pagination problem**
+
+In `PaperPreview.tsx`, the measurement width is calculated using the narrower of the two columns:
+
+```typescript
+Math.min(colFractions[0], colFractions[1])
+```
+
+For unequal columns such as 70:30, this may produce conservative or inaccurate height estimates for content belonging to the wider column.
+
+A wide column generally wraps text less than a narrow one. Measuring both lanes at the same narrow width can distort pagination.
+
+**Each independent column should be measured using its actual physical width.**
+
+### **Print release gate**
+
+Before calling printing complete, test:
+
+- A4 portrait.
+- A4 landscape.
+- A5.
+- B5.
+- One column.
+- Equal two columns.
+- Unequal two columns.
+- Independent flow.
+- Long Bengali text.
+- Arabic with harakat.
+- Mathematics.
+- Tables and drawings.
+- Answer-key exclusion from student papers.
+- Physical 100% print scale.
+
+The release checklist itself identifies physical print QA as outstanding. That is honest and should remain a release blocker.
+
+## **14. Role-specific home screens**
+
+Not implemented
+
+The application still has:
+
+```typescript
+export type ActiveRoute =
+  | 'landing'
+  | 'app'
+  | 'privacy'
+  | 'terms';
+```
+
+The main application maintains guided/full workspace modes and a separate admin console entry.
+
+I did not find a complete authenticated role-based home architecture.
+
+### **Recommended approach**
+
+Do not introduce compulsory teacher accounts merely to create dashboards.
+
+| User                | Home screen                                    |
+| ------------------- | ---------------------------------------------- |
+| Anonymous teacher   | Recent papers, new paper, templates            |
+| Returning teacher   | Continue last paper, recent papers             |
+| Institution teacher | Assigned work, recent papers, shared blocks    |
+| Institution admin   | Paper activity, templates, approvals           |
+| Support admin       | Unread tickets, unresolved tickets             |
+| Super admin         | System health, support, provider configuration |
+
+### **Suggested teacher home**
+
+# **Create your next question paper**
+
+আপনার পরবর্তী প্রশ্নপত্র তৈরি করুন
+
+New paper
+
+Start from blank
+
+**Templates**
+
+Use a saved format
+
+**Continue working**
+
+View all
+
+**Class 8 Science**
+
+Updated today
+
+**Arabic Half-Yearly**
+
+Updated yesterday
+
+**Class 5 English**
+
+Updated 3 days ago
+
+The home screen should get the teacher back into productive work, not become another dashboard demanding attention.
+
+## **15. Regression tests**
+
+
+
+Coverage expanded
+
+Execution unverified
+
+
+
+`tests/golden-check.ts` has grown to approximately 1,675 lines.
+
+The latest commit adds approximately 385 lines to this test file.
+
+### **Newly covered areas include**
+
+- Lossless JSON restore.
+- Fresh-ID copy mode.
+- Layout migration.
+- Layout invariants.
+- Independent columns.
+- Column resizing.
+- Column gap.
+- Cross-column movement.
+- Storage envelope comparison.
+- AI context building.
+- AI error classification.
+- Smart-default precedence.
+- Command filtering.
+- Semantic document exports.
+
+This is a substantial improvement.
+
+### **Important distinction**
+
+The repository's `docs/release-checklist.md` claims the relevant golden-test sections are passing.
+
+I verified that these tests and checklist entries exist in source. I have **not independently executed**:
+
+```bash
+npm run lint
+npm run build
+npm test
+```
+
+Therefore, I cannot honestly certify the latest commit as green from this audit alone.
+
+Also, the existing test command remains:
+
+```json
+"test": "tsx tests/golden-check.ts"
+```
+
+I did not find a configured Playwright or equivalent browser end-to-end testing setup in `package.json`.
+
+That leaves the actual interactions insufficiently protected.
+
+### **Recommended test architecture**
+
+```plaintext
+tests/
+├── unit/
+│   ├── paperLayout.test.ts
+│   ├── paperMigration.test.ts
+│   ├── paperEngine.test.ts
+│   ├── defaults.test.ts
+│   └── commands.test.ts
+├── storage/
+│   ├── autosave.test.ts
+│   └── recovery.test.ts
+├── ai/
+│   ├── context.test.ts
+│   └── transactions.test.ts
+├── support/
+│   ├── tickets.test.ts
+│   └── notifications.test.ts
+└── e2e/
+    ├── mobile-editor.spec.ts
+    ├── columns.spec.ts
+    ├── print.spec.ts
+    └── settings.spec.ts
+```
+
+Keep `golden-check.ts` initially. Gradually extract focused tests instead of replacing a working test suite all at once.
+
+### **Essential browser scenarios**
+
+| Test                                         | Priority |
+| -------------------------------------------- | -------- |
+| Open existing paper after migration          | P0       |
+| Edit, refresh and recover                    | P0       |
+| Move question into empty column              | P0       |
+| Undo cross-column movement                   | P0       |
+| Resize column and refresh                    | P0       |
+| Import old JSON backup                       | P0       |
+| Restore current JSON without losing metadata | P0       |
+| AI response after intervening edit           | P0       |
+| Settings badge authorization                 | P0       |
+| Mobile movement at 360px                     | P1       |
+| Arabic mixed-direction paper                 | P1       |
+| Student print without answers                | P0       |
+| Word/preview layout parity                   | P1       |
+
+# **16. Roadmap phase-by-phase completion**
+
+The previous specification divided the implementation into GitHub-ready phases. Here is where each one stands.
+
+PR-00
+
+80%
+
+**Baseline and test harness**
+
+Existing golden tests expanded
+
+PR-01A
+
+80%
+
+**Paper persistence and safe import**
+
+Storage and restore improved
+
+PR-01B
+
+65%
+
+**Canonical semantic document**
+
+Document/export changes added
+
+PR-02
+
+45%
+
+**AI reliability and contextual requests**
+
+Context infrastructure added
+
+PR-03A
+
+90%
+
+**Layout model and pure commands**
+
+Strong engine implementation
+
+PR-03B
+
+65%
+
+**Pagination and print**
+
+Independent pagination added; parity pending
+
+PR-04
+
+45%
+
+**Paper-first editor and settings**
+
+Controls added; integration incomplete
+
+PR-05
+
+35%
+
+**Support tickets and notifications**
+
+Summary API added; durability missing
+
+PR-06
+
+55%
+
+**Repeat-work productivity**
+
+Commands implemented; defaults not wired
+
+PR-07
+
+30%
+
+**Role home and multilingual QA**
+
+Existing multilingual foundation
+
+PR-08
+
+25%
+
+**Release verification**
+
+Checklist added; live QA outstanding
+
+These phase estimates represent approximate completion of the requested functionality, not the number of commits or verified production reliability.
+
+## **Phase status summary**
+
+| Phase  | Verdict            |
+| ------ | ------------------ |
+| PR-00  | Substantially done |
+| PR-01A | Substantially done |
+| PR-01B | Partially done     |
+| PR-02  | Partially done     |
+| PR-03A | Substantially done |
+| PR-03B | Partially done     |
+| PR-04  | Incomplete         |
+| PR-05  | Incomplete         |
+| PR-06  | Partially done     |
+| PR-07  | Incomplete         |
+| PR-08  | Not cleared        |
+
+# **17. Most important missing integrations**
+
+These are the exact problems I would put at the top of the next GitHub issue.
+
+## **P0 — Connect existing work before adding more infrastructure**
+
+| Problem                                              | Existing file              | Required action                                      |
+| ---------------------------------------------------- | -------------------------- | ---------------------------------------------------- |
+| Column controls unavailable in guided mode           | `GuidedWorkspace.tsx`      | Pass atomic paper update callback                    |
+| Mobile move sheet unused                             | `PaperEditorWorkspace.tsx` | Connect `MoveQuestionSheet`                          |
+| Question drag ignores explicit destination ownership | `PaperPreview.tsx`         | Route movement through layout commands               |
+| Contextual AI builder unused                         | `ai/context.ts`            | Integrate into actual AI requests                    |
+| Smart defaults unused                                | `domain/defaults.ts`       | Integrate with fresh paper creation                  |
+| Notification summary unused globally                 | `support/client.ts`        | Lift summary state into authorized application shell |
+| Unequal column measurement                           | `PaperPreview.tsx`         | Measure each column at actual width                  |
+| DOCX layout parity                                   | `export/docx.ts`           | Consume canonical layout model                       |
+
+## **P1 — Complete user-facing functionality**
+
+- Expose column duplication and merging.
+- Add direct paper-edge resizing.
+- Add destination-column selection.
+- Add section-level movement.
+- Add custom reusable blocks.
+- Add visible mobile command launcher.
+- Simplify settings.
+- Add support-ticket badges.
+- Add persistent support database.
+- Add role-specific navigation.
+
+## **P2 — Productivity and polish**
+
+- Recent command history.
+- Favorite templates.
+- Remember last paper setup.
+- Context-specific defaults.
+- Better keyboard navigation.
+- Selection-based contextual AI.
+- More compact mobile toolbar.
+- Role-specific home screens.
+- Searchable settings.
+
+# **18. Revised file-by-file implementation plan**
+
+The previous roadmap was designed before this new foundation was added. It should now be updated so that developers do not accidentally rebuild existing modules.
+
+## **Phase A — Integration completion**
+
+**Estimated: 3–5 working days**
+
+| File                                      | Work                                                 |
+| ----------------------------------------- | ---------------------------------------------------- |
+| `src/components/GuidedWorkspace.tsx`      | Connect `onApplyPaper`, undo and notifications       |
+| `src/components/PaperEditorWorkspace.tsx` | Connect movement sheet and contextual commands       |
+| `src/components/MobileQuestionSheet.tsx`  | Add Move action                                      |
+| `src/components/MoveQuestionSheet.tsx`    | Support destination position and accessible feedback |
+| `src/components/PaperPreview.tsx`         | Add explicit destination-aware movement callback     |
+| `src/components/ZoomablePaperFrame.tsx`   | Share controls consistently                          |
+| `src/domain/paperEngine.ts`               | Ensure every mutation synchronizes layout            |
+| `tests/golden-check.ts`                   | Add integration-adjacent layout regression cases     |
+
+**Acceptance criteria:**
+
+- Same paper controls in both workspace modes.
+- Cross-column movement works on desktop and mobile.
+- Empty columns accept questions.
+- Undo/redo restores ownership.
+- Refresh preserves layout.
+- No question duplication or disappearance.
+
+## **Phase B — Column interface completion**
+
+**Estimated: 3–5 working days**
+
+| File                                | Work                                         |
+| ----------------------------------- | -------------------------------------------- |
+| `src/components/ColumnControls.tsx` | Region selector, duplicate, merge, swap      |
+| `src/components/PaperPreview.tsx`   | Selected-column overlays and resize boundary |
+| `src/domain/paperLayout.ts`         | Validate minimum physical widths             |
+| `src/utils/layoutGeometry.ts`       | Shared physical dimension calculations       |
+| `src/utils/paginatePaper.ts`        | Width-specific lane pagination               |
+| `src/export/html.ts`                | Preserve final region structure              |
+| `src/export/docx.ts`                | Align supported layout behavior              |
+
+**Acceptance criteria:**
+
+- Adjustable unequal widths.
+- Independent overflow.
+- Correct reading order.
+- Keyboard alternative to resizing.
+- No off-page content.
+- Accurate A4/A5/B5 output.
+
+## **Phase C — AI integration**
+
+**Estimated: 2–4 working days**
+
+| File                                      | Work                                        |
+| ----------------------------------------- | ------------------------------------------- |
+| `src/ai/context.ts`                       | Extend context only where necessary         |
+| `src/ai/client.ts`                        | Accept contextual request contract          |
+| `src/components/QuestionAIActions.tsx`    | Use question-scoped context                 |
+| `src/components/AIPanel.tsx`              | Shared request state                        |
+| `src/components/PaperEditorWorkspace.tsx` | Selected question/region actions            |
+| `src/domain/paperEngine.ts`               | Atomic revision-safe application            |
+| `src/ai/contract.ts`                      | Validate output against requested structure |
+| `tests/golden-check.ts`                   | Conflict and validation cases               |
+
+**Acceptance criteria:**
+
+- Selected question only.
+- No unintended replacement.
+- Correct language and marks.
+- Cancellation.
+- Recoverable provider failures.
+- No manual editing interruption.
+
+## **Phase D — Notification and support reliability**
+
+**Estimated: 3–6 working days, depending on approved database**
+
+| File                                 | Work                                        |
+| ------------------------------------ | ------------------------------------------- |
+| `server.ts`                          | Replace file-store dependency for tickets   |
+| `src/support/client.ts`              | Summary refresh and read-state handling     |
+| `src/components/AdminConsoleTab.tsx` | Separate unread/unresolved                  |
+| `src/components/SettingsModal.tsx`   | Admin-tab badge                             |
+| `src/App.tsx`                        | Authorized settings badge                   |
+| `src/support/repository.ts`          | Storage interface                           |
+| `src/support/mongoRepository.ts`     | Durable implementation if MongoDB is chosen |
+| `src/auth/permissions.ts`            | Role and visibility checks                  |
+| `docs/support-migration.md`          | Migration and rollback procedure            |
+
+**Acceptance criteria:**
+
+- Tickets survive restart.
+- Unauthorized users receive no admin counts.
+- Read state updates correctly.
+- Unread and unresolved remain distinct.
+- No notification leakage between roles.
+- No silent ticket loss.
+
+## **Phase E — Defaults, blocks and commands**
+
+**Estimated: 3–5 working days**
+
+| File                                        | Work                             |
+| ------------------------------------------- | -------------------------------- |
+| `src/domain/defaults.ts`                    | Connect and validate preferences |
+| `src/App.tsx`                               | Apply defaults on new paper      |
+| `src/commands/registry.ts`                  | Add movement and block commands  |
+| `src/components/QuickCommandMenu.tsx`       | Mobile trigger and accessibility |
+| `src/components/BankModal.tsx`              | Custom block library             |
+| `src/components/QuestionTemplatePicker.tsx` | Insert saved blocks              |
+| `src/utils/idb.ts`                          | Add block dataset carefully      |
+| `src/utils/storage.ts`                      | Backup/restore blocks            |
+| `src/types.ts`                              | Reusable block model             |
+
+**Acceptance criteria:**
+
+- Remember setup only when explicitly enabled.
+- Reusable blocks survive refresh.
+- Fresh IDs on insertion.
+- Existing bank data unaffected.
+- Commands searchable in all supported languages.
+
+## **Phase F — Simplification and role homes**
+
+**Estimated: 3–5 working days**
+
+| File                                      | Work                                  |
+| ----------------------------------------- | ------------------------------------- |
+| `src/App.tsx`                             | Role-aware routing and home selection |
+| `src/components/LandingPage.tsx`          | Fast resume/new-paper actions         |
+| `src/components/SettingsModal.tsx`        | Reorganize settings                   |
+| `src/components/PaperEditorWorkspace.tsx` | Remove redundant controls             |
+| `src/components/GuidedWorkspace.tsx`      | Reduce competing workflows            |
+| `src/i18n/strings.ts`                     | Shared localized labels               |
+| `src/auth/permissions.ts`                 | Explicit role capabilities            |
+| `src/index.css`                           | Responsive and RTL consistency        |
+
+**Acceptance criteria:**
+
+- Anonymous creation still works.
+- Returning teachers resume quickly.
+- Admin-only information stays private.
+- Settings are discoverable.
+- No duplicate editing pathways with inconsistent results.
+
+## **Phase G — Release verification**
+
+**Estimated: 2–4 working days**
+
+| Area           | Required verification                       |
+| -------------- | ------------------------------------------- |
+| TypeScript     | `npm run typecheck`                         |
+| Lint           | `npm run lint`                              |
+| Build          | `npm run build`                             |
+| Existing tests | `npm test`                                  |
+| Mobile         | 360px and 390px                             |
+| Browser        | Chrome, Edge, mobile Safari where available |
+| Storage        | Refresh, failure and recovery               |
+| AI             | Approved staging smoke test                 |
+| Printing       | Physical page dimensions                    |
+| DOCX           | Microsoft Word rendering                    |
+| Support        | Durable persistence and authorization       |
+| Deployment     | Explicit approval only                      |
+
+# **19. Architecture decisions: keep, extend or avoid**
+
+| Current implementation           | Decision                       | Why                                          |
+| -------------------------------- | ------------------------------ | -------------------------------------------- |
+| `paperLayout.ts`                 | **Keep and extend**            | Good foundation                              |
+| `paperMigration.ts`              | **Keep**                       | Protects old papers                          |
+| `layoutGeometry.ts`              | **Reuse**                      | Shared physical calculations                 |
+| `ColumnControls.tsx`             | **Integrate**                  | Already implements essential controls        |
+| `MoveQuestionSheet.tsx`          | **Integrate**                  | No reason to rebuild                         |
+| `QuickCommandMenu.tsx`           | **Keep**                       | Useful productivity improvement              |
+| `commands/registry.ts`           | **Extend**                     | Central action registry                      |
+| `domain/defaults.ts`             | **Integrate**                  | Existing preference logic                    |
+| `ai/context.ts`                  | **Integrate**                  | Good contextual request foundation           |
+| `utils/idb.ts`                   | **Harden, don't rewrite**      | Major recovery improvement                   |
+| `questionTemplates.ts`           | **Extend**                     | Preserve built-in templates                  |
+| `QuestionTemplatePicker.tsx`     | **Extend**                     | Reuse for saved blocks                       |
+| `SettingsModal.tsx`              | **Simplify**                   | Current structure remains cluttered          |
+| `AdminConsoleTab.tsx`            | **Improve**                    | Existing support functionality               |
+| File-based admin store           | **Replace behind abstraction** | Serverless persistence risk                  |
+| Existing print pipeline          | **Align**                      | Avoid competing renderers                    |
+| Guided and full modes            | **Unify behavior**             | Prevent feature divergence                   |
+| New rich-text editor             | **Do not add yet**             | Existing question model is adequate          |
+| Arbitrary canvas layout          | **Avoid**                      | Risks print and mobile reliability           |
+| Large state-management framework | **Not necessary yet**          | Solve integration before adding dependencies |
+
+The project already contains enough architecture to complete most of the requested product. Adding another five libraries now would mainly provide new opportunities for bugs to socialize.
+
+# **20. Updated data-model assessment**
+
+The previously proposed data model has largely been implemented.
+
+## **Already present**
+
+```typescript
+export interface PaperLayout {
+  version: 1;
+  regions: LayoutRegion[];
+}
+```
+
+```typescript
+export interface LayoutRegion {
+  id: RegionId;
+  mode: 'continuous' | 'independent';
+  scope: ColumnScope;
+  gapMm: number;
+  rule: boolean;
+  columns: ColumnSpec[];
+  continuousQuestionIds?: QuestionId[];
+}
+```
+
+```typescript
+export interface ColumnSpec {
+  id: ColumnId;
+  widthWeight: number;
+  questionIds: QuestionId[];
+}
+```
+
+```typescript
+export interface LayoutDiagnostic {
+  code:
+    | 'oversize'
+    | 'orphan'
+    | 'invalid-width'
+    | 'missing-font'
+    | 'invalid-owner';
+  questionId?: QuestionId;
+  regionId?: RegionId;
+  message?: string;
+}
+```
+
+**Do not create a second&#x20;**`PaperLayoutV3`**&#x20;model now.**
+
+The existing model already covers the main requirements.
+
+### **What I would still add**
+
+#### **1. Reusable blocks**
+
+```typescript
+export interface ReusableBlock {
+  id: string;
+  title: string;
+  description?: string;
+  language: PaperLang;
+  questions: PaperQuestion[];
+  tags?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+#### **2. User-specific ticket read state**
+
+```typescript
+export interface TicketReadState {
+  ticketId: string;
+  userId: string;
+  readThroughSeq: number;
+  updatedAt: string;
+}
+```
+
+This is needed only when the application introduces distinct authenticated administrators.
+
+#### **3. Explicit role permissions**
+
+```typescript
+export type AppRole =
+  | 'teacher'
+  | 'institution_admin'
+  | 'support_admin'
+  | 'super_admin';
+```
+
+Do not attach roles to an anonymous local teacher without a real identity system.
+
+#### **4. Optional block storage dataset**
+
+The IndexedDB document store currently handles:
+
+```typescript
+type DocStoreKey =
+  | 'papers'
+  | 'bank'
+  | 'customPatterns';
+```
+
+When reusable blocks are approved, extend it carefully:
+
+```typescript
+type DocStoreKey =
+  | 'papers'
+  | 'bank'
+  | 'customPatterns'
+  | 'reusableBlocks';
+```
+
+The migration must preserve existing generations and datasets.
+
+# **21. Remaining blockers before production**
+
+## **Blocker 1 — Feature wiring**
+
+New modules exist without all corresponding application integrations.
+
+**Impact:** Teachers cannot access the intended functionality.
+
+**Fix:** Connect existing components and domain functions before creating new ones.
+
+## **Blocker 2 — Support-ticket durability**
+
+The application still uses a file-based admin store and process-local sessions.
+
+**Impact:** Unreliable tickets and notifications on serverless hosting.
+
+**Fix:** Approve and implement a persistent database-backed repository.
+
+## **Blocker 3 — Layout/export parity**
+
+The preview and Word exporter do not yet demonstrably share all new layout semantics.
+
+**Impact:** A teacher can design a paper that exports differently.
+
+**Fix:** Define the supported layout subset and make preview, HTML, print and DOCX agree.
+
+## **Blocker 4 — Browser-level verification**
+
+The source contains expanded tests, but browser interaction and mobile behavior have not been independently verified.
+
+**Impact:** Buttons and gestures may fail despite passing pure-function tests.
+
+**Fix:** Add focused browser tests and perform mobile QA.
+
+## **Blocker 5 — AI runtime verification**
+
+The contextual request builder exists, but actual provider reliability is not proven.
+
+**Impact:** AI remains unpredictable even though its architecture improves.
+
+**Fix:** Run an approved staging smoke test with real configuration and sanitized error reporting.
+
+# **22. Recommended next GitHub agenda**
+
+I would **not** start another massive feature-development commit.
+
+The next agenda should be:
+
+## `feat(editor): complete layout, movement and productivity integrations`
+
+### **Task 1 — Wire column controls everywhere**
+
+- Guided workspace.
+- Full editor.
+- Mobile.
+- Shared undo/redo.
+
+### **Task 2 — Connect question movement**
+
+- Existing `MoveQuestionSheet`.
+- Explicit destination IDs.
+- Empty-column handling.
+- Keyboard actions.
+- Multi-question support where safe.
+
+### **Task 3 — Connect smart defaults**
+
+- Fresh paper creation.
+- Explicit remember action.
+- Context precedence.
+
+### **Task 4 — Connect contextual AI**
+
+- Selected question.
+- Region.
+- Entire paper.
+- Existing transaction conflict handling.
+
+### **Task 5 — Complete export parity**
+
+- Custom width.
+- Independent ownership.
+- Print.
+- HTML.
+- Word.
+
+### **Task 6 — Add focused regression tests**
+
+- Old paper preservation.
+- Mobile movement.
+- Layout undo.
+- Restore.
+- Mixed Bengali/Arabic.
+- Print correctness.
+
+### **Task 7 — Separate support infrastructure**
+
+Handle durable tickets and notifications as their own PR so editor changes do not become blocked by database selection.
+
+# **23. Suggested GitHub issue**
+
+# Complete Question Maker layout and productivity integrations
+
+## Summary
+
+Complete the integration of the existing layout, movement, persistence, contextual AI, defaults and command infrastructure into the primary teacher workflows.
+
+Do not introduce a second layout engine or duplicate existing functionality.
+
+## Current foundation
+
+- `src/domain/paperLayout.ts`
+- `src/domain/paperMigration.ts`
+- `src/utils/layoutGeometry.ts`
+- `src/components/ColumnControls.tsx`
+- `src/components/MoveQuestionSheet.tsx`
+- `src/domain/defaults.ts`
+- `src/ai/context.ts`
+- `src/commands/registry.ts`
+- `src/components/QuickCommandMenu.tsx`
+- Generation-aware IndexedDB persistence
+- Copy/restore JSON import modes
+
+## Implementation requirements
+
+### Layout and movement
+
+- Connect column controls to GuidedWorkspace.
+- Connect MoveQuestionSheet to PaperEditorWorkspace and MobileQuestionSheet.
+- Route cross-column movement through `executePaperCommand`.
+- Preserve independent column ownership.
+- Support empty-column destinations.
+- Support undo and redo.
+- Expose duplicate and merge controls.
+- Measure unequal columns using their actual widths.
+- Preserve layout after refresh and JSON restore.
+
+### Productivity
+
+- Integrate UserDefaults into fresh-paper creation.
+- Add an explicit remember-setup action.
+- Integrate buildAIContext into question, region and paper AI actions.
+- Add destination-aware movement commands.
+- Provide a visible mobile command trigger.
+- Add custom reusable question blocks using the existing storage and question-bank infrastructure.
+
+### Export
+
+- Align browser preview and HTML export.
+- Align supported DOCX layouts.
+- Verify Bengali, Arabic and mixed-language output.
+- Verify student exports exclude answer keys.
+- Verify physical page dimensions.
+
+### Settings and support
+
+- Add authorized unread badge to settings.
+- Separate unread from unresolved counts.
+- Simplify settings categories.
+- Preserve admin authorization.
+- Do not expose ticket counts to unauthorized users.
+
+## Acceptance criteria
+
+- Existing papers migrate without loss.
+- Existing paper and nested question identities are preserved in restore mode.
+- Copy mode generates independent identities.
+- Cross-column movement persists across reload.
+- Empty columns remain independently editable.
+- Undo and redo restore layout and question ownership.
+- Mobile users can move questions without dragging.
+- AI changes are revision-safe and require user acceptance.
+- Smart defaults never overwrite existing custom paper settings.
+- Student print and export contain no answer keys.
+- Bengali and Arabic papers remain readable in preview, print and export.
+- Save failures are visible and recoverable.
+- All existing tests continue to pass.
+
+## Verification
+
+```
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+Additionally perform browser QA for:
+
+- Desktop column movement.
+- Mobile question movement.
+- 360px viewport.
+- Old JSON restore.
+- Unequal-column pagination.
+- Bengali/Arabic mixed paper.
+- Print-to-PDF.
+- Word export.
+
+## Constraints
+
+- Preserve existing paper data.
+- Avoid new dependencies unless required.
+- Reuse existing components and domain functions.
+- Keep manual editing available without AI.
+- Do not deploy without explicit approval.
+- Report any unsupported export behavior instead of silently degrading it.
+
+# **24. Final comparison with the previous specification**
+
+| Requirement                  | Previous audit    | Latest audit                  |
+| ---------------------------- | ----------------- | ----------------------------- |
+| Stable column identities     | Missing           | Implemented                   |
+| Independent ownership model  | Missing           | Implemented                   |
+| Layout migration             | Missing           | Implemented                   |
+| Column command engine        | Missing           | Implemented                   |
+| Resize infrastructure        | Missing           | Implemented                   |
+| Cross-column movement engine | Inadequate        | Implemented                   |
+| Cross-column movement UI     | Inadequate        | Still incomplete              |
+| Mobile movement UI           | Missing           | Component created             |
+| Smart defaults               | Basic only        | New foundation                |
+| Contextual AI contract       | Incomplete        | New foundation                |
+| Quick command registry       | Missing           | Implemented                   |
+| Storage recovery             | Weak              | Improved substantially        |
+| JSON metadata preservation   | Risk              | Improved substantially        |
+| Unread ticket model          | Missing           | Backend partially implemented |
+| Settings badge               | Missing           | Still missing                 |
+| Durable support database     | Missing           | Still missing                 |
+| Custom reusable blocks       | Missing           | Still missing                 |
+| Simplified settings          | Incomplete        | Still incomplete              |
+| Role-specific home           | Missing           | Still missing                 |
+| Regression coverage          | Existing baseline | Significantly expanded        |
+
+## **Final verdict**
+
+**Your repository has moved from feature ideas to a serious implementation foundation.**
+
+The most valuable completed work is:
+
+1. **A proper column layout engine.**
+2. **Non-destructive paper schema migration.**
+3. **Generation-aware autosave recovery.**
+4. **Lossless restore and independent copy semantics.**
+5. **Contextual AI infrastructure.**
+6. **A localized quick-command system.**
+7. **Expanded regression tests.**
+
+The biggest remaining mistake would be to continue building isolated infrastructure while leaving existing components disconnected.
+
+### **My recommendation**
+
+**Next: finish integration, not invention.**
+
+Specifically:
+
+1. Connect column controls and question movement.
+2. Make mobile editing complete.
+3. Connect contextual AI and defaults.
+4. Align printing and Word export.
+5. Make support notifications durable.
+6. Simplify settings and home navigation.
+7. Run the complete regression and browser test suite.
+
+The foundation is now good enough that the next improvement should be measured in **teacher actions saved**, not additional source files created.
+
+### **Verification limitations**
+
+- I audited the current GitHub `main` source and compared it with the previous commit.
+- I inspected the implemented modules, their integration points, release checklist and relevant tests.
+- I did **not** modify the repository, create a commit or deploy anything.
+- I did **not** independently execute the complete build, browser tests, live AI requests or physical print tests.
+- Feature percentages are reasoned estimates, not automated coverage measurements.
+- I found the specification tracked in the repository under `public/assets/aistudio/QUESTION-MAKER-PRODUCT-SPEC_e5fd5044.md`, rather than `docs/product-spec.md`. It is present, but its location is less appropriate for developer documentation.
+
+**Overall: substantial progress, but not finished.** The column engine and storage improvements are particularly promising. The next release should concentrate on making those improvements genuinely usable, consistent and reliable for teachers.

@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { Copy, Sparkles, Trash2, X } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { ArrowRightLeft, Copy, Sparkles, Trash2, X } from 'lucide-react';
 import { PaperLang, PaperQuestion, UILang } from '../types';
 import { calculateQuestionMarks } from '../utils/storage';
 import { getKindLabel, toLocalDigits } from '../utils/numbering';
@@ -14,6 +14,7 @@ interface MobileQuestionSheetProps {
   onChange: (next: PaperQuestion) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
+  onMove?: (id: string) => void;
   onOpenAI: () => void;
 }
 
@@ -27,8 +28,19 @@ export default function MobileQuestionSheet({
   onChange,
   onDuplicate,
   onDelete,
+  onMove,
   onOpenAI,
 }: MobileQuestionSheetProps) {
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    return () => {
+      previousFocusRef.current?.focus?.();
+      previousFocusRef.current = null;
+    };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -300,6 +312,23 @@ export default function MobileQuestionSheet({
           </button>
 
           <div className="flex items-center gap-1.5">
+            {onMove && (
+              <button
+                type="button"
+                onClick={() => {
+                  const id = question.id;
+                  onClose();
+                  onMove(id);
+                }}
+                aria-label={isBn ? 'কলামে নিন' : isAr ? 'نقل إلى عمود' : 'Move to column'}
+                className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-[#DCE1E8] bg-white px-3 text-xs font-medium text-[#334155]"
+              >
+                <ArrowRightLeft className="h-4 w-4" />
+                <span className="hidden min-[360px]:inline">
+                  {isBn ? 'সরান' : isAr ? 'نقل' : 'Move'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

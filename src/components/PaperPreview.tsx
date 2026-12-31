@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   AlignCenter,
   AlignJustify,
   AlignLeft,
   AlignRight,
   ArrowDown,
+  ArrowRightLeft,
   ArrowUp,
   Bold,
   Check,
@@ -42,7 +44,11 @@ import {
   toLocalDigits,
 } from '../utils/numbering';
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
-import { getColumnFractions } from '../domain/paperLayout';
+import {
+  executePaperCommand,
+  getColumnFractions,
+  resolvePaperLayout,
+} from '../domain/paperLayout';
 import {
   PaginatedPlacement,
   PaginatedSheet,
@@ -51,6 +57,7 @@ import {
 } from '../utils/paginatePaper';
 import DrawingShape from './DrawingShape';
 import MathText from './MathText';
+import MoveQuestionSheet from './MoveQuestionSheet';
 
 const MM_TO_PX = 96 / 25.4;
 const COL_GAP_MM = 7;
@@ -126,6 +133,8 @@ export default function PaperPreview({
 
   const [editingTarget, setEditingTarget] = useState<PreviewTarget | null>(null);
   const [draftValue, setDraftValue] = useState('');
+  const [moveSheetQuestionId, setMoveSheetQuestionId] = useState<string | null>(null);
+  const [oversizeCount, setOversizeCount] = useState(0);
   const inlineInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; pos: 'before' | 'after' } | null>(null);
@@ -159,6 +168,28 @@ export default function PaperPreview({
 
   const performReorder = (fromId: string, toId: string, pos: 'before' | 'after') => {
     if (!fromId || !toId || fromId === toId) return;
+    const region = paper.layout?.regions?.[0];
+    if (
+      onInlineUpdatePaper &&
+      region &&
+      region.mode === 'independent' &&
+      region.columns.length >= 2
+    ) {
+      const destCol = region.columns.find((c) => c.questionIds.includes(toId));
+      if (destCol) {
+        const res = executePaperCommand(paper, {
+          type: 'question.move',
+          questionIds: [fromId],
+          regionId: region.id,
+          columnId: destCol.id,
+          ...(pos === 'before' ? { beforeId: toId } : { afterId: toId }),
+        });
+        if (res.ok && res.changed) {
+          onInlineUpdatePaper(res.paper);
+          return;
+        }
+      }
+    }
     if (onInlineReorderQuestion) {
       onInlineReorderQuestion(fromId, toId, pos);
       return;
@@ -1396,6 +1427,29 @@ export default function PaperPreview({
                   <Columns2 className="h-2.5 w-2.5" />
                 )}
               </button>
+              {settings.columns === 2 && (
+                <button
+                  type="button"
+                  onClick={() => setMoveSheetQuestionId(q.id)}
+                  title={
+                    lang === 'bn'
+                      ? 'অন্য কলামে নিন'
+                      : lang === 'ar'
+                      ? 'نقل إلى عمود'
+                      : 'Move to column'
+                  }
+                  aria-label={
+                    lang === 'bn'
+                      ? 'অন্য কলামে নিন'
+                      : lang === 'ar'
+                      ? 'نقل إلى عمود'
+                      : 'Move to column'
+                  }
+                  className="rounded p-0.5 hover:bg-[#F0FDF9] hover:text-[#0F5E4D]"
+                >
+                  <ArrowRightLeft className="h-2.5 w-2.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => duplicateQuestionInline(q.id)}
@@ -2021,6 +2075,14 @@ export default function PaperPreview({
     settings.columns === 2 && settings.columnScope === 'page'
       ? Math.max(80, (innerWidthPx - colGapPx) * colFractions[0])
       : innerWidthPx;
+  const measureCol0WidthPx =
+    settings.columns === 2
+      ? Math.max(80, (innerWidthPx - colGapPx) * colFractions[0])
+      : innerWidthPx;
+  const measureCol1WidthPx =
+    settings.columns === 2
+      ? Math.max(80, (innerWidthPx - colGapPx) * colFractions[1])
+      : innerWidthPx;
   const measureColWidthPx =
     settings.columns === 2
       ? Math.max(80, (innerWidthPx - colGapPx) * Math.min(colFractions[0], colFractions[1]))
@@ -2039,9 +2101,9 @@ export default function PaperPreview({
       const h = el ? Math.ceil(el.getBoundingClientRect().height) : 44;
       let groupHeadHeightPx: number | undefined;
       let subItemHeightsPx: number[] | undefined;
-      if (q.kind === 'group' && q.subItems && q.subItems.length >= 2 && (q.subCols ?? 1) === 1) {
+      if (q.kind === 'group' && q.subItems && q.subItems.length >= 2 && (q.subCols ?? 1) === 1 && el) {
         const subEls = Array.from(
-          sandbox.querySelectorAll<HTMLElement>(`[data-measure-sub-id^="${q.id}:"]`)
+          el.querySelectorAll<HTMLElement>(`[data-measure-sub-id^="${q.id}:"]`)
         );
         if (subEls.length === q.subItems.length) {
           const measuredSubs = subEls.map((subEl) => Math.ceil(subEl.getBoundingClientRect().height + 4));
@@ -2068,13 +2130,15 @@ export default function PaperPreview({
           .map((id) => itemMap.get(id))
           .filter((it): it is (typeof items)[number] => Boolean(it)),
       }));
-      nextPages = paginateIndependentLayout({
+      const result = paginateIndependentLayout({
         lanes,
         headerHeightPx: headerH,
         pageContentHeightPx,
         columnScope: settings.columnScope,
         tolerancePx: 0,
-      }).pages;
+      });
+      nextPages = result.pages;
+      setOversizeCount(result.diagnostics.length);
     } else {
       nextPages = paginatePaperItems({
         items,
@@ -2084,6 +2148,7 @@ export default function PaperPreview({
         pageContentHeightPx,
         tolerancePx: 0,
       });
+      setOversizeCount(0);
     }
     lastStablePagesRef.current = nextPages;
     setMeasuredPages((prev) => {
@@ -2270,18 +2335,42 @@ export default function PaperPreview({
     );
   };
 
-  const handleEmptyColDrop = (e: React.DragEvent, colIds: string[]) => {
+  const handleEmptyColDrop = (
+    e: React.DragEvent,
+    colIds: string[],
+    colIndex?: number
+  ) => {
     if (!dragId || !canDrag) return;
     e.preventDefault();
     e.stopPropagation();
     const sourceId = dragId;
     setDragId(null);
     setDropTarget(null);
+    if (
+      colIndex !== undefined &&
+      onInlineUpdatePaper &&
+      isIndependent2Col &&
+      activeRegion
+    ) {
+      const targetCol = activeRegion.columns[colIndex];
+      if (targetCol) {
+        const res = executePaperCommand(paper, {
+          type: 'question.move',
+          questionIds: [sourceId],
+          regionId: activeRegion.id,
+          columnId: targetCol.id,
+        });
+        if (res.ok && res.changed) {
+          onInlineUpdatePaper(res.paper);
+          return;
+        }
+      }
+    }
     if (colIds.length > 0) {
       const lastId = colIds[colIds.length - 1];
       if (lastId !== sourceId) performReorder(sourceId, lastId, 'after');
     } else {
-      // Empty column: move to the end of the paper
+      // Empty column in continuous mode: move to the end of the paper
       const lastQ = paper.questions[paper.questions.length - 1];
       if (lastQ && lastQ.id !== sourceId) performReorder(sourceId, lastQ.id, 'after');
     }
@@ -2378,9 +2467,102 @@ export default function PaperPreview({
     ? `@media print { @page { size: A4 landscape; margin: 0; } }`
     : `@media print { @page { size: ${sizeMeta.width}mm ${sizeMeta.height}mm; margin: 0; } }`;
 
+  const applyColumnSplitPct = (pct: number) => {
+    if (!onInlineUpdatePaper) return;
+    const clamped = Math.max(30, Math.min(70, Math.round(pct)));
+    const reg = resolvePaperLayout(paper).regions[0];
+    if (!reg || reg.columns.length !== 2) return;
+    const res = executePaperCommand(paper, {
+      type: 'column.resize',
+      regionId: reg.id,
+      weights: [clamped / 50, (100 - clamped) / 50],
+    });
+    if (res.ok && res.changed) {
+      onInlineUpdatePaper(res.paper);
+    }
+  };
+
+  const startColumnResizeDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!canEdit || !onInlineUpdatePaper) return;
+    const gridEl = e.currentTarget.parentElement;
+    if (!gridEl) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = gridEl.getBoundingClientRect();
+    const handleMove = (ev: PointerEvent) => {
+      const ratio = isRtl
+        ? (rect.right - ev.clientX) / Math.max(1, rect.width)
+        : (ev.clientX - rect.left) / Math.max(1, rect.width);
+      applyColumnSplitPct(ratio * 100);
+    };
+    const handleUp = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
+
+  const renderColumnDivider = () => {
+    if (!showColDivider && !canEdit) return null;
+    const currentPct = Math.round(colFractions[0] * 100);
+    return (
+      <div
+        aria-hidden={!canEdit}
+        role={canEdit ? 'separator' : undefined}
+        aria-orientation={canEdit ? 'vertical' : undefined}
+        aria-label={canEdit ? 'Resize columns' : undefined}
+        aria-valuenow={canEdit ? currentPct : undefined}
+        aria-valuemin={canEdit ? 30 : undefined}
+        aria-valuemax={canEdit ? 70 : undefined}
+        tabIndex={canEdit ? 0 : undefined}
+        onPointerDown={canEdit ? startColumnResizeDrag : undefined}
+        onKeyDown={
+          canEdit
+            ? (e) => {
+                if (e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  applyColumnSplitPct(currentPct + (isRtl ? 2 : -2));
+                } else if (e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  applyColumnSplitPct(currentPct + (isRtl ? -2 : 2));
+                }
+              }
+            : undefined
+        }
+        className={`group absolute inset-y-0 z-10 flex w-3 -translate-x-1/2 items-center justify-center ${
+          canEdit ? 'cursor-col-resize select-none focus:outline-none' : 'pointer-events-none'
+        }`}
+        style={{ left: col0WeightPct }}
+        title={canEdit ? 'Drag to resize columns (or use Left/Right arrows)' : undefined}
+      >
+        {showColDivider && (
+          <div className="h-full border-l border-[#CBD5E1] transition-colors group-hover:border-[#0F5E4D] group-focus:border-[#0F5E4D]" />
+        )}
+        {canEdit && (
+          <span className="no-print pointer-events-none absolute h-8 w-1 rounded-full bg-[#0F5E4D]/0 transition-colors group-hover:bg-[#0F5E4D]/60 group-focus:bg-[#0F5E4D]" />
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="print-only-container relative w-full">
       <style>{`${pageRule}\n.paper-cols-2:not(.paper-cols-rule) { column-rule: none !important; }\n@media print { .paper-cols-2 { column-fill: auto !important; } }`}</style>
+
+      {oversizeCount > 0 && interactive && (
+        <div
+          role="status"
+          className="no-print mx-auto mb-2 flex max-w-md items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-sm"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+          <span>
+            {oversizeCount === 1
+              ? '1 block is taller than a single page and may clip in print.'
+              : `${oversizeCount} blocks are taller than a single page and may clip in print.`}
+          </span>
+        </div>
+      )}
 
       {/* Offscreen UNSCALED measurement portal in document.body so ZoomablePaperFrame transform:scale() and hidden mobile panes never corrupt column/page breaks */}
       {shouldPaginate && typeof document !== 'undefined' &&
@@ -2404,13 +2586,36 @@ export default function PaperPreview({
             <div data-measure-header="true" style={{ width: `${measureHeaderWidthPx}px`, display: 'flow-root' }}>
               {headerNode}
             </div>
-            <div style={{ width: `${measureColWidthPx}px` }}>
-              {paper.questions.map((q) => (
-                <div key={q.id} data-measure-id={q.id} style={{ display: 'flow-root' }}>
-                  {renderQuestionItem(q.id, true)}
+            {isIndependent2Col && activeRegion ? (
+              <>
+                <div data-measure-col="0" style={{ width: `${measureCol0WidthPx}px` }}>
+                  {paper.questions
+                    .filter((q) => activeRegion.columns[0].questionIds.includes(q.id))
+                    .map((q) => (
+                      <div key={q.id} data-measure-id={q.id} style={{ display: 'flow-root' }}>
+                        {renderQuestionItem(q.id, true)}
+                      </div>
+                    ))}
                 </div>
-              ))}
-            </div>
+                <div data-measure-col="1" style={{ width: `${measureCol1WidthPx}px` }}>
+                  {paper.questions
+                    .filter((q) => activeRegion.columns[1].questionIds.includes(q.id))
+                    .map((q) => (
+                      <div key={q.id} data-measure-id={q.id} style={{ display: 'flow-root' }}>
+                        {renderQuestionItem(q.id, true)}
+                      </div>
+                    ))}
+                </div>
+              </>
+            ) : (
+              <div style={{ width: `${measureColWidthPx}px` }}>
+                {paper.questions.map((q) => (
+                  <div key={q.id} data-measure-id={q.id} style={{ display: 'flow-root' }}>
+                    {renderQuestionItem(q.id, true)}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>,
           document.body
         )}
@@ -2541,17 +2746,11 @@ export default function PaperPreview({
                         columnGap: `${activeGapMm}mm`,
                       }}
                     >
-                      {showColDivider && (
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-y-0 border-l border-[#CBD5E1]"
-                          style={{ left: col0WeightPct }}
-                        />
-                      )}
+                      {renderColumnDivider()}
                       <div
                         className="min-w-0"
                         onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
-                        onDrop={canDrag ? (e) => handleEmptyColDrop(e, col0Ids) : undefined}
+                        onDrop={canDrag ? (e) => handleEmptyColDrop(e, col0Ids, 0) : undefined}
                       >
                         {col0Placements.map((placement, pIdx) => {
                           const qIdx = questionIndexMap.get(placement.id) ?? 0;
@@ -2567,7 +2766,7 @@ export default function PaperPreview({
                       <div
                         className="min-w-0"
                         onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
-                        onDrop={canDrag ? (e) => handleEmptyColDrop(e, col1Ids) : undefined}
+                        onDrop={canDrag ? (e) => handleEmptyColDrop(e, col1Ids, 1) : undefined}
                       >
                         {col1Placements.map((placement, pIdx) => {
                           const qIdx = questionIndexMap.get(placement.id) ?? 0;
@@ -2590,17 +2789,11 @@ export default function PaperPreview({
                       columnGap: `${activeGapMm}mm`,
                     }}
                   >
-                    {showColDivider && (
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 border-l border-[#CBD5E1]"
-                        style={{ left: col0WeightPct }}
-                      />
-                    )}
+                    {renderColumnDivider()}
                     <div
                       className="min-w-0"
                       onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
-                      onDrop={canDrag ? (e) => handleEmptyColDrop(e, col0Ids) : undefined}
+                      onDrop={canDrag ? (e) => handleEmptyColDrop(e, col0Ids, 0) : undefined}
                     >
                       {sheet.hasHeader && headerNode}
                       {col0Placements.map((placement, pIdx) => {
@@ -2617,7 +2810,7 @@ export default function PaperPreview({
                     <div
                       className="min-w-0"
                       onDragOver={canDrag ? (e) => e.preventDefault() : undefined}
-                      onDrop={canDrag ? (e) => handleEmptyColDrop(e, col1Ids) : undefined}
+                      onDrop={canDrag ? (e) => handleEmptyColDrop(e, col1Ids, 1) : undefined}
                     >
                       {col1Placements.map((placement, pIdx) => {
                         const qIdx = questionIndexMap.get(placement.id) ?? 0;
@@ -2753,6 +2946,15 @@ export default function PaperPreview({
             Prepared by thy teacher
           </div>
         </div>
+      )}
+      {canEdit && onInlineUpdatePaper && (
+        <MoveQuestionSheet
+          paper={paper}
+          question={paper.questions.find((q) => q.id === moveSheetQuestionId) ?? null}
+          uiLang={lang}
+          onClose={() => setMoveSheetQuestionId(null)}
+          onApplyPaper={onInlineUpdatePaper}
+        />
       )}
     </div>
   );

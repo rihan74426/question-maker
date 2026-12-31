@@ -3387,6 +3387,13 @@ export default function GuidedWorkspace({
             paper={activePaper}
             uiLang={uiLang}
             pageCountOverride={previewPageCount}
+            canUndo={canUndo}
+            onUndo={onUndo}
+            canRedo={canRedo}
+            onRedo={onRedo}
+            onUpdateSettings={updateSettings}
+            onApplyPaper={(next) => onUpdatePaper(next, true)}
+            onNotify={flash}
           >
             <PaperPreview
               paper={activePaper}

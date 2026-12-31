@@ -109,6 +109,8 @@ interface ReportTicket {
   readThroughSeq?: number;
   /** Optimistic concurrency version bumped on each admin mutation. */
   version?: number;
+  /** Optional client submission idempotency key to prevent duplicate tickets on retry. */
+  idempotencyKey?: string;
 }
 
 interface AdminStoreData {
@@ -1880,6 +1882,23 @@ app.post('/api/feedback', async (req, res) => {
 
     try {
       const store = readAdminStore();
+      const rawIdem =
+        typeof req.body?.idempotencyKey === 'string'
+          ? req.body.idempotencyKey.trim().slice(0, 80)
+          : '';
+      if (rawIdem) {
+        const existing = store.tickets.find((t) => t.idempotencyKey === rawIdem);
+        if (existing) {
+          res.status(200).json({
+            ok: true,
+            ticketId: existing.id,
+            ticketCode: existing.ticketCode,
+            saved: true,
+            duplicate: true,
+          });
+          return;
+        }
+      }
       ticketCode = `TKT-${store.nextTicketSeq}`;
       store.nextTicketSeq += 1;
 
@@ -1895,6 +1914,10 @@ app.post('/api/feedback', async (req, res) => {
         updatedAt: nowIso,
         solvedAt: null,
         smtpSent: false,
+        incomingSeq: 1,
+        readThroughSeq: 0,
+        version: 1,
+        ...(rawIdem ? { idempotencyKey: rawIdem } : {}),
         diagnosticsSummary: diagnostics
           ? {
               uiLang: typeof diagnostics.uiLang === 'string' ? diagnostics.uiLang.slice(0, 12) : undefined,

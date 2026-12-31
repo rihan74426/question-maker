@@ -84,6 +84,7 @@ import ExamBlueprintCard from './ExamBlueprintCard';
 import AIProgressBanner, { AIProgressState } from './AIProgressBanner';
 import AIReviewCard from './AIReviewCard';
 import MobileQuestionSheet from './MobileQuestionSheet';
+import MoveQuestionSheet from './MoveQuestionSheet';
 import QuickCommandMenu from './QuickCommandMenu';
 import { buildEditorCommands } from '../commands/registry';
 import {
@@ -308,6 +309,7 @@ export default function PaperEditorWorkspace({
     tx: AITransaction;
   } | null>(null);
   const [mobileSheetQId, setMobileSheetQId] = useState<string | null>(null);
+  const [moveSheetQId, setMoveSheetQId] = useState<string | null>(null);
   const [mobileDrawer, setMobileDrawer] = useState<null | 'add' | 'paper' | 'export'>(null);
   const quickAbortRef = useRef<AbortController | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
@@ -3460,6 +3462,7 @@ export default function PaperEditorWorkspace({
               onUpdateSettings={updateSettings}
               onApplyPaper={(next) => onUpdatePaper(next, true)}
               onNotify={flash}
+              onOpenCommands={() => setCommandMenuOpen(true)}
             >
               <PaperPreview
                 paper={activePaper}
@@ -3502,7 +3505,21 @@ export default function PaperEditorWorkspace({
         onChange={(nextQ) => updateQuestion(nextQ.id, nextQ)}
         onDuplicate={duplicateQuestion}
         onDelete={deleteQuestion}
+        onMove={
+          activePaper.settings.columns === 2
+            ? (id) => setMoveSheetQId(id)
+            : undefined
+        }
         onOpenAI={onOpenAI}
+      />
+
+      <MoveQuestionSheet
+        paper={activePaper}
+        question={activePaper.questions.find((item) => item.id === moveSheetQId) ?? null}
+        uiLang={uiLang}
+        onClose={() => setMoveSheetQId(null)}
+        onApplyPaper={(next) => onUpdatePaper(next, true)}
+        onMoved={flash}
       />
 
       {/* Mobile Slide-Up Drawers for Add / Paper / Export */}

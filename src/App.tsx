@@ -54,6 +54,12 @@ import {
   hydrateDocStore,
   persistDocStoreKey,
 } from './utils/idb';
+import {
+  loadUserDefaults,
+  recordContextDefaults,
+  resolveDefaultsForContext,
+  saveUserDefaults,
+} from './domain/defaults';
 import { BuiltInAIStatus, fetchBuiltInAIStatus } from './ai/client';
 import { createBlueprintFromPaper } from './domain/examBlueprint';
 import {
@@ -380,6 +386,19 @@ export default function App() {
       lastUndoPaperIdRef.current = versioned.id;
     }
     setPapers((prev) => prev.map((p) => (p.id === versioned.id ? versioned : p)));
+    if (activePaper && activePaper.settings !== versioned.settings) {
+      const currentDefaults = loadUserDefaults();
+      if (currentDefaults.remember) {
+        saveUserDefaults(
+          recordContextDefaults(
+            currentDefaults,
+            versioned.className,
+            versioned.subject,
+            versioned.settings
+          )
+        );
+      }
+    }
   };
 
   const handleUndo = () => {
@@ -448,6 +467,7 @@ export default function App() {
         numberingStyle: pattern.numberingStyle,
         paperPurpose: isKg ? 'write-on-sheet' : 'question-paper',
         examStyle: derivedExamStyle,
+        ...resolveDefaultsForContext(loadUserDefaults(), pattern.classRange, pattern.subject),
       },
       questions: buildQuestionsFromPattern(pattern),
       schemaVersion: PAPER_SCHEMA_VERSION,
