@@ -15,6 +15,8 @@ import { AI_PROVIDERS, getProviderInfo } from '../ai/providers';
 import { testAIConnection } from '../ai/client';
 import { STRINGS } from '../i18n/strings';
 import AdminConsoleTab from './AdminConsoleTab';
+import NotificationBadge from './NotificationBadge';
+import { useAdminSession } from '../support/AdminSessionContext';
 import {
   createEmptyUserDefaults,
   loadUserDefaults,
@@ -63,6 +65,7 @@ export default function SettingsModal({
   builtInFallbackCount = 0,
   onModelsUpdated,
 }: SettingsModalProps) {
+  const { token: adminToken, summary: adminSummary } = useAdminSession();
   const s = STRINGS[uiLang];
   const [tab, setTab] = useState<'ai' | 'school' | 'fonts' | 'lang' | 'admin'>(initialTab);
   const [showKey, setShowKey] = useState(false);
@@ -175,6 +178,21 @@ export default function SettingsModal({
             >
               {item.id === 'admin' && <Shield className="h-3 w-3" />}
               {item.label}
+              {item.id === 'admin' && adminToken && adminSummary && (
+                adminSummary.unread > 0 ? (
+                  <NotificationBadge
+                    count={adminSummary.unread}
+                    tone="unread"
+                    label={`${adminSummary.unread} unread tickets`}
+                  />
+                ) : adminSummary.unresolved > 0 ? (
+                  <NotificationBadge
+                    count={adminSummary.unresolved}
+                    tone="unresolved"
+                    label={`${adminSummary.unresolved} unresolved tickets`}
+                  />
+                ) : null
+              )}
             </button>
           ))}
         </div>

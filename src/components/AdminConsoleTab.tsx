@@ -24,6 +24,7 @@ import {
   isValidModelSlug,
 } from '../ai/models';
 import { markTicketRead } from '../support/client';
+import { useAdminSession } from '../support/AdminSessionContext';
 
 type TicketStatus = 'open' | 'in_progress' | 'solved';
 
@@ -88,8 +89,8 @@ function formatShortDate(iso: string): string {
 }
 
 export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsoleTabProps) {
-  // Admin session token lives strictly in memory (never localStorage/sessionStorage)
-  const [token, setToken] = useState<string>('');
+  // Admin session token lives strictly in memory via AdminSessionContext (never localStorage)
+  const { token, setToken, refreshSummary } = useAdminSession();
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
@@ -505,7 +506,7 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
     try {
       const res = await markTicketRead(token, ticket.id, ticket.incomingSeq);
       if (res.ok) {
-        await loadTickets(ticketFilter);
+        await Promise.all([loadTickets(ticketFilter), refreshSummary()]);
       }
     } finally {
       setTicketBusyId(null);
@@ -546,7 +547,7 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
         setTicketsNotice({ ok: false, msg: data.error || 'Could not update ticket.' });
         return;
       }
-      await loadTickets(ticketFilter);
+      await Promise.all([loadTickets(ticketFilter), refreshSummary()]);
     } catch {
       setTicketsNotice({ ok: false, msg: 'Network error while updating ticket.' });
     } finally {
@@ -573,7 +574,7 @@ export default function AdminConsoleTab({ uiLang, onModelsUpdated }: AdminConsol
         return;
       }
       setConfirmDeleteId(null);
-      await loadTickets(ticketFilter);
+      await Promise.all([loadTickets(ticketFilter), refreshSummary()]);
     } catch {
       setTicketsNotice({ ok: false, msg: 'Network error while deleting ticket.' });
     } finally {

@@ -1,6 +1,7 @@
 import {
   AlignmentType,
   BorderStyle,
+  Column,
   Document,
   ImageRun,
   Math as DocxMath,
@@ -38,6 +39,12 @@ import {
   downloadBlob,
   safeFilename,
 } from '../utils/storage';
+import { resolvePaperLayout } from '../domain/paperLayout';
+import {
+  computeColumnWidthsMm,
+  getSheetGeometryMm,
+  mmToTwips,
+} from '../utils/layoutGeometry';
 
 const LATEX_SYMBOLS: Record<string, string> = {
   '\\times': '×',
@@ -345,18 +352,27 @@ export async function exportPaperToDocx(
   const halfPt = Math.round(basePt * 2);
   const totalMarks = calculatePaperTotalMarks(paper);
   const lang = paper.settings.paperLang;
+  const layout = resolvePaperLayout(paper);
+  const activeRegion = layout.regions[0];
+  const isTwoCol = paper.settings.columns === 2 && activeRegion.columns.length === 2;
+  const isIndependent2Col = isTwoCol && activeRegion.mode === 'independent';
+  const geom = getSheetGeometryMm(
+    paper.settings.size,
+    paper.settings.orientation,
+    paper.settings.marginMm
+  );
+  const colGapMm = isTwoCol ? activeRegion.gapMm : 7;
+  const colGapTwip = mmToTwips(colGapMm);
+  const colWidthsMm = isTwoCol
+    ? computeColumnWidthsMm(geom.usableWidthMm, activeRegion.columns, colGapMm)
+    : [geom.usableWidthMm];
   const marginTwip = mmToTwip(paper.settings.marginMm);
   const contentWidthTwip = mmToTwip(sizeMeta.width) - 2 * marginTwip;
-  const colWidthTwip =
-    paper.settings.columns === 2
-      ? Math.round((contentWidthTwip - mmToTwip(7)) / 2)
-      : contentWidthTwip;
-  const tabPos =
-    paper.settings.columns === 2 && paper.settings.columnScope === 'questions'
-      ? colWidthTwip
-      : paper.settings.columns === 2
-      ? colWidthTwip
-      : contentWidthTwip;
+  const col0WidthTwip = mmToTwips(colWidthsMm[0] ?? geom.usableWidthMm);
+  const col1WidthTwip = mmToTwips(colWidthsMm[1] ?? geom.usableWidthMm);
+  const hasCustomWeights =
+    isTwoCol && Math.abs(col0WidthTwip - col1WidthTwip) > Math.max(40, contentWidthTwip * 0.02);
+  let activeTabPos = isTwoCol ? col0WidthTwip : contentWidthTwip;
 
   const headerChildren: (Paragraph | Table)[] = [];
 
@@ -585,7 +601,7 @@ export async function exportPaperToDocx(
     );
   }
 
-  const questionChildren: (Paragraph | Table)[] = [];
+  let questionChildren: (Paragraph | Table)[] = [];
   let qCounter = 0;
 
   const addQuestionToDoc = (q: PaperQuestion) => {
@@ -714,7 +730,7 @@ export async function exportPaperToDocx(
         bidirectional: qRtl,
         indent: { left: 380, hanging: 380 },
         spacing: { before: 100, after: 40 },
-        tabStops: [{ type: TabStopType.RIGHT, position: tabPos }],
+        tabStops: [{ type: TabStopType.RIGHT, position: activeTabPos }],
         keepNext: q.kind === 'mcq' || q.kind === 'cq' || q.kind === 'grid' || q.kind === 'table',
         children: [
           ...(numLabel
@@ -1235,7 +1251,82 @@ export async function exportPaperToDocx(
     }
   };
 
-  paper.questions.forEach(addQuestionToDoc);
+  const separateRule = isTwoCol ? activeRegion.rule : paper.settings.columnRule !== false;
+  let bodyChildren: (Paragraph | Table)[] = [];
+  if (isIndependent2Col) {
+    const qMap = new Map(paper.questions.map((q) => [q.id, q]));
+    const col0Items: (Paragraph | Table)[] = [];
+    const col1Items: (Paragraph | Table)[] = [];
+
+    // Col 0
+    if (paper.settings.columnScope === 'page') {
+      col0Items.push(...headerChildren);
+    }
+    questionChildren = col0Items;
+    activeTabPos = col0WidthTwip;
+    activeRegion.columns[0].questionIds.forEach((qid) => {
+      const q = qMap.get(qid);
+      if (q) addQuestionToDoc(q);
+    });
+    if (col0Items.length === 0) {
+      col0Items.push(new Paragraph({ children: [] }));
+    }
+
+    // Col 1
+    questionChildren = col1Items;
+    activeTabPos = col1WidthTwip;
+    activeRegion.columns[1].questionIds.forEach((qid) => {
+      const q = qMap.get(qid);
+      if (q) addQuestionToDoc(q);
+    });
+    if (col1Items.length === 0) {
+      col1Items.push(new Paragraph({ children: [] }));
+    }
+
+    const spacerHalf = Math.max(0, Math.round(colGapTwip / 2));
+    const col0CellTwip = col0WidthTwip + spacerHalf;
+    const col1CellTwip = Math.max(200, contentWidthTwip - col0CellTwip);
+    const noBorders = {
+      top: borderNone(),
+      bottom: borderNone(),
+      left: borderNone(),
+      right: borderNone(),
+    };
+    const cells: TableCell[] = [
+      new TableCell({
+        width: { size: col0CellTwip, type: WidthType.DXA },
+        borders: {
+          ...noBorders,
+          ...(separateRule ? { right: borderThin('94A3B8') } : {}),
+        },
+        margins: { top: 0, bottom: 0, left: 0, right: spacerHalf },
+        children: col0Items,
+      }),
+      new TableCell({
+        width: { size: col1CellTwip, type: WidthType.DXA },
+        borders: noBorders,
+        margins: { top: 0, bottom: 0, left: spacerHalf, right: 0 },
+        children: col1Items,
+      }),
+    ];
+    const layoutTable = new Table({
+      width: { size: contentWidthTwip, type: WidthType.DXA },
+      columnWidths: [col0CellTwip, col1CellTwip],
+      borders: {
+        top: borderNone(),
+        bottom: borderNone(),
+        left: borderNone(),
+        right: borderNone(),
+        insideHorizontal: borderNone(),
+        insideVertical: borderNone(),
+      },
+      rows: [new TableRow({ children: cells })],
+    });
+    bodyChildren = [layoutTable];
+  } else {
+    questionChildren = bodyChildren;
+    paper.questions.forEach(addQuestionToDoc);
+  }
 
   // Optional Answer Key section
   const mcqItems = paper.questions.filter((q) => q.kind === 'mcq');
@@ -1305,44 +1396,63 @@ export async function exportPaperToDocx(
     bottom: marginTwip,
     left: marginTwip,
   };
-  const separateRule = paper.settings.columnRule !== false;
+  const colSpec = isTwoCol
+    ? hasCustomWeights
+      ? {
+          count: 2,
+          equalWidth: false,
+          children: [
+            new Column({ width: col0WidthTwip, space: colGapTwip }),
+            new Column({ width: col1WidthTwip, space: 0 }),
+          ],
+          separate: separateRule,
+        }
+      : { count: 2, space: colGapTwip, separate: separateRule }
+    : undefined;
 
   const doc = new Document({
-    sections:
-      paper.settings.columns === 2 && paper.settings.columnScope === 'questions'
-        ? [
-            {
-              properties: { page: { size: pageSize, margin: margins } },
-              children: headerChildren,
+    sections: isIndependent2Col
+      ? [
+          {
+            properties: { page: { size: pageSize, margin: margins } },
+            children:
+              paper.settings.columnScope === 'questions'
+                ? [...headerChildren, ...bodyChildren, ...answerKeyChildren]
+                : [...bodyChildren, ...answerKeyChildren],
+          },
+        ]
+      : isTwoCol && paper.settings.columnScope === 'questions'
+      ? [
+          {
+            properties: { page: { size: pageSize, margin: margins } },
+            children: headerChildren,
+          },
+          {
+            properties: {
+              type: SectionType.CONTINUOUS,
+              page: { size: pageSize, margin: margins },
+              column: colSpec,
             },
-            {
-              properties: {
-                type: SectionType.CONTINUOUS,
-                page: { size: pageSize, margin: margins },
-                column: { count: 2, space: mmToTwip(7), separate: separateRule },
-              },
-              children: questionChildren,
+            children: bodyChildren,
+          },
+          ...(answerKeyChildren.length > 0
+            ? [
+                {
+                  properties: { page: { size: pageSize, margin: margins } },
+                  children: answerKeyChildren,
+                },
+              ]
+            : []),
+        ]
+      : [
+          {
+            properties: {
+              page: { size: pageSize, margin: margins },
+              ...(colSpec ? { column: colSpec } : {}),
             },
-            ...(answerKeyChildren.length > 0
-              ? [
-                  {
-                    properties: { page: { size: pageSize, margin: margins } },
-                    children: answerKeyChildren,
-                  },
-                ]
-              : []),
-          ]
-        : [
-            {
-              properties: {
-                page: { size: pageSize, margin: margins },
-                ...(paper.settings.columns === 2
-                  ? { column: { count: 2, space: mmToTwip(7), separate: separateRule } }
-                  : {}),
-              },
-              children: [...headerChildren, ...questionChildren, ...answerKeyChildren],
-            },
-          ],
+            children: [...headerChildren, ...bodyChildren, ...answerKeyChildren],
+          },
+        ],
   });
 
   const blob = await Packer.toBlob(doc);

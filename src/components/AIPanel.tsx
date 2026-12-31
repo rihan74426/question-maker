@@ -11,6 +11,7 @@ import {
 import AIProgressBanner, { AIProgressState } from './AIProgressBanner';
 import { getProviderInfo } from '../ai/providers';
 import { validateAndDownscaleOCRImage } from '../utils/image';
+import { buildAIContext, classifyAIError } from '../ai/context';
 import { AITransaction, beginAITransaction } from '../domain/paperEngine';
 import { STRINGS } from '../i18n/strings';
 
@@ -75,11 +76,17 @@ export default function AIPanel({
       setError(null);
       return;
     }
-    setErrorNeedsKey(
+    const needsKey =
       err instanceof FriendlyAIError &&
-        (err.code === 'ai_not_configured' || err.code === 'daily_quota_reached')
-    );
-    setError(err instanceof Error ? err.message : fallback);
+      (err.code === 'ai_not_configured' || err.code === 'daily_quota_reached');
+    if (err instanceof FriendlyAIError) {
+      setErrorNeedsKey(needsKey);
+      setError(err.message || fallback);
+      return;
+    }
+    const classified = classifyAIError(err);
+    setErrorNeedsKey(classified.code === 'no_key');
+    setError(classified.userMessage || fallback);
   };
 
   const startProgress = (stage: AIProgressEvent['stage'], detail?: string) => {
@@ -114,9 +121,14 @@ export default function AIPanel({
     setBusy(true);
     const reqOpts = startProgress('connecting');
     try {
+      const ctx = buildAIContext(activePaper, {
+        scope: 'paper',
+        prompt: quickPrompt,
+      });
+      const contextPrefix = `[Context: Class="${ctx.className || 'General'}", Subject="${ctx.subject || 'General'}", Scope="paper", ReqId="${ctx.requestId}"]\n`;
       const result = await generateQuestionsJSON(
         aiSettings,
-        quickPrompt,
+        `${contextPrefix}${ctx.prompt}`,
         activePaper.settings.paperLang,
         paperPurpose,
         useCustomKey,
@@ -144,10 +156,14 @@ export default function AIPanel({
             .join('\n')
         : `Class: ${activePaper.className}, Subject: ${activePaper.subject}, Total marks: ${activePaper.fullMarks}`;
 
-      const prompt = `Generate a complete exam paper for:\nClass: ${activePaper.className}\nSubject: ${activePaper.subject}\nStructure:\n${specText}`;
+      const basePrompt = `Generate a complete exam paper for:\nClass: ${activePaper.className}\nSubject: ${activePaper.subject}\nStructure:\n${specText}`;
+      const ctx = buildAIContext(activePaper, {
+        scope: 'paper',
+        prompt: basePrompt,
+      });
       const result = await generateQuestionsJSON(
         aiSettings,
-        prompt,
+        `[ReqId="${ctx.requestId}", BaseRev=${ctx.baseRevision}]\n${ctx.prompt}`,
         activePaper.settings.paperLang,
         paperPurpose,
         useCustomKey,

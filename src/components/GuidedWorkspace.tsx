@@ -64,6 +64,7 @@ import {
   generatePaperViaContract,
   generateQuestionsJSON,
 } from '../ai/client';
+import { classifyAIError } from '../ai/context';
 import AIProgressBanner, { AIProgressState } from './AIProgressBanner';
 import {
   buildSlotPlanFromRequest,
@@ -811,10 +812,18 @@ export default function GuidedWorkspace({
         retryable: err.retryable,
       };
     }
-    if (err instanceof Error && /failed to fetch|network/i.test(err.message)) {
-      return { code: 'network', message: t.errBusy, retryable: true };
+    const classified = classifyAIError(err);
+    if (classified.code === 'network' || classified.code === 'rate_limited') {
+      return { code: classified.code, message: t.errBusy, retryable: true };
     }
-    return { code: 'other', message: t.errGenFailed, retryable: true };
+    if (classified.code === 'no_key') {
+      return { code: classified.code, message: t.errNoKey, retryable: false };
+    }
+    return {
+      code: classified.code,
+      message: classified.userMessage || t.errGenFailed,
+      retryable: classified.retryable,
+    };
   };
 
   const handleGenerate = async (overrideTopic?: string) => {
@@ -2865,6 +2874,7 @@ export default function GuidedWorkspace({
                                 {q.kind !== 'section' && q.kind !== 'drawing' && (
                                   <div className="mt-1.5 flex items-center gap-2">
                                     <QuestionAIActions
+                                      paper={activePaper}
                                       question={q}
                                       qLang={qLang}
                                       uiLang={uiLang}

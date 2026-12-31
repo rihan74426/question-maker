@@ -1,5 +1,15 @@
 import { useState } from 'react';
-import { ArrowLeftRight, Columns2, Layers, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Columns2,
+  CopyPlus,
+  Layers,
+  Merge,
+  Plus,
+  RotateCcw,
+  SeparatorVertical,
+  SlidersHorizontal,
+} from 'lucide-react';
 import type { QuestionPaper, UILang } from '../types';
 import {
   executePaperCommand,
@@ -18,6 +28,7 @@ const LABELS = {
   en: {
     trigger: 'Columns',
     title: 'Column layout',
+    region: 'Region',
     mode: 'Flow mode',
     continuous: 'Continuous',
     continuousDesc: 'Questions flow naturally from Col 1 → Col 2',
@@ -25,12 +36,18 @@ const LABELS = {
     independentDesc: 'Each column keeps its own questions & overflow',
     split: 'Column split',
     gap: 'Column gap',
+    rule: 'Divider line',
     swap: 'Swap columns',
+    merge: 'Merge into 1 column',
+    addCol: 'Add 2nd column',
+    dupCol: 'Duplicate column',
     reset: 'Reset to default',
-    needTwoCols: 'Switch to 2 columns in Page Setup to unlock width & swap controls.',
+    singleColHint: 'Currently using 1 full-width column. Add a second column or duplicate this layout.',
     col1: 'Col 1',
     col2: 'Col 2',
     swapped: 'Columns swapped.',
+    merged: 'Columns merged into one.',
+    added: 'Second column added.',
     modeIndep: 'Independent column mode enabled.',
     modeCont: 'Continuous flow mode restored.',
     resetDone: 'Layout reset to default.',
@@ -38,6 +55,7 @@ const LABELS = {
   bn: {
     trigger: 'কলাম',
     title: 'কলাম লেআউট',
+    region: 'অংশ',
     mode: 'ফ্লো মোড',
     continuous: 'ধারাবাহিক',
     continuousDesc: 'প্রশ্নগুলো স্বাভাবিকভাবে কলাম ১ → কলাম ২ এ যাবে',
@@ -45,12 +63,18 @@ const LABELS = {
     independentDesc: 'প্রতিটি কলাম নিজের প্রশ্ন ও ওভারফ্লো আলাদা রাখবে',
     split: 'কলামের প্রস্থ অনুপাত',
     gap: 'কলামের ফাঁকা জায়গা',
+    rule: 'মাঝের দাগ',
     swap: 'কলাম অদলবদল',
+    merge: '১ কলামে একত্র করুন',
+    addCol: '২য় কলাম যোগ করুন',
+    dupCol: 'কলাম ডুপ্লিকেট করুন',
     reset: 'ডিফল্টে রিসেট',
-    needTwoCols: 'প্রস্থ ও অদলবদল ব্যবহার করতে পেজ সেটআপে ২ কলাম চালু করুন।',
+    singleColHint: 'এখন ১টি কলাম চালু আছে। চাইলে ২য় কলাম যোগ বা ডুপ্লিকেট করুন।',
     col1: 'কলাম ১',
     col2: 'কলাম ২',
     swapped: 'কলাম অদলবদল করা হয়েছে।',
+    merged: 'কলাম দুটি একত্র করা হয়েছে।',
+    added: 'দ্বিতীয় কলাম যোগ করা হয়েছে।',
     modeIndep: 'স্বতন্ত্র কলাম মোড চালু হয়েছে।',
     modeCont: 'ধারাবাহিক ফ্লো মোড চালু হয়েছে।',
     resetDone: 'লেআউট ডিফল্টে ফিরেছে।',
@@ -58,6 +82,7 @@ const LABELS = {
   ar: {
     trigger: 'الأعمدة',
     title: 'تخطيط الأعمدة',
+    region: 'القسم',
     mode: 'وضع التدفق',
     continuous: 'متصل',
     continuousDesc: 'تتدفق الأسئلة تلقائياً من العمود ١ إلى ٢',
@@ -65,12 +90,18 @@ const LABELS = {
     independentDesc: 'يحتفظ كل عمود بأسئلته وتجاوزه بشكل منفصل',
     split: 'نسبة عرض الأعمدة',
     gap: 'المسافة بين الأعمدة',
+    rule: 'خط الفصل',
     swap: 'تبديل الأعمدة',
+    merge: 'دمج في عمود واحد',
+    addCol: 'إضافة عمود ثانٍ',
+    dupCol: 'تكرار العمود',
     reset: 'إعادة الضبط',
-    needTwoCols: 'فعّل عمودين في إعداد الصفحة للتحكم في العرض والتبديل.',
+    singleColHint: 'يُستخدم عمود واحد حالياً. يمكنك إضافة عمود ثانٍ أو تكراره.',
     col1: 'عمود ١',
     col2: 'عمود ٢',
     swapped: 'تم تبديل الأعمدة.',
+    merged: 'تم دمج العمودين في عمود واحد.',
+    added: 'تمت إضافة العمود الثاني.',
     modeIndep: 'تم تفعيل وضع الأعمدة المستقلة.',
     modeCont: 'تمت استعادة التدفق المتصل.',
     resetDone: 'تمت إعادة التخطيط للوضع الافتراضي.',
@@ -84,10 +115,12 @@ export default function ColumnControls({
   onNotify,
 }: ColumnControlsProps) {
   const [open, setOpen] = useState(false);
+  const [selectedRegionIdx, setSelectedRegionIdx] = useState(0);
   const t = LABELS[uiLang] ?? LABELS.en;
   const layout = resolvePaperLayout(paper);
-  const region = layout.regions[0];
-  const isTwoCol = paper.settings.columns === 2 && region.columns.length === 2;
+  const safeRegionIdx = Math.min(selectedRegionIdx, Math.max(0, layout.regions.length - 1));
+  const region = layout.regions[safeRegionIdx];
+  const isTwoCol = region.columns.length === 2;
   const fractions = isTwoCol ? getColumnFractions(region.columns) : [1];
   const col1Pct = Math.round((fractions[0] ?? 0.5) * 100);
 
@@ -153,10 +186,69 @@ export default function ColumnControls({
               )}
             </div>
 
+            {layout.regions.length > 1 && (
+              <div className="mb-3 flex flex-wrap gap-1">
+                {layout.regions.map((reg, idx) => (
+                  <button
+                    key={reg.id}
+                    type="button"
+                    onClick={() => setSelectedRegionIdx(idx)}
+                    className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                      idx === safeRegionIdx
+                        ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                        : 'border-[#DCE1E8] text-[#475569] hover:bg-[#F8FAFC]'
+                    }`}
+                  >
+                    {t.region} {idx + 1}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {!isTwoCol ? (
-              <p className="rounded-lg bg-[#F8FAFC] p-2.5 text-xs text-[#475569] dark:bg-[#1E293B] dark:text-[#CBD5E1]">
-                {t.needTwoCols}
-              </p>
+              <div className="space-y-2.5">
+                <p className="rounded-lg bg-[#F8FAFC] p-2.5 text-xs text-[#475569] dark:bg-[#1E293B] dark:text-[#CBD5E1]">
+                  {t.singleColHint}
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    runCmd(
+                      {
+                        type: 'column.duplicate',
+                        regionId: region.id,
+                        columnId: region.columns[0].id,
+                        withContent: false,
+                      },
+                      t.added
+                    )
+                  }
+                  className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F5E4D] text-xs font-medium text-white transition hover:bg-[#0B4A3D]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t.addCol}
+                </button>
+                {region.mode === 'independent' && paper.questions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runCmd(
+                        {
+                          type: 'column.duplicate',
+                          regionId: region.id,
+                          columnId: region.columns[0].id,
+                          withContent: true,
+                        },
+                        t.added
+                      )
+                    }
+                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] text-xs font-medium text-[#1E293B] transition hover:bg-[#E2E8F0] dark:border-[#334155] dark:bg-[#1E293B] dark:text-[#E2E8F0]"
+                  >
+                    <CopyPlus className="h-3.5 w-3.5" />
+                    {t.dupCol}
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="space-y-3.5">
                 {/* Mode selector */}
@@ -282,25 +374,64 @@ export default function ColumnControls({
                   />
                 </div>
 
-                {/* Swap columns */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    runCmd(
-                      {
-                        type: 'column.move',
+                {/* Divider rule toggle */}
+                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-xs text-[#334155] dark:border-[#334155] dark:text-[#E2E8F0]">
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <SeparatorVertical className="h-3.5 w-3.5 text-[#0F5E4D]" />
+                    {t.rule}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={region.rule}
+                    onChange={(e) =>
+                      runCmd({
+                        type: 'layout.toggleRule',
                         regionId: region.id,
-                        columnId: region.columns[0].id,
-                        destinationRegionId: region.id,
-                      },
-                      t.swapped
-                    )
-                  }
-                  className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] text-xs font-medium text-[#1E293B] transition hover:bg-[#E2E8F0] dark:border-[#334155] dark:bg-[#1E293B] dark:text-[#E2E8F0] dark:hover:bg-[#334155]"
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5" />
-                  {t.swap}
-                </button>
+                        rule: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 accent-[#0F5E4D]"
+                  />
+                </label>
+
+                {/* Swap & merge columns */}
+                <div className="grid grid-cols-1 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runCmd(
+                        {
+                          type: 'column.move',
+                          regionId: region.id,
+                          columnId: region.columns[0].id,
+                          destinationRegionId: region.id,
+                        },
+                        t.swapped
+                      )
+                    }
+                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] text-xs font-medium text-[#1E293B] transition hover:bg-[#E2E8F0] dark:border-[#334155] dark:bg-[#1E293B] dark:text-[#E2E8F0] dark:hover:bg-[#334155]"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" />
+                    {t.swap}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runCmd(
+                        {
+                          type: 'column.merge',
+                          regionId: region.id,
+                          columnIds: region.columns.map((c) => c.id),
+                        },
+                        t.merged
+                      )
+                    }
+                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[#DCE1E8] bg-white text-xs font-medium text-[#475569] transition hover:border-[#0F5E4D] hover:bg-[#F8FAFC] hover:text-[#0F172A] dark:border-[#334155] dark:bg-[#0F172A] dark:text-[#CBD5E1]"
+                  >
+                    <Merge className="h-3.5 w-3.5" />
+                    {t.merge}
+                  </button>
+                </div>
               </div>
             )}
           </div>

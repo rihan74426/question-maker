@@ -1,12 +1,15 @@
-import { useState } from 'react';
-import { Check, Loader2, Sparkles, X } from 'lucide-react';
-import { AISettings, PaperLang, PaperPurpose, PaperQuestion, UILang } from '../types';
+import { useRef, useState } from 'react';
+import { AlertTriangle, Check, Loader2, Sparkles, X } from 'lucide-react';
+import { AISettings, PaperLang, PaperPurpose, PaperQuestion, QuestionPaper, UILang } from '../types';
 import { AIProgressEvent, FriendlyAIError, generateQuestionsJSON } from '../ai/client';
+import { buildAIContext, classifyAIError } from '../ai/context';
 import { PendingQuestionAIDiff, computeQuestionDiff } from '../domain/aiDiffs';
+import { getPaperRevision } from '../domain/paperEngine';
 
 type QuestionAIActionId = 'easier' | 'harder' | 'polish' | 'explain' | 'rewrite';
 
 interface QuestionAIActionsProps {
+  paper?: QuestionPaper;
   question: PaperQuestion;
   qLang: PaperLang;
   uiLang: UILang;
@@ -64,6 +67,7 @@ function buildQuestionActionPrompt(
 }
 
 export default function QuestionAIActions({
+  paper,
   question,
   qLang,
   uiLang,
@@ -75,12 +79,33 @@ export default function QuestionAIActions({
   const [open, setOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<QuestionAIActionId | null>(null);
   const [progressDetail, setProgressDetail] = useState<string | null>(null);
-  const [pendingDiff, setPendingDiff] = useState<PendingQuestionAIDiff | null>(null);
-  const [error, setError] = useState<{ msg: string; needsKey?: boolean; action?: QuestionAIActionId } | null>(null);
+  const [pendingDiff, setPendingDiff] = useState<
+    (PendingQuestionAIDiff & { baseRevision?: number; originalSnapshot: string }) | null
+  >(null);
+  const [error, setError] = useState<{ msg: string; needsKey?: boolean; action?: QuestionAIActionId; retryable?: boolean } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   if (question.kind === 'section' || question.kind === 'drawing') return null;
 
+  const currentSnapshot = JSON.stringify({
+    text: question.text,
+    marks: question.marks,
+    options: question.options,
+    answerIndex: question.answerIndex,
+    answerText: question.answerText,
+  });
+
+  const handleCancel = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusyAction(null);
+    setProgressDetail(null);
+  };
+
   const runAction = async (action: QuestionAIActionId) => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setError(null);
     setBusyAction(action);
     setProgressDetail(
@@ -90,16 +115,29 @@ export default function QuestionAIActions({
         ? 'جارٍ الاتصال بالخادم…'
         : 'Connecting to AI server…'
     );
+    const snapshotAtStart = currentSnapshot;
+    const baseRevision = paper ? getPaperRevision(paper) : undefined;
     try {
       const useCustomKey = Boolean(aiSettings.apiKey.trim());
-      const prompt = buildQuestionActionPrompt(question, action, qLang);
+      const basePrompt = buildQuestionActionPrompt(question, action, qLang);
+      const ctx = paper
+        ? buildAIContext(paper, {
+            scope: 'question',
+            targetIds: [question.id],
+            prompt: basePrompt,
+          })
+        : null;
+      const contextPrefix = ctx
+        ? `[Context: Class="${ctx.className || 'General'}", Subject="${ctx.subject || 'General'}", Scope="question", ReqId="${ctx.requestId}"]\n`
+        : '';
       const res = await generateQuestionsJSON(
         aiSettings,
-        prompt,
+        `${contextPrefix}${basePrompt}`,
         qLang,
         paperPurpose,
         useCustomKey,
         {
+          signal: ctrl.signal,
           onProgress: (evt: AIProgressEvent) => {
             if (evt.detail) {
               setProgressDetail(evt.detail);
@@ -110,6 +148,7 @@ export default function QuestionAIActions({
           },
         }
       );
+      if (ctrl.signal.aborted) return;
       const updated = res.questions[0];
       if (!updated) throw new Error('No updated question returned.');
 
@@ -184,25 +223,37 @@ export default function QuestionAIActions({
           original: question,
           proposedPatch: patch,
           changes,
+          baseRevision,
+          originalSnapshot: snapshotAtStart,
         });
       }
     } catch (err) {
+      if (ctrl.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        return;
+      }
       const needsKey =
         err instanceof FriendlyAIError &&
         (err.code === 'ai_not_configured' || err.code === 'daily_quota_reached');
-      setError({
-        msg:
-          err instanceof Error
-            ? err.message
-            : uiLang === 'bn'
-            ? 'এই মুহূর্তে আপডেট করা যায়নি।'
-            : uiLang === 'ar'
-            ? 'تعذر تحديث هذا السؤال الآن.'
-            : 'Could not update this question right now.',
-        needsKey,
-        action,
-      });
+      if (err instanceof FriendlyAIError) {
+        setError({
+          msg: err.message,
+          needsKey,
+          retryable: err.retryable,
+          action,
+        });
+      } else {
+        const classified = classifyAIError(err);
+        setError({
+          msg: classified.userMessage,
+          needsKey: classified.code === 'no_key',
+          retryable: classified.retryable,
+          action,
+        });
+      }
     } finally {
+      if (abortRef.current === ctrl) {
+        abortRef.current = null;
+      }
       setBusyAction(null);
       setProgressDetail(null);
     }
@@ -260,60 +311,96 @@ export default function QuestionAIActions({
         })}
       </div>
 
-      {pendingDiff && (
-        <div className="space-y-2 rounded-lg border border-[#0F5E4D]/35 bg-white p-2.5 text-[11px]">
-          <div className="font-semibold text-[#0F5E4D]">
-            {uiLang === 'bn'
-              ? `প্রস্তাবিত পরিবর্তন (${pendingDiff.actionLabel})`
-              : uiLang === 'ar'
-              ? `التغيير المقترح (${pendingDiff.actionLabel})`
-              : `Suggested change (${pendingDiff.actionLabel})`}
-          </div>
-          <div className="space-y-1.5">
-            {pendingDiff.changes.slice(0, 4).map((ch) => (
-              <div key={ch.field} className="space-y-0.5 rounded border border-[#E2E6EC] bg-[#FAFBFD] p-1.5">
-                <div className="text-[10px] font-semibold uppercase text-[#64748B]">{ch.field}</div>
-                <div className="line-through decoration-[#DC2626]/60 text-[#64748B]">{ch.before}</div>
-                <div className="font-medium text-[#0F5E4D]">{ch.after}</div>
+      {pendingDiff && (() => {
+        const hasEditConflict = pendingDiff.originalSnapshot !== currentSnapshot;
+        return (
+          <div className="space-y-2 rounded-lg border border-[#0F5E4D]/35 bg-white p-2.5 text-[11px]">
+            <div className="font-semibold text-[#0F5E4D]">
+              {uiLang === 'bn'
+                ? `প্রস্তাবিত পরিবর্তন (${pendingDiff.actionLabel})`
+                : uiLang === 'ar'
+                ? `التغيير المقترح (${pendingDiff.actionLabel})`
+                : `Suggested change (${pendingDiff.actionLabel})`}
+            </div>
+            {hasEditConflict && (
+              <div className="flex items-start gap-1.5 rounded border border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {uiLang === 'bn'
+                    ? 'AI চলার সময় এই প্রশ্নটি বদলানো হয়েছে। প্রয়োগের আগে যাচাই করুন।'
+                    : uiLang === 'ar'
+                    ? 'تم تعديل هذا السؤال أثناء عمل الذكاء الاصطناعي. راجع التغيير قبل تطبيقه.'
+                    : 'This question changed while AI was running. Confirm before overwriting.'}
+                </span>
               </div>
-            ))}
+            )}
+            <div className="space-y-1.5">
+              {pendingDiff.changes.slice(0, 4).map((ch) => (
+                <div key={ch.field} className="space-y-0.5 rounded border border-[#E2E6EC] bg-[#FAFBFD] p-1.5">
+                  <div className="text-[10px] font-semibold uppercase text-[#64748B]">{ch.field}</div>
+                  <div className="line-through decoration-[#DC2626]/60 text-[#64748B]">{ch.before}</div>
+                  <div className="font-medium text-[#0F5E4D]">{ch.after}</div>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onApplyPatch(pendingDiff.proposedPatch);
+                  setPendingDiff(null);
+                  setOpen(false);
+                }}
+                className="inline-flex min-h-[28px] items-center gap-1 rounded-md bg-[#0F5E4D] px-2.5 py-1 font-medium text-white hover:bg-[#0B4A3C]"
+              >
+                <Check className="h-3 w-3" />
+                {hasEditConflict
+                  ? uiLang === 'bn'
+                    ? 'তবুও বসান'
+                    : uiLang === 'ar'
+                    ? 'تطبيق رغم التعديل'
+                    : 'Overwrite anyway'
+                  : uiLang === 'bn'
+                  ? 'গ্রহণ করুন'
+                  : uiLang === 'ar'
+                  ? 'قبول'
+                  : 'Accept'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingDiff(null);
+                }}
+                className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 py-1 font-medium text-[#475569] hover:bg-[#F8FAFC]"
+              >
+                <X className="h-3 w-3" />
+                {uiLang === 'bn' ? 'বাতিল' : uiLang === 'ar' ? 'رفض' : 'Reject'}
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                onApplyPatch(pendingDiff.proposedPatch);
-                setPendingDiff(null);
-                setOpen(false);
-              }}
-              className="inline-flex min-h-[28px] items-center gap-1 rounded-md bg-[#0F5E4D] px-2.5 py-1 font-medium text-white hover:bg-[#0B4A3C]"
-            >
-              <Check className="h-3 w-3" />
-              {uiLang === 'bn' ? 'গ্রহণ করুন' : uiLang === 'ar' ? 'قبول' : 'Accept'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPendingDiff(null)}
-              className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-[#DCE1E8] bg-white px-2.5 py-1 font-medium text-[#475569] hover:bg-[#F8FAFC]"
-            >
-              <X className="h-3 w-3" />
-              {uiLang === 'bn' ? 'বাতিল' : uiLang === 'ar' ? 'رفض' : 'Reject'}
-            </button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {busyAction && progressDetail && (
-        <div role="status" aria-live="polite" className="flex items-center gap-1.5 text-[11px] font-medium text-[#0F5E4D]">
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-          <span className="truncate">{progressDetail}</span>
+      {busyAction && (
+        <div role="status" aria-live="polite" className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#0F5E4D]">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+            <span className="truncate">{progressDetail || 'Working…'}</span>
+          </span>
+          <button
+            type="button"
+            onClick={handleCancel}
+            className="shrink-0 rounded border border-[#DCE1E8] bg-white px-2 py-0.5 text-[10px] font-medium text-[#475569] hover:bg-[#F8FAFC]"
+          >
+            {uiLang === 'bn' ? 'বাতিল' : uiLang === 'ar' ? 'إلغاء' : 'Cancel'}
+          </button>
         </div>
       )}
 
       {error && (
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#991B1B]">
           <span>{error.msg}</span>
-          {error.action && !error.needsKey && busyAction === null && (
+          {error.action && !error.needsKey && error.retryable !== false && busyAction === null && (
             <button
               type="button"
               onClick={() => void runAction(error.action!)}

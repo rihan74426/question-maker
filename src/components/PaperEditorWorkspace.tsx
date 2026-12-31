@@ -73,6 +73,7 @@ import {
   FriendlyAIError,
   generateQuestionsJSON,
 } from '../ai/client';
+import { buildAIContext, classifyAIError } from '../ai/context';
 import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/html';
 import { exportPaperByMode } from '../export/unifiedExport';
 import { DRAWING_SHAPE_OPTIONS } from './DrawingShape';
@@ -752,9 +753,13 @@ export default function PaperEditorWorkspace({
       startedAt,
     });
     try {
+      const ctx = buildAIContext(activePaper, {
+        scope: 'paper',
+        prompt: query,
+      });
       const res = await generateQuestionsJSON(
         aiSettings,
-        query,
+        `[Context: Class="${ctx.className || 'General'}", Subject="${ctx.subject || 'General'}", Scope="paper", ReqId="${ctx.requestId}"]\n${ctx.prompt}`,
         activePaper.settings.paperLang,
         activePaper.settings.paperPurpose ?? 'question-paper',
         useCustomKey,
@@ -780,15 +785,16 @@ export default function PaperEditorWorkspace({
       setQuickPrompt('');
     } catch (err) {
       if (abortController.signal.aborted) return;
-      setQuickErrorNeedsKey(
-        err instanceof FriendlyAIError &&
-          (err.code === 'ai_not_configured' || err.code === 'daily_quota_reached')
-      );
-      setQuickError(
-        err instanceof Error
-          ? err.message
-          : 'Connection failed. Your paper is safe.'
-      );
+      if (err instanceof FriendlyAIError) {
+        setQuickErrorNeedsKey(
+          err.code === 'ai_not_configured' || err.code === 'daily_quota_reached'
+        );
+        setQuickError(err.message);
+      } else {
+        const classified = classifyAIError(err);
+        setQuickErrorNeedsKey(classified.code === 'no_key');
+        setQuickError(classified.userMessage);
+      }
     } finally {
       if (quickAbortRef.current === abortController) {
         quickAbortRef.current = null;
@@ -2544,6 +2550,7 @@ export default function PaperEditorWorkspace({
                       <div className="mt-2 space-y-2">
                         {q.kind !== 'section' && q.kind !== 'drawing' && (
                           <QuestionAIActions
+                            paper={activePaper}
                             question={q}
                             qLang={q.lang ?? activePaper.settings.paperLang}
                             uiLang={uiLang}

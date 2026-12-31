@@ -77,6 +77,8 @@ import LandingPage from './components/LandingPage';
 import GuidedWorkspace from './components/GuidedWorkspace';
 import PaperEditorWorkspace from './components/PaperEditorWorkspace';
 import SettingsModal from './components/SettingsModal';
+import NotificationBadge from './components/NotificationBadge';
+import { useAdminSession } from './support/AdminSessionContext';
 import FeedbackModal from './components/FeedbackModal';
 import AIPanel from './components/AIPanel';
 import PatternsModal from './components/PatternsModal';
@@ -140,6 +142,7 @@ export default function App() {
     builtInAiConfigured: false,
     builtInAiModel: 'openrouter/free',
   });
+  const { token: adminToken, summary: adminSummary } = useAdminSession();
 
   const s = STRINGS[uiLang];
   const allPatterns = useMemo(
@@ -810,6 +813,13 @@ export default function App() {
             >
               <Settings className="h-3.5 w-3.5" />
               {s.settingsBtn}
+              {adminToken && adminSummary && adminSummary.unread > 0 && (
+                <NotificationBadge
+                  count={adminSummary.unread}
+                  tone="unread"
+                  label={`${adminSummary.unread} unread support tickets`}
+                />
+              )}
             </button>
           </nav>
 
