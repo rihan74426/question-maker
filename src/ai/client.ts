@@ -6,8 +6,10 @@ import {
   GeneratePaperResponse,
   buildGeneratePrompts,
   buildRepairPrompt,
+  deduplicateInstructions,
   extractJsonObjectFromText,
   isBlurryOCRText,
+  mentionsWordBox,
   validateGeneratedPaper,
 } from './contract';
 import { getProviderInfo } from './providers';
@@ -249,6 +251,7 @@ export function contractQuestionToPaperQuestion(
     marks: cq.marks,
     source: 'ai',
     answerText: cq.explanation,
+    ...(Array.isArray(cq.wordBank) && cq.wordBank.length > 0 ? { wordBank: [...cq.wordBank] } : {}),
   };
 
   if (cq.type === 'mcq') {
@@ -585,6 +588,70 @@ export async function extractTextViaVision(
   return { text, blurry: isBlurryOCRText(text) };
 }
 
+export interface MultiPhotoGenerateOptions {
+  language: PaperLang;
+  mode: 'generate' | 'recreate';
+  questionCount: number;
+  className?: string;
+  subject?: string;
+  presetDirective?: string;
+  customPrompt?: string;
+  paperPurpose?: PaperPurpose;
+}
+
+export async function generatePaperFromPhotos(
+  images: string[],
+  options: MultiPhotoGenerateOptions,
+  opts?: AIRequestOptions
+): Promise<GeneratedCheckResult & { model?: string }> {
+  const res = await fetchAIWithProgress<{
+    questionsRaw?: unknown;
+    meta?: { model?: string };
+    error?: string;
+    message?: string;
+    retryable?: boolean;
+  }>(
+    '/api/ai/vision-multi',
+    {
+      images,
+      language: options.language,
+      mode: options.mode,
+      questionCount: options.questionCount,
+      className: options.className,
+      subject: options.subject,
+      presetDirective: options.presetDirective,
+      customPrompt: options.customPrompt,
+      paperPurpose: options.paperPurpose ?? 'question-paper',
+    },
+    opts
+  );
+
+  const data = res.data;
+  if (!res.ok) {
+    const code =
+      data.error === 'generation_failed' ||
+      data.error === 'provider_busy' ||
+      data.error === 'rate_limited' ||
+      data.error === 'daily_quota_reached' ||
+      data.error === 'ai_not_configured' ||
+      data.error === 'invalid_request'
+        ? data.error
+        : 'other';
+    throw new FriendlyAIError(
+      code,
+      data.message || data.error || 'Could not analyze the uploaded photos right now.',
+      Boolean(data.retryable ?? true)
+    );
+  }
+
+  const normalized = normalizeAIQuestions(
+    data.questionsRaw,
+    options.language,
+    options.paperPurpose ?? 'question-paper'
+  );
+  return { ...normalized, model: data.meta?.model };
+}
+
 export async function testAIConnection(settings: AISettings): Promise<string> {
   const reply = await callAIChat(settings, 'Reply with the single word: OK');
   return reply.trim().slice(0, 40) || 'OK';
@@ -648,7 +715,7 @@ export function normalizeAIQuestions(
   const questions: PaperQuestion[] = rawList.map((item, idx) => {
     const kindRaw = String(item.kind || item.type || 'short').toLowerCase() as QuestionKind;
     const kind: QuestionKind = VALID_KINDS.has(kindRaw) ? kindRaw : 'short';
-    const text = String(item.text ?? '').trim();
+    const text = deduplicateInstructions(String(item.text ?? '').trim());
 
     if (kind !== 'section' && text) {
       const key = text.toLowerCase();
@@ -671,6 +738,15 @@ export function normalizeAIQuestions(
     if (typeof item.topic === 'string') q.topic = item.topic;
     if (typeof item.answerText === 'string') q.answerText = item.answerText;
     if (typeof item.explanation === 'string' && !q.answerText) q.answerText = item.explanation;
+    if (Array.isArray(item.wordBank)) {
+      const cleanedBank = item.wordBank
+        .map((w) => String(w ?? '').trim().slice(0, 60))
+        .filter(Boolean)
+        .slice(0, 30);
+      if (cleanedBank.length > 0) {
+        q.wordBank = cleanedBank;
+      }
+    }
 
     if (kind === 'mcq') {
       if (typeof item.stem === 'string' && item.stem.trim()) q.stem = item.stem.trim();
@@ -842,6 +918,17 @@ export function normalizeAIQuestions(
           : 0;
     }
 
+    if (
+      (kind === 'fill' || kind === 'group') &&
+      mentionsWordBox(text) &&
+      (!q.wordBank || q.wordBank.length === 0) &&
+      !q.wordList?.trim()
+    ) {
+      warnings.push(
+        `Question #${idx + 1} mentions a word box, but no word box list was provided — add words before printing.`
+      );
+    }
+
     return q;
   });
 
@@ -915,10 +1002,10 @@ export async function generateQuestionsJSON(
   "questions": [
     { "kind": "section", "text": "Section title", "subtitle": "optional", "marks": 0 },
     { "kind": "mcq", "text": "prompt (use $LaTeX$ for maths)", "statements": ["optional i)", "optional ii)", "optional iii)"], "statementPrompt": "optional", "marks": 1, "options": ["A","B","C","D"], "answerIndex": 0, "topic": "optional" },
-    { "kind": "fill", "text": "Sentence with ___ blank", "marks": 1, "answerText": "answer" },
+    { "kind": "fill", "text": "Sentence with ___ blank", "wordBank": ["optional", "clue", "box"], "marks": 1, "answerText": "answer" },
     { "kind": "short", "text": "Short question", "marks": 2, "answerText": "sample answer" },
     { "kind": "cq", "text": "Stem / Uddipok", "marks": 10, "parts": [{"label":"ক","text":"...","marks":1},{"label":"খ","text":"...","marks":2},{"label":"গ","text":"...","marks":3},{"label":"ঘ","text":"...","marks":4}] },
-    { "kind": "group", "text": "Group prompt", "choiceNote": "optional", "wordList": "optional", "wordListBoxed": false, "subCols": 1, "subItems": [{"text":"...","marks":1}], "marks": 5 },
+    { "kind": "group", "text": "Group prompt", "choiceNote": "optional", "wordList": "optional", "wordListBoxed": false, "wordBank": ["optional", "boxed", "words"], "subCols": 1, "subItems": [{"text":"...","marks":1}], "marks": 5 },
     { "kind": "passage", "text": "Read the passage and answer:", "passageTitle": "", "passageBody": "...", "marks": 0 },
     { "kind": "table", "text": "Match Column A with Column B", "tableHeaders": ["Column A","Column B"], "tableRows": [["a","b"]], "marks": 5 },
     { "kind": "grid", "text": "Fill boxes", "gridMode": "fill", "gridCols": 5, "gridRows": 1, "gridCells": ["A","","C","","E"], "marks": 5 },
@@ -928,7 +1015,12 @@ export async function generateQuestionsJSON(
 }
 Target language: ${paperLang === 'bn' ? 'Bangla (বাংলা)' : paperLang === 'ar' ? 'Arabic (العربية with proper harakat where helpful)' : 'English'}.
 Context: ${modeNote}
-Rules: Every MCQ must have exactly 4 options and a valid 0-based answerIndex. Use $...$ for math equations. Avoid duplicate questions.`;
+Rules:
+- Every MCQ must have exactly 4 options and a valid 0-based answerIndex.
+- Use $...$ for math equations. Avoid duplicate questions.
+- NEVER repeat duplicate instruction sentences inside one item.
+- Whenever a fill/group mentions a Word Box, Clues Box, or Preposition Box, ALWAYS populate "wordBank" (string array, e.g. ["2 × in","of × 3","on","from"]).
+- Keep Arabic harakat/tashkeel intact when Arabic words or verses are included.`;
 
   const fullPrompt = `${schemaInstruction}\n\nTeacher request:\n${userInstruction}`;
 

@@ -113,6 +113,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [aiOpen, setAIOpen] = useState(false);
+  const [aiInitialTab, setAIInitialTab] = useState<'quick' | 'pattern' | 'photo'>('quick');
   const [patternsOpen, setPatternsOpen] = useState(false);
   const [bankOpen, setBankOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
@@ -985,6 +986,10 @@ export default function App() {
             onRedo={handleRedo}
             onOpenPatterns={() => setPatternsOpen(true)}
             onOpenBank={() => setBankOpen(true)}
+            onOpenAI={(tab) => {
+              setAIInitialTab(tab ?? 'quick');
+              setAIOpen(true);
+            }}
             onOpenSettings={openSettingsWithTab}
             onInsertAIQuestions={handleInsertAIQuestions}
             aiConflict={aiConflict}
@@ -1035,7 +1040,10 @@ export default function App() {
             onRedo={handleRedo}
             onOpenPatterns={() => setPatternsOpen(true)}
             onOpenBank={() => setBankOpen(true)}
-            onOpenAI={() => setAIOpen(true)}
+            onOpenAI={() => {
+              setAIInitialTab('quick');
+              setAIOpen(true);
+            }}
             onOpenAISettings={() => openSettingsWithTab('ai')}
             onInsertAIQuestions={handleInsertAIQuestions}
             aiConflict={aiConflict}
@@ -1101,6 +1109,7 @@ export default function App() {
       {activePaper && (
         <AIPanel
           open={aiOpen}
+          initialTab={aiInitialTab}
           uiLang={uiLang}
           aiSettings={aiSettings}
           builtInAi={builtInAi}
@@ -1108,6 +1117,12 @@ export default function App() {
           activePattern={activePattern}
           onClose={() => setAIOpen(false)}
           onOpenSettings={() => setSettingsOpen(true)}
+          onApplySettings={(patch) =>
+            handleUpdatePaper({
+              ...activePaper,
+              settings: { ...activePaper.settings, ...patch },
+            })
+          }
           onInsertQuestions={handleInsertAIQuestions}
         />
       )}

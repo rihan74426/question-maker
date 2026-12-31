@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Columns2,
@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import type { QuestionPaper, UILang } from '../types';
+import AnchoredPopover from './AnchoredPopover';
 import {
   executePaperCommand,
   getColumnFractions,
@@ -116,6 +117,7 @@ export default function ColumnControls({
 }: ColumnControlsProps) {
   const [open, setOpen] = useState(false);
   const [selectedRegionIdx, setSelectedRegionIdx] = useState(0);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const t = LABELS[uiLang] ?? LABELS.en;
   const layout = resolvePaperLayout(paper);
   const safeRegionIdx = Math.min(selectedRegionIdx, Math.max(0, layout.regions.length - 1));
@@ -140,37 +142,30 @@ export default function ColumnControls({
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-label={t.title}
-        className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+        className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
           open || region.mode === 'independent'
-            ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D] dark:border-[#10B981] dark:bg-[#064E3B]/40 dark:text-[#6EE7B7]'
-            : 'border-[#DCE1E8] bg-white text-[#374151] hover:bg-[#F3F4F6] dark:border-[#334155] dark:bg-[#1E293B] dark:text-[#E2E8F0]'
+            ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+            : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] hover:border-[#0F5E4D] hover:text-[#0F5E4D]'
         }`}
       >
         <Columns2 className="h-3.5 w-3.5" />
         <span className="hidden sm:inline">{t.trigger}</span>
-        {region.mode === 'independent' && (
-          <span className="h-1.5 w-1.5 rounded-full bg-[#0F5E4D] dark:bg-[#34D399]" />
-        )}
       </button>
 
-      {open && (
-        <>
-          <div
-            className="fixed inset-0 z-40"
-            onClick={() => setOpen(false)}
-            aria-hidden="true"
-          />
-          <div
-            role="dialog"
-            aria-label={t.title}
-            className="absolute end-0 top-10 z-50 w-72 rounded-xl border border-[#DCE1E8] bg-white p-3.5 text-start shadow-xl dark:border-[#334155] dark:bg-[#0F172A]"
-          >
+      <AnchoredPopover
+        open={open}
+        anchorRef={triggerRef}
+        onClose={() => setOpen(false)}
+        widthPx={288}
+        ariaLabel={t.title}
+      >
             <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827] dark:text-[#F8FAFC]">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#17202A]">
                 <SlidersHorizontal className="h-3.5 w-3.5 text-[#0F5E4D]" />
                 {t.title}
               </div>
@@ -434,9 +429,7 @@ export default function ColumnControls({
                 </div>
               </div>
             )}
-          </div>
-        </>
-      )}
+      </AnchoredPopover>
     </div>
   );
 }

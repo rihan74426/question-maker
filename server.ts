@@ -65,9 +65,9 @@ app.use((req, res, next) => {
   next();
 });
 
-// Skip global 2MB JSON parser on /api/ai/vision so its dedicated 10MB parser handles phone photos cleanly
+// Skip global 2MB JSON parser on vision routes so their dedicated parsers handle phone photos cleanly
 app.use((req, res, next) => {
-  if (req.path === '/api/ai/vision') return next();
+  if (req.path === '/api/ai/vision' || req.path === '/api/ai/vision-multi') return next();
   express.json({ limit: '2mb' })(req, res, next);
 });
 
@@ -483,6 +483,47 @@ async function callGeminiVision(
     store: false,
   });
   return { content: (interaction.output_text ?? '').trim(), modelUsed: GEMINI_MODEL };
+}
+
+async function callGeminiMultiVision(
+  images: Array<{ mimeType: string; data: string }>,
+  systemInstruction: string,
+  userPrompt: string
+): Promise<{ content: string; modelUsed: string }> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new Error('gemini_not_configured');
+  }
+  const interaction = await ai.interactions.create({
+    model: GEMINI_MODEL,
+    system_instruction: systemInstruction,
+    input: [
+      ...images.map((img) => ({
+        type: 'image' as const,
+        mime_type: img.mimeType,
+        data: img.data,
+      })),
+      {
+        type: 'text' as const,
+        text: userPrompt,
+      },
+    ],
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+    },
+    generation_config: {
+      thinking_level: 'low',
+    },
+    store: false,
+  });
+  const text = (interaction.output_text ?? '').trim();
+  if (!text) {
+    const err = new Error('gemini_empty_response') as Error & { status?: number };
+    err.status = 502;
+    throw err;
+  }
+  return { content: text, modelUsed: GEMINI_MODEL };
 }
 
 function getOpenRouterApiKey(): string {
@@ -1391,18 +1432,21 @@ app.post('/api/ai/prompt', async (req, res) => {
 {
   "questions": [
     { "kind": "mcq", "text": "Question prompt (use $LaTeX$ for math)", "marks": 1, "options": ["Choice 1", "Choice 2", "Choice 3", "Choice 4"], "answerIndex": 0 },
-    { "kind": "fill", "text": "Sentence with ___ blank", "marks": 1, "answerText": "answer" },
+    { "kind": "fill", "text": "Sentence with ___ blank", "wordBank": ["optional", "clue", "box"], "marks": 1, "answerText": "answer" },
     { "kind": "short", "text": "Short question", "marks": 2, "answerText": "sample answer" },
     { "kind": "cq", "text": "Stem / Uddipok", "marks": 10, "parts": [{"label":"ক","text":"...","marks":1},{"label":"খ","text":"...","marks":2},{"label":"গ","text":"...","marks":3},{"label":"ঘ","text":"...","marks":4}] }
   ]
 }
-Other allowed kinds only when requested: "section", "group" (with subItems, optional wordList, wordListBoxed, subCols), "passage" (passageTitle, passageBody), "table" (tableHeaders, tableRows), "grid" (gridMode, gridCols, gridRows, gridCells), "drawing" (drawings), "writing" (boxCount, boxRows).
+Other allowed kinds only when requested: "section", "group" (with subItems, optional wordList, wordListBoxed, wordBank, subCols), "passage" (passageTitle, passageBody), "table" (tableHeaders, tableRows), "grid" (gridMode, gridCols, gridRows, gridCells), "drawing" (drawings), "writing" (boxCount, boxRows).
 Target language: ${langLabel}.
 Context: ${modeNote}
 Rules:
 - Put the 4 real answer choices directly inside "options" (never put placeholder "A","B","C","D").
 - Omit "statements" and "statementPrompt" on ordinary MCQs; ONLY include them if the teacher asks for multi-statement (বহুপদী i, ii, iii) MCQs.
 - Every MCQ must have exactly 4 non-empty options and a valid 0-based answerIndex.
+- Whenever a fill/group mentions a Word Box, Clues Box, or Preposition Box, ALWAYS populate "wordBank" as a string array (e.g. ["2 × in", "of × 3", "on", "from", "with", "to", "about"]).
+- NEVER repeat duplicate instructions inside the same question (do NOT emit both "Fill in each blank with a suitable word from the box" AND "Choose the correct word from the box").
+- Preserve Arabic harakat/tashkeel clearly when Arabic words or verses are requested.
 - Wrap every LaTeX math expression in single dollar signs, e.g. $\\\\frac{1}{2}$ (never bare \\\\frac).
 - Keep output concise and strictly valid JSON. Avoid duplicate questions.
 
@@ -1795,6 +1839,345 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
       unavailableCount: seqResult.unavailableFailures,
       triedModels: seqResult.triedModels,
     },
+    retryable: true,
+  });
+});
+
+app.post('/api/ai/vision-multi', express.json({ limit: '25mb' }), async (req, res) => {
+  const startedAt = Date.now();
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!checkAiRateLimit(ip)) {
+    res.status(429).json({
+      error: 'rate_limited',
+      message: 'Too many photo requests. Please wait a minute and try again.',
+      retryable: true,
+    });
+    return;
+  }
+
+  const geminiKey = getGeminiApiKey();
+  const xaiKey = getXaiApiKey();
+  const apiKey = getOpenRouterApiKey();
+  if (!geminiKey && !xaiKey && !apiKey) {
+    res.status(503).json({
+      error: 'ai_not_configured',
+      message: 'Built-in multi-photo AI helper is not configured yet.',
+      retryable: false,
+    });
+    return;
+  }
+
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const rawImages = Array.isArray(body.images) ? body.images : [];
+  if (rawImages.length < 1 || rawImages.length > 6) {
+    res.status(400).json({
+      error: 'invalid_request',
+      message: 'Please attach between 1 and 6 photos.',
+      retryable: false,
+    });
+    return;
+  }
+
+  const parsedImages: Array<{ mimeType: string; data: string; dataUrl: string }> = [];
+  for (let i = 0; i < rawImages.length; i++) {
+    const raw = typeof rawImages[i] === 'string' ? rawImages[i] : '';
+    const match = raw.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!match) {
+      res.status(400).json({
+        error: 'invalid_request',
+        message: `Photo #${i + 1} must be a valid JPEG, PNG, or WebP image.`,
+        retryable: false,
+      });
+      return;
+    }
+    const mimeType = match[1];
+    const cleanBase64 = match[2].replace(/\s+/g, '');
+    const decodedBytes = Math.floor((cleanBase64.length * 3) / 4);
+    if (decodedBytes > MAX_OCR_BYTES) {
+      res.status(413).json({
+        error: 'invalid_request',
+        message: `Photo #${i + 1} must be under 5 MB.`,
+        retryable: false,
+      });
+      return;
+    }
+    parsedImages.push({
+      mimeType,
+      data: cleanBase64,
+      dataUrl: `data:${mimeType};base64,${cleanBase64}`,
+    });
+  }
+
+  const lang = body.language === 'bn' || body.language === 'ar' || body.language === 'en' ? body.language : 'en';
+  const mode = body.mode === 'recreate' ? 'recreate' : 'generate';
+  const paperPurpose = body.paperPurpose === 'write-on-sheet' ? 'write-on-sheet' : 'question-paper';
+  const rawCount = Number(body.questionCount);
+  const questionCount = Number.isFinite(rawCount) ? Math.max(1, Math.min(40, Math.round(rawCount))) : 10;
+  const className = typeof body.className === 'string' ? body.className.trim().slice(0, 64) : '';
+  const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 64) : '';
+  const presetDirective = typeof body.presetDirective === 'string' ? body.presetDirective.trim().slice(0, 1500) : '';
+  const customPrompt = typeof body.customPrompt === 'string' ? body.customPrompt.trim().slice(0, 1500) : '';
+
+  const langLabel =
+    lang === 'bn'
+      ? 'Bangla (বাংলা)'
+      : lang === 'ar'
+      ? 'Arabic (العربية with clear harakat/tashkeel where appropriate)'
+      : 'English';
+
+  const systemPrompt = [
+    'You are an expert Bangladeshi school and madrasa exam setter analyzing multiple textbook/question-sheet photos together.',
+    'Output strictly valid JSON only — no prose, no commentary, no thinking tags, no markdown fences.',
+    'Always double-escape LaTeX backslashes in JSON strings (e.g. \\\\frac, \\\\times, \\\\sqrt).',
+    paperPurpose === 'write-on-sheet'
+      ? 'Write-on worksheet mode: students write directly on the printed sheet.'
+      : 'Question paper mode: students write answers on a separate answer script (খাতা) or OMR sheet.',
+    presetDirective ? `Exam Format Preset Rules: ${presetDirective}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const taskLine =
+    mode === 'recreate'
+      ? `Carefully read ALL ${parsedImages.length} photo(s) in order and RECREATE every visible section, passage, question, sub-part, option, matching table, word box ("wordBank"), and mark faithfully as structured editable JSON. Preserve Arabic harakat and math equations ($LaTeX$). Do NOT invent extra questions that are not shown.`
+      : `Carefully read ALL ${parsedImages.length} textbook/chapter photo(s) together as one unified source and generate approximately ${questionCount} high-quality, accurate exam questions grounded ONLY in the content shown across these photos. Mix appropriate question types (MCQ with 4 options, fill-in-blanks with "wordBank" when a word box helps, short questions, CQ with sub-parts, or matching tables) suited for ${className || 'the shown class'} ${subject || ''}.`;
+
+  const userPrompt = `${taskLine}
+${customPrompt ? `\nTeacher extra instructions: ${customPrompt}\n` : ''}
+Target language: ${langLabel}.
+
+Return ONLY valid JSON matching:
+{
+  "questions": [
+    { "kind": "section", "text": "Section title", "subtitle": "optional", "marks": 0 },
+    { "kind": "mcq", "text": "Question prompt (use $LaTeX$ for math)", "statements": ["optional i)", "optional ii)", "optional iii)"], "statementPrompt": "optional", "marks": 1, "options": ["Choice 1", "Choice 2", "Choice 3", "Choice 4"], "answerIndex": 0 },
+    { "kind": "fill", "text": "Sentence with ___ blank", "wordBank": ["optional", "clue", "box"], "marks": 1, "answerText": "answer" },
+    { "kind": "short", "text": "Short question", "marks": 2, "answerText": "sample answer" },
+    { "kind": "cq", "text": "Stem / Uddipok", "marks": 10, "parts": [{"label":"ক","text":"...","marks":1},{"label":"খ","text":"...","marks":2},{"label":"গ","text":"...","marks":3},{"label":"ঘ","text":"...","marks":4}] },
+    { "kind": "group", "text": "Group prompt", "choiceNote": "optional", "wordList": "optional", "wordListBoxed": false, "wordBank": ["optional", "boxed", "words"], "subCols": 1, "subItems": [{"text":"...","marks":1}], "marks": 5 },
+    { "kind": "passage", "text": "Read the passage and answer:", "passageTitle": "", "passageBody": "...", "marks": 0 },
+    { "kind": "table", "text": "Match Column A with Column B", "tableHeaders": ["Column A","Column B"], "tableRows": [["a","b"]], "marks": 5 }
+  ]
+}
+Rules:
+- Put 4 real answer choices in "options" (never placeholder "A","B","C","D") and valid 0-based "answerIndex" for every MCQ.
+- Omit "statements" and "statementPrompt" on regular MCQs; include them only for multi-statement (i, ii, iii) MCQs.
+- Whenever a fill/group references a Word Box, Clues Box, or Preposition Box, ALWAYS populate "wordBank" as a string array (e.g. ["2 × in","of × 3","on","from"]).
+- NEVER repeat duplicate instruction sentences inside one item.
+- Keep Arabic harakat/tashkeel intact when present.
+- Wrap math expressions in single dollar signs ($...$).`;
+
+  const sanitizeMulti = (rawObj: Record<string, unknown>): { questions: Record<string, unknown>[] } | null => {
+    const arr = Array.isArray(rawObj.questions)
+      ? rawObj.questions
+      : rawObj.paper && typeof rawObj.paper === 'object' && Array.isArray((rawObj.paper as Record<string, unknown>).questions)
+      ? ((rawObj.paper as Record<string, unknown>).questions as unknown[])
+      : null;
+    if (!arr || arr.length === 0) return null;
+    const cleaned = arr
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item) => {
+        const copy: Record<string, unknown> = { ...item };
+        copy.kind = String(copy.kind || copy.type || 'short').toLowerCase();
+        if (copy.kind === 'mcq') {
+          const stmts = Array.isArray(copy.statements) ? copy.statements.map((s) => String(s ?? '').trim()).filter(Boolean) : [];
+          if (stmts.length === 0) {
+            delete copy.statements;
+            delete copy.statementPrompt;
+          }
+        }
+        return copy;
+      });
+    return cleaned.length > 0 ? { questions: cleaned } : null;
+  };
+
+  let attempts = 0;
+  let parseFailures = 0;
+  let lastUpstreamStatus = 503;
+
+  // Primary: server-side Gemini multimodal analysis
+  if (geminiKey) {
+    attempts += 1;
+    try {
+      const result = await callGeminiMultiVision(
+        parsedImages.map((img) => ({ mimeType: img.mimeType, data: img.data })),
+        systemPrompt,
+        userPrompt
+      );
+      let firstErr = '';
+      try {
+        const parsed = extractJsonObjectFromText(result.content) as Record<string, unknown>;
+        const sanitized = parsed && typeof parsed === 'object' ? sanitizeMulti(parsed) : null;
+        if (sanitized) {
+          res.json({
+            questionsRaw: sanitized,
+            meta: {
+              model: result.modelUsed,
+              imageCount: parsedImages.length,
+              mode,
+              repaired: false,
+              latencyMs: Date.now() - startedAt,
+              attempts,
+            },
+          });
+          return;
+        }
+        firstErr = 'Missing non-empty "questions" array.';
+      } catch (err) {
+        firstErr = err instanceof Error ? err.message : 'Invalid JSON';
+      }
+      parseFailures += 1;
+      // Single repair pass
+      try {
+        const repaired = await callGeminiJson(
+          systemPrompt,
+          `Fix ONLY the JSON formatting error (${firstErr}) and return valid JSON matching the exact schema:\n\n${result.content.slice(0, 12000)}`,
+          'low'
+        );
+        const parsed2 = extractJsonObjectFromText(repaired.content) as Record<string, unknown>;
+        const sanitized2 = parsed2 && typeof parsed2 === 'object' ? sanitizeMulti(parsed2) : null;
+        if (sanitized2) {
+          res.json({
+            questionsRaw: sanitized2,
+            meta: {
+              model: repaired.modelUsed,
+              imageCount: parsedImages.length,
+              mode,
+              repaired: true,
+              latencyMs: Date.now() - startedAt,
+              attempts,
+            },
+          });
+          return;
+        }
+      } catch (repairErr) {
+        console.warn('[ai/vision-multi] gemini repair failed:', repairErr instanceof Error ? repairErr.message : 'unknown');
+      }
+    } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 429) lastUpstreamStatus = 429;
+      console.warn('[ai/vision-multi] gemini failed:', err instanceof Error ? err.message : 'unknown');
+    }
+  }
+
+  // Secondary: xAI vision (when configured)
+  if (xaiKey) {
+    attempts += 1;
+    try {
+      const result = await callXaiChat(
+        [
+          { role: 'system', content: systemPrompt },
+          {
+            role: 'user',
+            content: [
+              ...parsedImages.map((img) => ({ type: 'image_url', image_url: { url: img.dataUrl } })),
+              { type: 'text', text: userPrompt },
+            ],
+          },
+        ],
+        { maxTokens: 4000, timeoutMs: 40_000, jsonMode: true }
+      );
+      const parsed = extractJsonObjectFromText(result.content) as Record<string, unknown>;
+      const sanitized = parsed && typeof parsed === 'object' ? sanitizeMulti(parsed) : null;
+      if (sanitized) {
+        res.json({
+          questionsRaw: sanitized,
+          meta: {
+            model: result.modelUsed,
+            imageCount: parsedImages.length,
+            mode,
+            repaired: false,
+            latencyMs: Date.now() - startedAt,
+            attempts,
+          },
+        });
+        return;
+      }
+      parseFailures += 1;
+    } catch (err) {
+      console.warn('[ai/vision-multi] xai failed:', err instanceof Error ? err.message : 'unknown');
+    }
+  }
+
+  // Fallback: OpenRouter vision models
+  if (apiKey) {
+    const responder = createAIResponder(req, res, startedAt);
+    const { visionModels } = getActiveModelChains();
+    const seqResult = await callOpenRouterSequential(
+      apiKey,
+      visionModels,
+      [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: [
+            ...parsedImages.map((img) => ({ type: 'image_url', image_url: { url: img.dataUrl } })),
+            { type: 'text', text: userPrompt },
+          ],
+        },
+      ],
+      {
+        maxTokens: 3200,
+        perModelTimeoutMs: 20_000,
+        totalBudgetMs: 55_000,
+        jsonMode: true,
+        scope: 'vision',
+        onProgress: responder.emit,
+        isAborted: responder.isClosed,
+      },
+      (raw) => {
+        try {
+          const parsed = extractJsonObjectFromText(raw.content) as Record<string, unknown>;
+          const sanitized = parsed && typeof parsed === 'object' ? sanitizeMulti(parsed) : null;
+          if (sanitized) return { ok: true, value: sanitized };
+          return { ok: false, reason: 'empty/invalid questions array' };
+        } catch (err) {
+          return { ok: false, reason: err instanceof Error ? err.message : 'parse error' };
+        }
+      }
+    );
+
+    if (seqResult.ok) {
+      responder.finish(200, {
+        questionsRaw: seqResult.value,
+        meta: {
+          model: seqResult.modelUsed,
+          imageCount: parsedImages.length,
+          mode,
+          repaired: false,
+          latencyMs: Date.now() - startedAt,
+          attempts: attempts + seqResult.attempts,
+        },
+      });
+      return;
+    }
+    if (seqResult.dailyQuotaReached) {
+      responder.finish(429, {
+        error: 'daily_quota_reached',
+        message: 'Today’s built-in free AI daily quota is used up. Please add your own key in Settings or try again tomorrow.',
+        retryable: false,
+      });
+      return;
+    }
+    lastUpstreamStatus = seqResult.lastUpstreamStatus;
+    parseFailures += seqResult.validationFailures;
+    responder.finish(parseFailures > 0 ? 422 : lastUpstreamStatus, {
+      error: parseFailures > 0 ? 'generation_failed' : 'provider_busy',
+      message:
+        parseFailures > 0
+          ? 'Could not turn these photos into clean questions. Try fewer or clearer photos and tap Try Again.'
+          : `The multi-photo AI service is busy right now. ${seqResult.summary} Please tap Try Again.`,
+      retryable: true,
+    });
+    return;
+  }
+
+  res.status(parseFailures > 0 ? 422 : lastUpstreamStatus).json({
+    error: parseFailures > 0 ? 'generation_failed' : 'provider_busy',
+    message:
+      parseFailures > 0
+        ? 'Could not turn these photos into clean questions. Try fewer or clearer photos and tap Try Again.'
+        : 'The multi-photo AI service is busy right now. Please tap Try Again in a moment.',
     retryable: true,
   });
 });

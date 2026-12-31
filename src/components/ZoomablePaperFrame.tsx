@@ -1,7 +1,21 @@
 import { ReactNode, TouchEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlignJustify, ArrowDown, ArrowUp, Command, Eye, EyeOff, Maximize2, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
-import { PAPER_SIZES_MM, PaperSettings, QuestionPaper, UILang } from '../types';
+import {
+  AlignJustify,
+  ArrowDown,
+  ArrowUp,
+  Command,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  Maximize2,
+  Minus,
+  Plus,
+  Redo2,
+  Undo2,
+} from 'lucide-react';
+import { PAPER_SIZES_MM, PaperOrientation, PaperSettings, PaperSize, QuestionPaper, UILang } from '../types';
 import { toLocalDigits } from '../utils/numbering';
+import AnchoredPopover from './AnchoredPopover';
 import ColumnControls from './ColumnControls';
 
 const MM_TO_PX = 96 / 25.4;
@@ -92,6 +106,9 @@ export default function ZoomablePaperFrame({
   const [manualZoom, setManualZoom] = useState<number>(1);
   const [cleanPrintView, setCleanPrintView] = useState(false);
   const [spacingOpen, setSpacingOpen] = useState(false);
+  const [layoutOpen, setLayoutOpen] = useState(false);
+  const spacingTriggerRef = useRef<HTMLButtonElement>(null);
+  const layoutTriggerRef = useRef<HTMLButtonElement>(null);
 
   const lineSpacingVal =
     typeof paper.settings.lineSpacing === 'number' && Number.isFinite(paper.settings.lineSpacing)
@@ -233,7 +250,6 @@ export default function ZoomablePaperFrame({
 
   const scaledWidth = Math.ceil(sheetWidthPx * activeScale);
   const scaledHeight = Math.ceil(contentHeightPx * activeScale);
-  const useLocal = uiLang === 'bn';
   const pageCountLabel =
     uiLang === 'bn'
       ? `${toLocalDigits(estimatedPages, 'bn', true)} পৃষ্ঠা`
@@ -262,14 +278,14 @@ export default function ZoomablePaperFrame({
     uiLang === 'bn' ? 'প্রিন্ট রূপ' : uiLang === 'ar' ? 'عرض الطباعة' : 'Print view';
 
   return (
-    <div className="qpm-zoom-stage overflow-x-clip rounded-xl border border-[#DCE1E8] bg-[#E8ECF2]">
-      {/* Compact zoom, undo, jump, page-count & print-view toolbar */}
-      <div className="no-print qpm-zoom-toolbar sticky top-14 z-20 flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-[#DCE1E8] bg-white px-2.5 py-1.5 text-[11px] text-[#475569] sm:px-3 lg:static">
+    <div className="qpm-zoom-stage rounded-xl border border-[#DCE1E8] bg-[#E8ECF2]">
+      {/* Single clean grouped toolbar — popovers render via body portal so they never clip */}
+      <div className="no-print qpm-zoom-toolbar relative z-20 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-t-xl border-b border-[#DCE1E8] bg-white px-2.5 py-2 text-[11px] text-[#475569] sm:px-3">
         <div className="flex min-w-0 items-center gap-1.5 truncate font-mono tabular-nums">
           <span className="truncate font-semibold text-[#17202A]">{dims.label}</span>
-          <span className="text-[#94A3B8]">·</span>
+          <span className="text-[#94A3B8]" aria-hidden="true">·</span>
           <span>{colsLabel}</span>
-          <span className="text-[#94A3B8]">·</span>
+          <span className="text-[#94A3B8]" aria-hidden="true">·</span>
           <span
             className={`font-sans font-semibold ${
               estimatedPages > 1 ? 'text-[#92400E]' : 'text-[#0F5E4D]'
@@ -277,15 +293,9 @@ export default function ZoomablePaperFrame({
           >
             {pageCountLabel}
           </span>
-          {!paper.settings.twoUpLandscape && (
-            <>
-              <span className="hidden text-[#94A3B8] sm:inline">·</span>
-              <span className="hidden sm:inline">{toLocalDigits(paper.settings.marginMm, useLocal ? 'bn' : 'en', useLocal)}mm</span>
-            </>
-          )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap">
           {onUndo && (
             <button
               type="button"
@@ -293,10 +303,9 @@ export default function ZoomablePaperFrame({
               disabled={!canUndo}
               title={uiLang === 'bn' ? 'পিছনে যান (Undo)' : uiLang === 'ar' ? 'تراجع' : 'Undo'}
               aria-label={uiLang === 'bn' ? 'পিছনে যান' : uiLang === 'ar' ? 'تراجع' : 'Undo'}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-[#DCE1E8] bg-[#F8FAFC] px-2 text-[11px] font-medium text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D] disabled:cursor-not-allowed disabled:opacity-35"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D] disabled:cursor-not-allowed disabled:opacity-35"
             >
-              <Undo2 className="h-3 w-3" />
-              <span className="hidden sm:inline">{uiLang === 'bn' ? 'পিছনে' : uiLang === 'ar' ? 'تراجع' : 'Undo'}</span>
+              <Undo2 className="h-3.5 w-3.5" />
             </button>
           )}
           {onRedo && (
@@ -306,10 +315,126 @@ export default function ZoomablePaperFrame({
               disabled={!canRedo}
               title={uiLang === 'bn' ? 'সামনে যান (Redo)' : uiLang === 'ar' ? 'إعادة' : 'Redo'}
               aria-label={uiLang === 'bn' ? 'সামনে যান' : uiLang === 'ar' ? 'إعادة' : 'Redo'}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D] disabled:cursor-not-allowed disabled:opacity-35"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D] disabled:cursor-not-allowed disabled:opacity-35"
             >
-              <Redo2 className="h-3 w-3" />
+              <Redo2 className="h-3.5 w-3.5" />
             </button>
+          )}
+          {onUpdateSettings && (
+            <>
+              <button
+                ref={layoutTriggerRef}
+                type="button"
+                onClick={() => {
+                  setSpacingOpen(false);
+                  setLayoutOpen((v) => !v);
+                }}
+                aria-expanded={layoutOpen}
+                aria-label={uiLang === 'bn' ? 'পৃষ্ঠার মাপ ও বিন্যাস' : uiLang === 'ar' ? 'إعدادات الصفحة' : 'Page setup'}
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                  layoutOpen
+                    ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                    : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] hover:border-[#0F5E4D] hover:text-[#0F5E4D]'
+                }`}
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {uiLang === 'bn' ? 'পৃষ্ঠা' : uiLang === 'ar' ? 'الصفحة' : 'Page'}
+                </span>
+              </button>
+              <AnchoredPopover
+                open={layoutOpen}
+                anchorRef={layoutTriggerRef}
+                onClose={() => setLayoutOpen(false)}
+                widthPx={268}
+                ariaLabel={uiLang === 'bn' ? 'পৃষ্ঠার মাপ ও বিন্যাস' : uiLang === 'ar' ? 'إعدادات الصفحة' : 'Page setup'}
+              >
+                <div className="space-y-3">
+                  <div className="font-semibold text-[#17202A]">
+                    {uiLang === 'bn' ? 'পৃষ্ঠার মাপ ও বিন্যাস' : uiLang === 'ar' ? 'إعدادات الصفحة' : 'Page setup'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[#475569]">
+                        {uiLang === 'bn' ? 'মাপ' : uiLang === 'ar' ? 'الحجم' : 'Size'}
+                      </span>
+                      <select
+                        value={paper.settings.size}
+                        onChange={(e) => onUpdateSettings({ size: e.target.value as PaperSize })}
+                        className="h-8 w-full rounded-lg border border-[#DCE1E8] bg-white px-2 text-xs text-[#17202A]"
+                      >
+                        {(Object.keys(PAPER_SIZES_MM) as PaperSize[]).map((sz) => (
+                          <option key={sz} value={sz}>{PAPER_SIZES_MM[sz].label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[#475569]">
+                        {uiLang === 'bn' ? 'দিক' : uiLang === 'ar' ? 'الاتجاه' : 'Orientation'}
+                      </span>
+                      <select
+                        value={paper.settings.orientation || 'portrait'}
+                        onChange={(e) => onUpdateSettings({ orientation: e.target.value as PaperOrientation })}
+                        className="h-8 w-full rounded-lg border border-[#DCE1E8] bg-white px-2 text-xs text-[#17202A]"
+                      >
+                        <option value="portrait">{uiLang === 'bn' ? 'লম্বা' : uiLang === 'ar' ? 'عمودي' : 'Portrait'}</option>
+                        <option value="landscape">{uiLang === 'bn' ? 'আড়াআড়ি' : uiLang === 'ar' ? 'أفقي' : 'Landscape'}</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {([1, 2] as const).map((cols) => (
+                      <button
+                        key={cols}
+                        type="button"
+                        onClick={() => onUpdateSettings({ columns: cols })}
+                        className={`h-8 rounded-lg border text-xs font-medium transition-colors ${
+                          paper.settings.columns === cols
+                            ? 'border-[#0F5E4D] bg-[#0F5E4D] text-white'
+                            : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] hover:border-[#0F5E4D]'
+                        }`}
+                      >
+                        {cols === 1
+                          ? uiLang === 'bn' ? '১ কলাম' : uiLang === 'ar' ? 'عمود ١' : '1 column'
+                          : uiLang === 'bn' ? '২ কলাম' : uiLang === 'ar' ? 'عمودان' : '2 columns'}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#DCE1E8] px-2.5 py-2">
+                    <span className="text-[11px] font-medium text-[#334155]">
+                      {uiLang === 'bn'
+                        ? 'A4 আড়াআড়িতে ২ কপি (প্লে–৫ম)'
+                        : uiLang === 'ar'
+                        ? 'نسختان على ورقة A4 أفقية'
+                        : '2-up half-sheets (Play–5)'}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(paper.settings.twoUpLandscape)}
+                      onChange={(e) => onUpdateSettings({ twoUpLandscape: e.target.checked })}
+                      className="h-4 w-4 accent-[#0F5E4D]"
+                    />
+                  </label>
+                  {!paper.settings.twoUpLandscape && (
+                    <label className="block space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-[#475569]">
+                        <span>{uiLang === 'bn' ? 'মার্জিন (mm)' : uiLang === 'ar' ? 'الهامش (mm)' : 'Margins (mm)'}</span>
+                        <span className="font-mono font-semibold text-[#17202A] tabular-nums">{paper.settings.marginMm}mm</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={5}
+                        max={22}
+                        step={1}
+                        value={paper.settings.marginMm}
+                        onChange={(e) => onUpdateSettings({ marginMm: Number(e.target.value) })}
+                        className="w-full accent-[#0F5E4D]"
+                      />
+                    </label>
+                  )}
+                </div>
+              </AnchoredPopover>
+            </>
           )}
           {onApplyPaper && (
             <ColumnControls
@@ -319,29 +444,15 @@ export default function ZoomablePaperFrame({
               onNotify={onNotify}
             />
           )}
-          {onOpenCommands && (
-            <button
-              type="button"
-              onClick={onOpenCommands}
-              title={
-                uiLang === 'bn'
-                  ? 'কুইক কমান্ড (Ctrl+K)'
-                  : uiLang === 'ar'
-                  ? 'أوامر سريعة (Ctrl+K)'
-                  : 'Quick commands (Ctrl+K)'
-              }
-              aria-label="Quick commands"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#DCE1E8] bg-white px-2 text-xs font-medium text-[#374151] transition hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
-            >
-              <Command className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline text-[11px] text-[#64748B]">⌘K</span>
-            </button>
-          )}
           {onUpdateSettings && (
-            <div className="relative">
+            <>
               <button
+                ref={spacingTriggerRef}
                 type="button"
-                onClick={() => setSpacingOpen((v) => !v)}
+                onClick={() => {
+                  setLayoutOpen(false);
+                  setSpacingOpen((v) => !v);
+                }}
                 aria-expanded={spacingOpen}
                 title={
                   uiLang === 'bn'
@@ -357,138 +468,151 @@ export default function ZoomablePaperFrame({
                     ? 'تباعد الأسطر والأسئلة'
                     : 'Line and question spacing'
                 }
-                className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
                   spacingOpen
                     ? 'border-[#0F5E4D] bg-[#0F5E4D] text-white'
                     : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#334155] hover:border-[#0F5E4D] hover:text-[#0F5E4D]'
                 }`}
               >
-                <AlignJustify className="h-3 w-3" />
-                <span className="hidden xl:inline">
+                <AlignJustify className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">
                   {uiLang === 'bn' ? 'ফাঁকা' : uiLang === 'ar' ? 'تباعد' : 'Spacing'}
                 </span>
               </button>
-              {spacingOpen && (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Close spacing panel"
-                    onClick={() => setSpacingOpen(false)}
-                    className="fixed inset-0 z-30 cursor-default"
-                  />
-                  <div className="absolute end-0 top-9 z-40 w-60 rounded-xl border border-[#DCE1E8] bg-white p-3 text-xs text-[#17202A] shadow-lg">
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="font-semibold">
-                        {uiLang === 'bn'
-                          ? 'লাইন ও প্রশ্নের ফাঁকা জায়গা'
-                          : uiLang === 'ar'
-                          ? 'تباعد الأسطر والأسئلة'
-                          : 'Line & question spacing'}
-                      </span>
-                    </div>
-                    <div className="mb-2.5 grid grid-cols-3 gap-1">
-                      {[
-                        {
-                          label: uiLang === 'bn' ? 'কম' : uiLang === 'ar' ? 'ضيق' : 'Tight',
-                          ls: 1.45,
-                          gap: 10,
-                        },
-                        {
-                          label: uiLang === 'bn' ? 'স্বাভাবিক' : uiLang === 'ar' ? 'عادي' : 'Normal',
-                          ls: 1.72,
-                          gap: 16,
-                        },
-                        {
-                          label: uiLang === 'bn' ? 'বেশি' : uiLang === 'ar' ? 'واسع' : 'Roomy',
-                          ls: 2.05,
-                          gap: 26,
-                        },
-                      ].map((preset) => {
-                        const active =
-                          Math.abs(lineSpacingVal - preset.ls) < 0.04 &&
-                          Math.abs(questionGapVal - preset.gap) <= 1;
-                        return (
-                          <button
-                            key={preset.label}
-                            type="button"
-                            onClick={() =>
-                              onUpdateSettings({ lineSpacing: preset.ls, questionGapPx: preset.gap })
-                            }
-                            className={`rounded-md border px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
-                              active
-                                ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
-                                : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#475569] hover:border-[#0F5E4D]'
-                            }`}
-                          >
-                            {preset.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <label className="block space-y-1">
-                      <div className="flex items-center justify-between text-[11px] text-[#475569]">
-                        <span>{uiLang === 'bn' ? 'লাইনের দূরত্ব' : uiLang === 'ar' ? 'تباعد الأسطر' : 'Line spacing'}</span>
-                        <input
-                          type="number"
-                          min={1.2}
-                          max={2.6}
-                          step={0.05}
-                          value={lineSpacingVal}
-                          onChange={(e) => {
-                            const n = Number(e.target.value);
-                            if (Number.isFinite(n)) {
-                              onUpdateSettings({
-                                lineSpacing: Math.max(1.2, Math.min(2.6, Math.round(n * 100) / 100)),
-                              });
-                            }
-                          }}
-                          className="w-14 rounded border border-[#DCE1E8] px-1 py-0.5 text-end font-mono text-[11px] text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
-                        />
-                      </div>
+              <AnchoredPopover
+                open={spacingOpen}
+                anchorRef={spacingTriggerRef}
+                onClose={() => setSpacingOpen(false)}
+                widthPx={256}
+                ariaLabel={uiLang === 'bn' ? 'লাইন ও প্রশ্নের ফাঁকা জায়গা' : uiLang === 'ar' ? 'تباعد الأسطر والأسئلة' : 'Line and question spacing'}
+              >
+                <div className="space-y-2.5">
+                  <div className="font-semibold text-[#17202A]">
+                    {uiLang === 'bn'
+                      ? 'লাইন ও প্রশ্নের ফাঁকা জায়গা'
+                      : uiLang === 'ar'
+                      ? 'تباعد الأسطر والأسئلة'
+                      : 'Line & question spacing'}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {[
+                      {
+                        label: uiLang === 'bn' ? 'কম' : uiLang === 'ar' ? 'ضيق' : 'Tight',
+                        ls: 1.45,
+                        gap: 10,
+                      },
+                      {
+                        label: uiLang === 'bn' ? 'স্বাভাবিক' : uiLang === 'ar' ? 'عادي' : 'Normal',
+                        ls: 1.72,
+                        gap: 16,
+                      },
+                      {
+                        label: uiLang === 'bn' ? 'বেশি' : uiLang === 'ar' ? 'واسع' : 'Roomy',
+                        ls: 2.05,
+                        gap: 26,
+                      },
+                    ].map((preset) => {
+                      const active =
+                        Math.abs(lineSpacingVal - preset.ls) < 0.04 &&
+                        Math.abs(questionGapVal - preset.gap) <= 1;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({ lineSpacing: preset.ls, questionGapPx: preset.gap })
+                          }
+                          className={`rounded-md border px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                              : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#475569] hover:border-[#0F5E4D]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-[#475569]">
+                      <span>{uiLang === 'bn' ? 'লাইনের দূরত্ব' : uiLang === 'ar' ? 'تباعد الأسطر' : 'Line spacing'}</span>
                       <input
-                        type="range"
+                        type="number"
                         min={1.2}
                         max={2.6}
                         step={0.05}
                         value={lineSpacingVal}
-                        onChange={(e) => onUpdateSettings({ lineSpacing: Number(e.target.value) })}
-                        className="w-full accent-[#0F5E4D]"
+                        onChange={(e) => {
+                          const n = Number(e.target.value);
+                          if (Number.isFinite(n)) {
+                            onUpdateSettings({
+                              lineSpacing: Math.max(1.2, Math.min(2.6, Math.round(n * 100) / 100)),
+                            });
+                          }
+                        }}
+                        className="w-16 rounded border border-[#DCE1E8] px-1.5 py-0.5 text-end font-mono text-[11px] text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
                       />
-                    </label>
-                    <label className="mt-2.5 block space-y-1">
-                      <div className="flex items-center justify-between text-[11px] text-[#475569]">
-                        <span>{uiLang === 'bn' ? 'প্রশ্নের ফাঁকা' : uiLang === 'ar' ? 'فراغ الأسئلة' : 'Question gap (px)'}</span>
-                        <input
-                          type="number"
-                          min={4}
-                          max={48}
-                          step={2}
-                          value={questionGapVal}
-                          onChange={(e) => {
-                            const n = Number(e.target.value);
-                            if (Number.isFinite(n)) {
-                              onUpdateSettings({
-                                questionGapPx: Math.max(4, Math.min(48, Math.round(n))),
-                              });
-                            }
-                          }}
-                          className="w-14 rounded border border-[#DCE1E8] px-1 py-0.5 text-end font-mono text-[11px] text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
-                        />
-                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.2}
+                      max={2.6}
+                      step={0.05}
+                      value={lineSpacingVal}
+                      onChange={(e) => onUpdateSettings({ lineSpacing: Number(e.target.value) })}
+                      className="w-full accent-[#0F5E4D]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-[#475569]">
+                      <span>{uiLang === 'bn' ? 'প্রশ্নের ফাঁকা' : uiLang === 'ar' ? 'فراغ الأسئلة' : 'Question gap (px)'}</span>
                       <input
-                        type="range"
+                        type="number"
                         min={4}
                         max={48}
                         step={2}
                         value={questionGapVal}
-                        onChange={(e) => onUpdateSettings({ questionGapPx: Number(e.target.value) })}
-                        className="w-full accent-[#0F5E4D]"
+                        onChange={(e) => {
+                          const n = Number(e.target.value);
+                          if (Number.isFinite(n)) {
+                            onUpdateSettings({
+                              questionGapPx: Math.max(4, Math.min(48, Math.round(n))),
+                            });
+                          }
+                        }}
+                        className="w-16 rounded border border-[#DCE1E8] px-1.5 py-0.5 text-end font-mono text-[11px] text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
                       />
-                    </label>
-                  </div>
-                </>
-              )}
-            </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={48}
+                      step={2}
+                      value={questionGapVal}
+                      onChange={(e) => onUpdateSettings({ questionGapPx: Number(e.target.value) })}
+                      className="w-full accent-[#0F5E4D]"
+                    />
+                  </label>
+                </div>
+              </AnchoredPopover>
+            </>
+          )}
+          {onOpenCommands && (
+            <button
+              type="button"
+              onClick={onOpenCommands}
+              title={
+                uiLang === 'bn'
+                  ? 'কুইক কমান্ড (Ctrl+K)'
+                  : uiLang === 'ar'
+                  ? 'أوامر سريعة (Ctrl+K)'
+                  : 'Quick commands (Ctrl+K)'
+              }
+              aria-label="Quick commands"
+              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE1E8] bg-[#F8FAFC] px-2 text-xs font-medium text-[#334155] transition-colors hover:border-[#0F5E4D] hover:text-[#0F5E4D]"
+            >
+              <Command className="h-3.5 w-3.5" />
+            </button>
           )}
           <button
             type="button"
@@ -595,7 +719,7 @@ export default function ZoomablePaperFrame({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className={`qpm-zoom-viewport overflow-auto p-2 sm:p-4 ${maxViewportHeightClass}`}
+        className={`qpm-zoom-viewport overflow-auto px-2 pb-4 pt-3 sm:px-4 sm:pb-6 sm:pt-4 ${maxViewportHeightClass}`}
       >
         <div
           className="qpm-zoom-sizer mx-auto"

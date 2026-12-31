@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import {
   buildGeneratePrompts,
+  deduplicateInstructions,
   extractJsonObjectFromText,
   isBlurryOCRText,
   validateGenerateRequest,
   validateGeneratedPaper,
 } from '../src/ai/contract.ts';
+import { EXAM_FORMAT_PRESETS } from '../src/ai/examPresets.ts';
 import { contractQuestionToPaperQuestion, normalizeAIQuestions } from '../src/ai/client.ts';
 import { formatQuestionNumber, toLocalDigits } from '../src/utils/numbering.ts';
 import {
@@ -1669,6 +1671,84 @@ Here is the paper:
   });
   assert.ok(filterCommands(cmds, 'কলাম', 'bn').length >= 2);
   assert.ok(filterCommands(cmds, 'roomy', 'en').length === 1);
+}
+
+// 19. Exam Format Presets, wordBank parity & duplicate instruction cleanup
+{
+  assert.equal(EXAM_FORMAT_PRESETS.length, 5, 'Should expose all 5 exam format presets');
+  for (const preset of EXAM_FORMAT_PRESETS) {
+    assert.ok(preset.title.bn && preset.title.en && preset.title.ar, `Preset ${preset.id} needs bn/en/ar titles`);
+    assert.ok(preset.aiDirective.length > 40, `Preset ${preset.id} needs substantive AI directive`);
+  }
+
+  const deduped = deduplicateInstructions(
+    'Fill in each blank with a suitable word from the box. Choose the correct word from the box and fill in the blanks.'
+  );
+  assert.equal(
+    deduped,
+    'Fill in each blank with a suitable word from the box.',
+    'Duplicate fill-in-from-box instruction should collapse to one sentence'
+  );
+
+  const req = validateGenerateRequest({
+    subject: 'English',
+    class: 'Class 7',
+    language: 'en',
+    questionTypes: ['fill'],
+    difficulty: 'standard',
+    counts: { mcq: 0, short: 0, fill: 1, cq: 0 },
+    marksPerQuestion: { mcq: 1, short: 2, fill: 1, cq: 10 },
+    presetDirective: EXAM_FORMAT_PRESETS.find((p) => p.id === 'english_passage_suite')?.aiDirective,
+  });
+  assert.equal(req.ok, true);
+  if (req.ok) {
+    const prompts = buildGeneratePrompts(req.value);
+    assert.ok(prompts.system.includes('wordBank'), 'System prompt must instruct wordBank usage');
+    assert.ok(prompts.system.includes('Selected Exam Format Preset Rules'), 'Preset directive must flow into system prompt');
+
+    const parsed = validateGeneratedPaper(
+      {
+        language: 'en',
+        questions: [
+          {
+            id: 'q_1',
+            type: 'fill',
+            text: 'Fill in each blank with a suitable word from the box. Choose the correct word from the box and fill in the blanks. Trees keep the air ___.',
+            wordBank: ['2 × in', 'of × 3', 'clean', 'green'],
+            marks: 1,
+          },
+        ],
+      },
+      req.value
+    );
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      const pq = contractQuestionToPaperQuestion(parsed.paper.questions[0], 'en', 'question-paper', 'English');
+      assert.deepEqual(pq.wordBank, ['2 × in', 'of × 3', 'clean', 'green'], 'wordBank must propagate to PaperQuestion');
+      assert.equal(
+        pq.text.includes('Choose the correct word from the box'),
+        false,
+        'Duplicate instruction must be stripped in validated output'
+      );
+    }
+  }
+
+  const missingBoxWarn = normalizeAIQuestions(
+    {
+      questions: [
+        {
+          kind: 'fill',
+          text: 'Fill in each blank with a suitable word from the box: He lives ___ Dhaka.',
+          marks: 1,
+        },
+      ],
+    },
+    'en'
+  );
+  assert.ok(
+    missingBoxWarn.warnings.some((w) => w.toLowerCase().includes('word box')),
+    'Should warn when a fill question references a word box without providing wordBank'
+  );
 }
 
 console.log('ALL_GOLDEN_CHECKS_PASSED');

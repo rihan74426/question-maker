@@ -87,6 +87,7 @@ import AIReviewCard from './AIReviewCard';
 import MobileQuestionSheet from './MobileQuestionSheet';
 import MoveQuestionSheet from './MoveQuestionSheet';
 import QuickCommandMenu from './QuickCommandMenu';
+import AnchoredPopover from './AnchoredPopover';
 import { buildEditorCommands } from '../commands/registry';
 import {
   AITransaction,
@@ -299,6 +300,8 @@ export default function PaperEditorWorkspace({
   const [showTemplates, setShowTemplates] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportBtnRef = useRef<HTMLButtonElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
   const [showBlueprint, setShowBlueprint] = useState(false);
   const [showSymbols, setShowSymbols] = useState(false);
   const [showQualityDetails, setShowQualityDetails] = useState(false);
@@ -1122,6 +1125,7 @@ export default function PaperEditorWorkspace({
             {/* Export dropdown */}
             <div className="relative hidden sm:block">
               <button
+                ref={exportBtnRef}
                 type="button"
                 onClick={() => {
                   setExportMenuOpen((v) => !v);
@@ -1133,15 +1137,15 @@ export default function PaperEditorWorkspace({
                 <Download className="h-3.5 w-3.5" />
                 <span>{uiLang === 'bn' ? 'এক্সপোর্ট' : uiLang === 'ar' ? 'تصدير' : 'Export'}</span>
               </button>
-              {exportMenuOpen && (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Close export menu"
-                    onClick={() => setExportMenuOpen(false)}
-                    className="fixed inset-0 z-30 cursor-default"
-                  />
-                  <div className="absolute end-0 top-10 z-40 w-56 rounded-xl border border-[#DCE1E8] bg-white p-1.5 text-xs shadow-lg">
+              <AnchoredPopover
+                open={exportMenuOpen}
+                anchorRef={exportBtnRef}
+                onClose={() => setExportMenuOpen(false)}
+                width={228}
+                align="end"
+                label="Export menu"
+                className="p-1.5 text-xs"
+              >
                     <button
                       type="button"
                       onClick={() => {
@@ -1233,14 +1237,13 @@ export default function PaperEditorWorkspace({
                       <HelpCircle className="h-3.5 w-3.5" />
                       iPhone PDF tip
                     </button>
-                  </div>
-                </>
-              )}
+              </AnchoredPopover>
             </div>
 
             {/* ··· More menu (holds secondary tools cleanly off the main surface) */}
             <div className="relative">
               <button
+                ref={moreBtnRef}
                 type="button"
                 onClick={() => {
                   setMoreMenuOpen((v) => !v);
@@ -1253,15 +1256,15 @@ export default function PaperEditorWorkspace({
               >
                 <MoreHorizontal className="h-4 w-4" />
               </button>
-              {moreMenuOpen && (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Close more menu"
-                    onClick={() => setMoreMenuOpen(false)}
-                    className="fixed inset-0 z-30 cursor-default"
-                  />
-                  <div className="absolute end-0 top-10 z-40 w-56 rounded-xl border border-[#DCE1E8] bg-white p-1.5 text-xs shadow-lg">
+              <AnchoredPopover
+                open={moreMenuOpen}
+                anchorRef={moreBtnRef}
+                onClose={() => setMoreMenuOpen(false)}
+                width={228}
+                align="end"
+                label="More actions"
+                className="p-1.5 text-xs"
+              >
                     <button
                       type="button"
                       onClick={() => {
@@ -1375,9 +1378,7 @@ export default function PaperEditorWorkspace({
                       <RotateCcw className="h-3.5 w-3.5" />
                       {uiLang === 'bn' ? 'প্রশ্নপত্র পরিষ্কার করুন' : uiLang === 'ar' ? 'مسح الورقة' : 'Clear paper'}
                     </button>
-                  </div>
-                </>
-              )}
+              </AnchoredPopover>
             </div>
 
             <button

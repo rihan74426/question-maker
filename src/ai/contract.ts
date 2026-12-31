@@ -14,6 +14,7 @@ export interface GeneratePaperRequest {
   marksPerQuestion: Record<ContractQuestionType, number>;
   paperPurpose?: PaperPurpose;
   examStyle?: ExamStyle;
+  presetDirective?: string;
 }
 
 export interface ContractQuestion {
@@ -22,6 +23,7 @@ export interface ContractQuestion {
   text: string;
   options?: string[];
   correctIndex?: number;
+  wordBank?: string[];
   marks: number;
   explanation?: string;
 }
@@ -164,6 +166,11 @@ export function validateGenerateRequest(
       ? 'kindergarten'
       : 'institution';
 
+  const presetDirectiveRaw =
+    typeof obj.presetDirective === 'string'
+      ? obj.presetDirective.replace(/[\r\n]+/g, ' ').trim().slice(0, 1500)
+      : '';
+
   return {
     ok: true,
     value: {
@@ -177,6 +184,7 @@ export function validateGenerateRequest(
       marksPerQuestion,
       paperPurpose,
       examStyle,
+      ...(presetDirectiveRaw ? { presetDirective: presetDirectiveRaw } : {}),
     },
   };
 }
@@ -236,6 +244,10 @@ export function buildGeneratePrompts(req: GeneratePaperRequest): {
     );
   }
 
+  if (req.presetDirective) {
+    bdStyleNotes.push(`Selected Exam Format Preset Rules: ${req.presetDirective}`);
+  }
+
   const system = [
     `You are an experienced Bangladeshi exam setter for ${req.class} ${req.subject} in ${langLabel}.`,
     ...bdStyleNotes,
@@ -250,6 +262,7 @@ export function buildGeneratePrompts(req: GeneratePaperRequest): {
     '      "text": "string",',
     '      "options": ["opt1", "opt2", "opt3", "opt4"], // ONLY for mcq',
     '      "correctIndex": 0, // integer 0-3, ONLY for mcq',
+    '      "wordBank": ["word1", "word2"], // OPTIONAL for fill/cloze when a word box or preposition box is used',
     '      "marks": 1, // positive integer <= 20',
     '      "explanation": "optional short string"',
     '    }',
@@ -258,8 +271,10 @@ export function buildGeneratePrompts(req: GeneratePaperRequest): {
     'Strict validation rules:',
     '- mcq: exactly 4 non-empty, unique options; correctIndex integer 0-3; stem >= 4 chars.',
     '- short: text only (no options property); length 10-300 chars.',
-    '- fill: text must contain EXACTLY ONE "___" blank token (no options property).',
+    '- fill: text must contain EXACTLY ONE "___" blank token (no options property). If the prompt mentions a word box / clues box / preposition box, ALWAYS populate "wordBank" with the short words/counts (e.g. ["2 × in", "of × 3", "on", "from"]).',
     '- cq: text length 40-800 chars; include sub-part markers like (ক)/(খ)/(গ)/(ঘ) or (a)/(b)/(c)/(d) as plain text inside "text", NOT nested JSON; no options property.',
+    '- NEVER repeat duplicate instructions in the same question (e.g. do NOT write both "Fill in each blank with a suitable word from the box" AND "Choose the correct word from the box").',
+    '- NEVER repeat label prefixes like "Class: Class 5" or "Subject: Subject English".',
     '- Every marks value must be a positive integer <= 20.',
     '- Use $LaTeX$ only for math expressions when relevant.',
   ].join('\n');
@@ -548,6 +563,41 @@ export function extractJsonObjectFromText(raw: string): unknown {
   return tryParseJsonCandidate(withoutThink);
 }
 
+export function mentionsWordBox(text: string): boolean {
+  return /(?:from the box|in the box|word\s*box|clues?\s*box|preposition.*box|বক্স\s*থেকে|ঘর\s*থেকে|শব্দগুচ্ছ\s*থেকে|من\s*الصندوق|من\s*الجدول)/i.test(
+    text
+  );
+}
+
+/** Remove redundant repeated instruction sentences such as "Fill in each blank with a suitable word from the box. Choose the correct word from the box and fill in the blanks." */
+export function deduplicateInstructions(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+  // Fast path: duplicate fill-in-from-box phrasing emitted back-to-back
+  const cleaned = trimmed
+    .replace(
+      /(fill\s+in\s+(?:each|the)\s+(?:blank|blanks|gap|gaps)\s+with\s+(?:a\s+)?(?:suitable|correct|appropriate)\s+words?\s+from\s+the\s+box\.?)\s+(?:choose|select|pick)\s+the\s+(?:correct|suitable|right)\s+words?\s+from\s+the\s+box(?:\s+and\s+fill\s+in\s+the\s+(?:blanks?|gaps?))?\.?/gi,
+      '$1'
+    )
+    .replace(
+      /(choose\s+the\s+(?:correct|suitable|right)\s+words?\s+from\s+the\s+box(?:\s+and\s+fill\s+in\s+the\s+(?:blanks?|gaps?))?\.?)\s+fill\s+in\s+(?:each|the)\s+(?:blank|blanks|gap|gaps)\s+with\s+(?:a\s+)?(?:suitable|correct|appropriate)\s+words?\s+from\s+the\s+box\.?/gi,
+      '$1'
+    );
+
+  // Deduplicate exact repeated adjacent sentences separated by ., !, ?, । or newline
+  const parts = cleaned.split(/(?<=[.!?।])\s+/);
+  if (parts.length <= 1) return cleaned;
+  const out: string[] = [];
+  let prevNorm = '';
+  for (const part of parts) {
+    const norm = part.toLowerCase().replace(/[^a-z0-9\u0980-\u09FF\u0600-\u06FF]+/g, ' ').trim();
+    if (norm && norm === prevNorm) continue;
+    out.push(part);
+    prevNorm = norm;
+  }
+  return out.join(' ').trim();
+}
+
 export function isPlaceholderMcqOption(raw: string): boolean {
   const s = raw.trim();
   if (!s) return true;
@@ -652,7 +702,7 @@ export function validateGeneratedPaper(
       return;
     }
 
-    let text = typeof q.text === 'string' ? q.text.trim() : '';
+    let text = typeof q.text === 'string' ? deduplicateInstructions(q.text.trim()) : '';
 
     // Flatten structured CQ parts into plain text if the model returned a parts array
     if (qType === 'cq' && Array.isArray(q.parts) && q.parts.length > 0) {
@@ -789,10 +839,17 @@ export function validateGeneratedPaper(
         return;
       }
       actualCounts.fill += 1;
+      const wordBank = Array.isArray(q.wordBank)
+        ? q.wordBank
+            .map((w) => (typeof w === 'string' ? w.trim().slice(0, 60) : String(w ?? '').trim().slice(0, 60)))
+            .filter(Boolean)
+            .slice(0, 30)
+        : undefined;
       normalized.push({
         id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 32) : label,
         type: 'fill',
         text,
+        ...(wordBank && wordBank.length > 0 ? { wordBank } : {}),
         marks: marksVal,
         explanation:
           typeof q.explanation === 'string' && q.explanation.trim()

@@ -771,6 +771,52 @@ export async function exportPaperToDocx(
       })
     );
 
+    // Bordered Word Bank / Preposition Count Box (parity with PaperPreview & HTML export)
+    if (Array.isArray(q.wordBank) && q.wordBank.length > 0) {
+      const cleanWords = q.wordBank.map((w) => w.trim()).filter(Boolean);
+      if (cleanWords.length > 0) {
+        const wbCols = cleanWords.length <= 5 ? cleanWords.length : cleanWords.length <= 10 ? 5 : 6;
+        const wbRows: TableRow[] = [];
+        for (let r = 0; r < cleanWords.length; r += wbCols) {
+          const slice = cleanWords.slice(r, r + wbCols);
+          while (slice.length < wbCols) slice.push('');
+          wbRows.push(
+            new TableRow({
+              children: slice.map(
+                (word) =>
+                  new TableCell({
+                    borders: allBorders('1E293B'),
+                    margins: { top: 45, bottom: 45, left: 60, right: 60 },
+                    children: [
+                      new Paragraph({
+                        alignment: AlignmentType.CENTER,
+                        bidirectional: isRtl,
+                        spacing: { before: 0, after: 0 },
+                        children: [
+                          new TextRun({
+                            text: word,
+                            size: Math.max(14, halfPt - 2),
+                            font: fontSpec,
+                            rightToLeft: isRtl,
+                            color: '0F172A',
+                          }),
+                        ],
+                      }),
+                    ],
+                  })
+              ),
+            })
+          );
+        }
+        questionChildren.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: wbRows,
+          })
+        );
+      }
+    }
+
     // MCQ multi-statements
     if (q.kind === 'mcq' && q.statements && q.statements.length > 0) {
       q.statements.forEach((st, idx) => {

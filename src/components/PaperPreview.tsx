@@ -98,6 +98,41 @@ function sameTarget(a: PreviewTarget | null | undefined, b: PreviewTarget | null
 
 const ROMAN_LOWER = ['i', 'ii', 'iii', 'iv', 'v', 'vi'];
 
+/** Prevent duplicate prefixes like "Class: Class 5" or "Subject: Subject English" */
+function formatMetaLabel(label: string, value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const alreadyPrefixed = new RegExp(`^(?:${escaped}|class|grade|subject|শ্রেণি|শ্রেণী|বিষয়|বিষয়|الصف|المادة)\\s*[:：ঃ-]?\\s*`, 'i');
+  if (alreadyPrefixed.test(trimmed)) {
+    const rest = trimmed.replace(alreadyPrefixed, '').trim();
+    return rest ? `${label}: ${rest}` : trimmed;
+  }
+  return `${label}: ${trimmed}`;
+}
+
+/** Render a crisp bordered Word Box / Preposition count box (matching Class 5-8 exam sheets) */
+function renderWordBankBox(words: string[]) {
+  const clean = words.map((w) => w.trim()).filter(Boolean);
+  if (clean.length === 0) return null;
+  const cols = clean.length <= 5 ? clean.length : clean.length <= 10 ? 5 : 6;
+  return (
+    <div
+      className="mt-1.5 grid border-t border-s border-[#1E293B] bg-white text-center text-[0.88em] font-medium text-[#0F172A]"
+      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+    >
+      {clean.map((word, idx) => (
+        <div
+          key={`${word}-${idx}`}
+          className="border-e border-b border-[#1E293B] px-1.5 py-0.5 leading-snug"
+        >
+          {word}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function PaperPreview({
   paper,
   schoolProfile,
@@ -778,9 +813,7 @@ export default function PaperPreview({
                   {renderHeaderField(
                     'className',
                     paper.className,
-                    <>
-                      {labels.cls}: {paper.className}
-                    </>
+                    <>{formatMetaLabel(labels.cls, paper.className)}</>
                   )}
                 </p>
               </div>
@@ -792,9 +825,7 @@ export default function PaperPreview({
                   {renderHeaderField(
                     'subject',
                     paper.subject,
-                    <>
-                      {labels.subject}: {paper.subject}
-                    </>
+                    <>{formatMetaLabel(labels.subject, paper.subject)}</>
                   )}
                 </p>
               </div>
@@ -903,17 +934,13 @@ export default function PaperPreview({
             renderHeaderField(
               'className',
               paper.className,
-              <span>
-                {labels.cls}: {paper.className}
-              </span>
+              <span>{formatMetaLabel(labels.cls, paper.className)}</span>
             )}
           {paper.subject &&
             renderHeaderField(
               'subject',
               paper.subject,
-              <span>
-                {labels.subject}: {paper.subject}
-              </span>
+              <span>{formatMetaLabel(labels.subject, paper.subject)}</span>
             )}
           {paper.paperCode &&
             renderHeaderField(
@@ -1560,6 +1587,9 @@ export default function PaperPreview({
               </span>
             )}
           </div>
+
+          {/* Optional bordered Word Box / Preposition Count Box */}
+          {Array.isArray(q.wordBank) && q.wordBank.length > 0 && renderWordBankBox(q.wordBank)}
 
           {/* MCQ Multi-statement i), ii), iii) */}
           {q.kind === 'mcq' && q.statements && q.statements.length > 0 && (

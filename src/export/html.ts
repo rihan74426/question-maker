@@ -153,6 +153,15 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
       }
 
       let extra = '';
+      if (Array.isArray(q.wordBank) && q.wordBank.length > 0) {
+        const cleanWords = q.wordBank.map((w) => w.trim()).filter(Boolean);
+        if (cleanWords.length > 0) {
+          const wCols = cleanWords.length <= 5 ? cleanWords.length : cleanWords.length <= 10 ? 5 : 6;
+          extra += `<div class="word-bank-grid" style="grid-template-columns: repeat(${wCols}, minmax(0, 1fr));">${cleanWords
+            .map((w) => `<div>${escapeHtml(w)}</div>`)
+            .join('')}</div>`;
+        }
+      }
       if (q.kind === 'mcq') {
         if (q.statements && q.statements.length > 0) {
           extra += `<div class="statements">${q.statements
@@ -417,6 +426,8 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
     .mcq-grid { display: grid; gap: ${subRowGap}px 14px; margin-top: ${subRowGap}px; padding-inline-start: 16px; font-size: 0.94em; }
     .word-list { padding-inline-start: 16px; margin: 5px 0 7px; font-size: 0.94em; }
     .word-box { margin: 5px 0 7px 16px; border: 1px solid #1e293b; padding: 6px 10px; text-align: center; font-size: 0.94em; }
+    .word-bank-grid { display: grid; margin: 6px 0 8px 16px; border-top: 1px solid #1e293b; border-inline-start: 1px solid #1e293b; text-align: center; font-size: 0.9em; font-weight: 500; }
+    .word-bank-grid > div { border-bottom: 1px solid #1e293b; border-inline-end: 1px solid #1e293b; padding: 3px 5px; }
     .sub-grid { display: grid; gap: ${Math.max(4, Math.round(questionGapVal * 0.4))}px 16px; padding-inline-start: 16px; margin-top: 6px; font-size: 0.94em; }
     .sub-item { display: flex; justify-content: space-between; gap: 8px; }
     .cq-parts { margin-top: ${Math.max(5, Math.round(questionGapVal * 0.4))}px; padding-inline-start: 16px; }

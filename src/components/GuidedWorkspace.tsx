@@ -65,6 +65,7 @@ import {
   generateQuestionsJSON,
 } from '../ai/client';
 import { classifyAIError } from '../ai/context';
+import { EXAM_FORMAT_PRESETS, ExamPresetId, getExamPresetById } from '../ai/examPresets';
 import AIProgressBanner, { AIProgressState } from './AIProgressBanner';
 import {
   buildSlotPlanFromRequest,
@@ -195,6 +196,7 @@ interface GuidedWorkspaceProps {
   onRedo: () => void;
   onOpenPatterns: () => void;
   onOpenBank: () => void;
+  onOpenAI?: (tab?: 'quick' | 'pattern' | 'photo') => void;
   onOpenSettings: (tab?: 'ai' | 'school' | 'fonts' | 'lang') => void;
   onInsertAIQuestions: (
     questions: PaperQuestion[],
@@ -522,6 +524,7 @@ export default function GuidedWorkspace({
   onRedo,
   onOpenPatterns,
   onOpenBank,
+  onOpenAI,
   onOpenSettings,
   onInsertAIQuestions,
   aiConflict,
@@ -611,6 +614,7 @@ export default function GuidedWorkspace({
 
   // Photo OCR sub-section inside Block 2
   const [photoSectionOpen, setPhotoSectionOpen] = useState(false);
+  const [selectedPresetId, setSelectedPresetId] = useState<ExamPresetId | null>(null);
   const [photoDataUrl, setPhotoDataUrl] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
   const [extractedText, setExtractedText] = useState('');
@@ -851,6 +855,7 @@ export default function GuidedWorkspace({
       cq: selectedTypes.includes('cq') ? counts.cq : 0,
     };
 
+    const activePreset = getExamPresetById(selectedPresetId);
     const request: GeneratePaperRequest = {
       subject: effectiveSubject.slice(0, 64),
       class: effectiveClass.slice(0, 32),
@@ -862,6 +867,7 @@ export default function GuidedWorkspace({
       marksPerQuestion: marksPerQ,
       paperPurpose,
       examStyle,
+      ...(activePreset ? { presetDirective: activePreset.aiDirective } : {}),
     };
 
     if (totalSelectedCount > 30) {
@@ -2089,6 +2095,64 @@ export default function GuidedWorkspace({
                       : 'Free built-in helper is ready — no API key needed.'}
                   </p>
                 )}
+
+                {/* One-Tap Exam Format Presets matching real school/madrasa exam layouts */}
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      {uiLang === 'bn'
+                        ? 'রেডি পরীক্ষার ফরম্যাট বাছুন'
+                        : uiLang === 'ar'
+                        ? 'اختر نموذج امتحان جاهز'
+                        : 'Ready exam format'}
+                    </label>
+                    {onOpenAI && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAI('photo')}
+                        className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[#0F5E4D]/35 bg-[#F0FDF9] px-2.5 text-[11px] font-semibold text-[#0F5E4D] hover:bg-[#CCFBF1]"
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        {uiLang === 'bn'
+                          ? 'একাধিক ছবি দিয়ে প্রশ্ন'
+                          : uiLang === 'ar'
+                          ? 'عدة صور للذكاء'
+                          : 'Multi-photo AI'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {EXAM_FORMAT_PRESETS.map((preset) => {
+                      const active = selectedPresetId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            if (active) {
+                              setSelectedPresetId(null);
+                              return;
+                            }
+                            setSelectedPresetId(preset.id);
+                            updateSettings(preset.recommendedSettings);
+                          }}
+                          className={`rounded-lg border px-2.5 py-2 text-start transition-colors ${
+                            active
+                              ? 'border-[#0F5E4D] bg-[#F0FDF9] text-[#0F5E4D]'
+                              : 'border-[#DCE1E8] bg-white text-[#334155] hover:border-[#0F5E4D]'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold leading-snug">
+                            {preset.title[uiLang] ?? preset.title.en}
+                          </div>
+                          <div className="mt-0.5 line-clamp-1 text-[10px] text-[#64748B]">
+                            {preset.subtitle[uiLang] ?? preset.subtitle.en}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 {/* Bangladeshi Exam Style selector */}
                 <div className="space-y-1.5">
