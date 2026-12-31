@@ -118,7 +118,7 @@ export function renderUnifiedDocumentHtml(doc: NormalizedPaperDocument): string 
               </div>`;
             }
             const head = `<div class="q-row">
-              <span class="q-num">${esc(q.displayNumber)}.</span>
+              ${q.displayNumber ? `<span class="q-num">${esc(q.displayNumber)}</span>` : ''}
               <span class="q-text">${esc(q.text)}</span>
               ${q.marks > 0 ? `<span class="q-marks">${q.marks}</span>` : ''}
             </div>`;

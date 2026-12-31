@@ -1,4 +1,4 @@
-import { ChangeEvent, FocusEvent, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FocusEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -84,6 +84,8 @@ import ExamBlueprintCard from './ExamBlueprintCard';
 import AIProgressBanner, { AIProgressState } from './AIProgressBanner';
 import AIReviewCard from './AIReviewCard';
 import MobileQuestionSheet from './MobileQuestionSheet';
+import QuickCommandMenu from './QuickCommandMenu';
+import { buildEditorCommands } from '../commands/registry';
 import {
   AITransaction,
   AITransactionConflict,
@@ -266,6 +268,18 @@ export default function PaperEditorWorkspace({
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [exportingDocx, setExportingDocx] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [commandMenuOpen, setCommandMenuOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandMenuOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const [focusedQId, setFocusedQId] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [bulkOpenId, setBulkOpenId] = useState<string | null>(null);
@@ -3444,6 +3458,8 @@ export default function PaperEditorWorkspace({
               canRedo={canRedo}
               onRedo={onRedo}
               onUpdateSettings={updateSettings}
+              onApplyPaper={(next) => onUpdatePaper(next, true)}
+              onNotify={flash}
             >
               <PaperPreview
                 paper={activePaper}
@@ -3791,6 +3807,21 @@ export default function PaperEditorWorkspace({
           <ArrowDown className="h-4 w-4" />
         </button>
       </div>
+      <QuickCommandMenu
+        open={commandMenuOpen}
+        onClose={() => setCommandMenuOpen(false)}
+        uiLang={uiLang}
+        commands={buildEditorCommands({
+          addQuestion: (kind) => addQuestion(kind),
+          setColumns: (cols) => updateSettings({ columns: cols }),
+          setSpacing: (lineSpacing, questionGapPx) =>
+            updateSettings({ lineSpacing, questionGapPx }),
+          onUndo: canUndo ? onUndo : undefined,
+          onRedo: canRedo ? onRedo : undefined,
+          onPrint: () => window.print(),
+          onExportJson: () => exportPaperToJson(activePaper),
+        })}
+      />
     </div>
   );
 }

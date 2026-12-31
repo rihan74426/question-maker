@@ -1,5 +1,19 @@
 import katex from 'katex';
-import { DrawingShapeId, PAPER_SIZES_MM, PaperQuestion, QuestionKind, QuestionPaper } from '../types';
+import type { ExamBlueprint } from '../domain/examBlueprint';
+import {
+  DrawingShapeId,
+  ExamStyle,
+  LayoutRegion,
+  McqColsOption,
+  PAPER_SIZES_MM,
+  PaperLayout,
+  PaperQuestion,
+  PreviewHeaderField,
+  QuestionKind,
+  QuestionPaper,
+  SubItemStyle,
+  TextAlignOption,
+} from '../types';
 import {
   createId,
   formatMarksBadge,
@@ -442,10 +456,215 @@ const VALID_KINDS = new Set<QuestionKind>([
   'writing',
 ]);
 
-const VALID_SIZES = new Set(['A4', 'Legal', 'Letter', 'A5']);
+const VALID_SIZES = new Set(['A4', 'A5', 'B5', 'Legal', 'Letter']);
 const VALID_HEADERS = new Set(['madrasa', 'classic', 'boxed', 'minimal']);
 const VALID_LANGS = new Set(['bn', 'en', 'ar']);
 const VALID_NUM_STYLES = new Set(['bn', 'en', 'bn-alpha', 'en-alpha', 'ar', 'ar-alpha', 'bullet', 'none']);
+const VALID_ALIGNS = new Set<TextAlignOption>(['start', 'center', 'end', 'justify']);
+const VALID_BREAK_BEFORE = new Set<'none' | 'column' | 'page'>(['none', 'column', 'page']);
+const VALID_SUB_STYLES = new Set<SubItemStyle>(['bn-paren', 'en-paren', 'roman', 'bn-num', 'ar-num', 'ar-alpha']);
+const VALID_EXAM_STYLES = new Set<ExamStyle>([
+  'institution',
+  'nctb-board',
+  'madrasa',
+  'coaching-mcq',
+  'coaching-cq',
+  'kindergarten',
+]);
+const VALID_DIFFICULTIES = new Set<'easy' | 'standard' | 'challenging'>(['easy', 'standard', 'challenging']);
+const VALID_SOURCES = new Set<'manual' | 'ai'>(['manual', 'ai']);
+const VALID_HEADER_FIELDS = new Set<PreviewHeaderField>([
+  'schoolName',
+  'schoolNameAlt',
+  'schoolAddress',
+  'examTitle',
+  'className',
+  'subject',
+  'paperCode',
+  'duration',
+  'fullMarks',
+  'instructions',
+]);
+
+function isMcqCols(v: unknown): v is McqColsOption {
+  return v === 'auto' || v === 1 || v === 2 || v === 4;
+}
+
+function sanitizeLineAligns(raw: unknown): Record<string, TextAlignOption> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, TextAlignOption> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 120) break;
+    if (k && k.length <= 80 && typeof v === 'string' && VALID_ALIGNS.has(v as TextAlignOption)) {
+      out[k] = v as TextAlignOption;
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
+function sanitizeHeaderAligns(
+  raw: unknown
+): Partial<Record<PreviewHeaderField, TextAlignOption>> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Partial<Record<PreviewHeaderField, TextAlignOption>> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (
+      VALID_HEADER_FIELDS.has(k as PreviewHeaderField) &&
+      typeof v === 'string' &&
+      VALID_ALIGNS.has(v as TextAlignOption)
+    ) {
+      out[k as PreviewHeaderField] = v as TextAlignOption;
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
+function sanitizeBlueprint(raw: unknown): ExamBlueprint | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const b = raw as Record<string, unknown>;
+  const targetRaw = (b.targetCounts && typeof b.targetCounts === 'object' ? b.targetCounts : {}) as Record<string, unknown>;
+  const marksRaw = (b.marksPerType && typeof b.marksPerType === 'object' ? b.marksPerType : {}) as Record<string, unknown>;
+  const diffRaw = (b.difficultySplit && typeof b.difficultySplit === 'object' ? b.difficultySplit : {}) as Record<string, unknown>;
+  const paperLang = VALID_LANGS.has(String(b.paperLang)) ? (b.paperLang as ExamBlueprint['paperLang']) : 'bn';
+  const examStyle = VALID_EXAM_STYLES.has(String(b.examStyle) as ExamStyle)
+    ? (b.examStyle as ExamStyle)
+    : 'institution';
+  const paperPurpose = b.paperPurpose === 'write-on-sheet' ? 'write-on-sheet' : 'question-paper';
+
+  const sectionRules = Array.isArray(b.sectionRules)
+    ? b.sectionRules
+        .slice(0, 40)
+        .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && !Array.isArray(r)))
+        .map((r) => ({
+          id: strOr(r.id, '', 80) || createId('rule'),
+          title: strOr(r.title, '', 300),
+          ...(r.requiredCount !== undefined ? { requiredCount: numOr(r.requiredCount, 0, 0, 200) } : {}),
+          ...(r.compulsoryCount !== undefined ? { compulsoryCount: numOr(r.compulsoryCount, 0, 0, 200) } : {}),
+          ...(r.targetMarks !== undefined ? { targetMarks: numOr(r.targetMarks, 0, 0, 1000) } : {}),
+        }))
+    : [];
+
+  return {
+    className: strOr(b.className, '', 120),
+    subject: strOr(b.subject, '', 120),
+    examStyle,
+    paperLang,
+    paperPurpose,
+    chapters: Array.isArray(b.chapters) ? b.chapters.slice(0, 40).map((c) => strOr(c, '', 160)) : [],
+    fullMarks: numOr(b.fullMarks, 0, 0, 1000),
+    duration: strOr(b.duration, '', 80),
+    targetCounts: {
+      mcq: numOr(targetRaw.mcq, 0, 0, 200),
+      short: numOr(targetRaw.short, 0, 0, 200),
+      fill: numOr(targetRaw.fill, 0, 0, 200),
+      cq: numOr(targetRaw.cq, 0, 0, 200),
+    },
+    marksPerType: {
+      mcq: numOr(marksRaw.mcq, 1, 0, 100),
+      short: numOr(marksRaw.short, 2, 0, 100),
+      fill: numOr(marksRaw.fill, 1, 0, 100),
+      cq: numOr(marksRaw.cq, 10, 0, 100),
+    },
+    difficultySplit: {
+      easy: numOr(diffRaw.easy, 30, 0, 100),
+      standard: numOr(diffRaw.standard, 50, 0, 100),
+      challenging: numOr(diffRaw.challenging, 20, 0, 100),
+    },
+    sectionRules,
+  };
+}
+
+function sanitizePaperLayout(
+  raw: unknown,
+  questionIdMap: Map<string, string>,
+  validIds: Set<string>,
+  preserveIds: boolean
+): PaperLayout | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.regions) || obj.regions.length === 0) return undefined;
+
+  const seenReg = new Set<string>();
+  const seenCol = new Set<string>();
+  const seenQ = new Set<string>();
+
+  const remapQId = (id: unknown): string | null => {
+    if (typeof id !== 'string' || !id) return null;
+    const mapped = questionIdMap.get(id) ?? id;
+    if (!validIds.has(mapped) || seenQ.has(mapped)) return null;
+    seenQ.add(mapped);
+    return mapped;
+  };
+
+  const regions: LayoutRegion[] = obj.regions
+    .slice(0, 20)
+    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && !Array.isArray(r)))
+    .map((r) => {
+      const rawRegId = strOr(r.id, '', 80);
+      const regId = preserveIds && rawRegId && !seenReg.has(rawRegId) ? rawRegId : createId('reg');
+      seenReg.add(regId);
+
+      const mode: 'continuous' | 'independent' = r.mode === 'independent' ? 'independent' : 'continuous';
+      const scope = r.scope === 'page' ? 'page' : 'questions';
+      const gapMm = numOr(r.gapMm, 7, 0, 25);
+      const rule = r.rule !== false;
+      const breakBefore = r.breakBefore === 'page' ? 'page' : 'auto';
+
+      const rawCols = Array.isArray(r.columns) ? r.columns.slice(0, 2) : [];
+      const columns = (rawCols.length > 0 ? rawCols : [{ widthWeight: 1, questionIds: [] }]).map((c) => {
+        const co = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
+        const rawColId = strOr(co.id, '', 80);
+        const colId = preserveIds && rawColId && !seenCol.has(rawColId) ? rawColId : createId('col');
+        seenCol.add(colId);
+        const qIds =
+          mode === 'independent' && Array.isArray(co.questionIds)
+            ? co.questionIds.map(remapQId).filter((id): id is string => id !== null)
+            : [];
+        return {
+          id: colId,
+          widthWeight: numOr(co.widthWeight, 1, 0.25, 10),
+          questionIds: qIds,
+        };
+      });
+
+      const continuousQuestionIds =
+        mode === 'continuous' && Array.isArray(r.continuousQuestionIds)
+          ? r.continuousQuestionIds.map(remapQId).filter((id): id is string => id !== null)
+          : undefined;
+
+      return {
+        id: regId,
+        mode,
+        scope,
+        gapMm,
+        rule,
+        columns,
+        breakBefore,
+        ...(mode === 'continuous' ? { continuousQuestionIds: continuousQuestionIds ?? [] } : {}),
+      };
+    });
+
+  if (regions.length === 0) return undefined;
+
+  // Ensure every question is owned exactly once (attach any missing IDs to the last region/column)
+  for (const qid of validIds) {
+    if (!seenQ.has(qid)) {
+      const last = regions[regions.length - 1];
+      if (last.mode === 'continuous') {
+        last.continuousQuestionIds = [...(last.continuousQuestionIds ?? []), qid];
+      } else {
+        last.columns[last.columns.length - 1].questionIds.push(qid);
+      }
+      seenQ.add(qid);
+    }
+  }
+
+  return { version: 1, regions };
+}
 
 function strOr(v: unknown, fallback = '', max = 4000): string {
   return typeof v === 'string' ? v.slice(0, max) : fallback;
@@ -457,7 +676,19 @@ function numOr(v: unknown, fallback: number, min = 0, max = 1000): number {
   return Math.max(min, Math.min(max, n));
 }
 
-export function parsePaperJson(raw: string): QuestionPaper {
+export interface ParsePaperJsonOptions {
+  /**
+   * 'copy' (default): generates fresh unique IDs and timestamp so importing a paper
+   * never collides with existing papers in the workspace.
+   * 'restore': preserves original paper/question/nested IDs and updatedAt for lossless backups.
+   */
+  mode?: 'copy' | 'restore';
+}
+
+export function parsePaperJson(raw: string, options: ParsePaperJsonOptions = {}): QuestionPaper {
+  const mode = options.mode === 'restore' ? 'restore' : 'copy';
+  const preserveIds = mode === 'restore';
+
   if (raw.length > 2_000_000) {
     throw new Error('JSON file is too large (max 2 MB).');
   }
@@ -481,6 +712,7 @@ export function parsePaperJson(raw: string): QuestionPaper {
     : 'en';
 
   const seenQIds = new Set<string>();
+  const questionIdMap = new Map<string, string>();
   const questions: PaperQuestion[] = obj.questions.slice(0, 200).map((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       throw new Error('Invalid question entry in JSON file.');
@@ -491,8 +723,10 @@ export function parsePaperJson(raw: string): QuestionPaper {
       throw new Error('Unsupported question kind in JSON file.');
     }
     const rawId = strOr(q.id, '', 80);
-    const id = rawId && !seenQIds.has(rawId) ? rawId : createId(kind === 'section' ? 'sec' : kind === 'passage' ? 'psg' : 'q');
+    const idPrefix = kind === 'section' ? 'sec' : kind === 'passage' ? 'psg' : 'q';
+    const id = preserveIds && rawId && !seenQIds.has(rawId) ? rawId : createId(idPrefix);
     seenQIds.add(id);
+    if (rawId) questionIdMap.set(rawId, id);
 
     const out: PaperQuestion = {
       id,
@@ -509,15 +743,42 @@ export function parsePaperJson(raw: string): QuestionPaper {
     if (typeof q.passageBody === 'string') out.passageBody = strOr(q.passageBody, '', 8000);
     if (typeof q.wordList === 'string') out.wordList = strOr(q.wordList, '', 1000);
     if (typeof q.wordListBoxed === 'boolean') out.wordListBoxed = q.wordListBoxed;
+    if (Array.isArray(q.wordBank)) out.wordBank = q.wordBank.slice(0, 60).map((w) => strOr(w, '', 120));
     if (VALID_LANGS.has(String(q.lang))) out.lang = q.lang as QuestionPaper['settings']['paperLang'];
-    if (q.mcqCols === 1 || q.mcqCols === 2 || q.mcqCols === 4 || q.mcqCols === 'auto') out.mcqCols = q.mcqCols;
+    if (isMcqCols(q.mcqCols)) out.mcqCols = q.mcqCols;
     if (q.subCols === 1 || q.subCols === 2 || q.subCols === 3) out.subCols = q.subCols;
+    if (typeof q.subStyle === 'string' && VALID_SUB_STYLES.has(q.subStyle as SubItemStyle)) {
+      out.subStyle = q.subStyle as SubItemStyle;
+    }
+    if (typeof q.requiredCount === 'number' && Number.isFinite(q.requiredCount)) {
+      out.requiredCount = Math.floor(numOr(q.requiredCount, 0, 0, 200));
+    }
+    if (typeof q.compulsoryCount === 'number' && Number.isFinite(q.compulsoryCount)) {
+      out.compulsoryCount = Math.floor(numOr(q.compulsoryCount, 0, 0, 200));
+    }
     if (typeof q.lines === 'number') out.lines = numOr(q.lines, 0, 0, 10);
     if (typeof q.boxCount === 'number') out.boxCount = numOr(q.boxCount, 6, 1, 12);
     if (typeof q.boxRows === 'number') out.boxRows = numOr(q.boxRows, 2, 1, 8);
     if (typeof q.traceText === 'string') out.traceText = strOr(q.traceText, '', 500);
     if (Array.isArray(q.statements)) out.statements = q.statements.slice(0, 6).map((s) => strOr(s, '', 500));
     if (typeof q.statementPrompt === 'string') out.statementPrompt = strOr(q.statementPrompt, '', 300);
+
+    // Layout controls & metadata
+    if (typeof q.breakBefore === 'string' && VALID_BREAK_BEFORE.has(q.breakBefore as 'none' | 'column' | 'page')) {
+      out.breakBefore = q.breakBefore as 'none' | 'column' | 'page';
+    }
+    if (typeof q.align === 'string' && VALID_ALIGNS.has(q.align as TextAlignOption)) {
+      out.align = q.align as TextAlignOption;
+    }
+    const lineAligns = sanitizeLineAligns(q.lineAligns);
+    if (lineAligns) out.lineAligns = lineAligns;
+    if (typeof q.topic === 'string') out.topic = strOr(q.topic, '', 200);
+    if (typeof q.difficulty === 'string' && VALID_DIFFICULTIES.has(q.difficulty as 'easy' | 'standard' | 'challenging')) {
+      out.difficulty = q.difficulty as 'easy' | 'standard' | 'challenging';
+    }
+    if (typeof q.source === 'string' && VALID_SOURCES.has(q.source as 'manual' | 'ai')) {
+      out.source = q.source as 'manual' | 'ai';
+    }
 
     if (kind === 'mcq') {
       const opts = Array.isArray(q.options) ? q.options.slice(0, 6).map((o) => strOr(o, '', 500)) : ['', '', '', ''];
@@ -529,10 +790,14 @@ export function parsePaperJson(raw: string): QuestionPaper {
     }
 
     if (Array.isArray(q.parts)) {
+      const seenPartIds = new Set<string>();
       out.parts = q.parts.slice(0, 10).map((p, idx) => {
         const po = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
+        const rawPartId = strOr(po.id, '', 80);
+        const partId = preserveIds && rawPartId && !seenPartIds.has(rawPartId) ? rawPartId : createId('p');
+        seenPartIds.add(partId);
         return {
-          id: strOr(po.id, '', 80) || createId('p'),
+          id: partId,
           label: strOr(po.label, String(idx + 1), 16),
           text: strOr(po.text, '', 2000),
           marks: numOr(po.marks, 1, 0, 50),
@@ -541,10 +806,14 @@ export function parsePaperJson(raw: string): QuestionPaper {
     }
 
     if (Array.isArray(q.subItems)) {
+      const seenSubIds = new Set<string>();
       out.subItems = q.subItems.slice(0, 40).map((si) => {
         const so = (si && typeof si === 'object' ? si : {}) as Record<string, unknown>;
+        const rawSubId = strOr(so.id, '', 80);
+        const subId = preserveIds && rawSubId && !seenSubIds.has(rawSubId) ? rawSubId : createId('si');
+        seenSubIds.add(subId);
         return {
-          id: strOr(so.id, '', 80) || createId('si'),
+          id: subId,
           text: strOr(so.text, '', 1000),
           marks: so.marks !== undefined ? numOr(so.marks, 0, 0, 50) : undefined,
         };
@@ -569,11 +838,15 @@ export function parsePaperJson(raw: string): QuestionPaper {
     if (typeof q.gridArrangeText === 'string') out.gridArrangeText = strOr(q.gridArrangeText, '', 400);
 
     if (Array.isArray(q.drawings)) {
+      const seenDrIds = new Set<string>();
       out.drawings = q.drawings.slice(0, 12).map((d) => {
         const dobj = (d && typeof d === 'object' ? d : {}) as Record<string, unknown>;
+        const rawDrId = strOr(dobj.id, '', 80);
+        const drId = preserveIds && rawDrId && !seenDrIds.has(rawDrId) ? rawDrId : createId('dr');
+        seenDrIds.add(drId);
         return {
-          id: strOr(dobj.id, '', 80) || createId('dr'),
-          shape: (strOr(dobj.shape, 'rectangle', 40) as DrawingShapeId),
+          id: drId,
+          shape: strOr(dobj.shape, 'rectangle', 40) as DrawingShapeId,
           caption: strOr(dobj.caption, '', 200),
         };
       });
@@ -582,8 +855,22 @@ export function parsePaperJson(raw: string): QuestionPaper {
     return out;
   });
 
+  const rawPaperId = strOr(obj.id, '', 80);
+  const paperId = preserveIds && rawPaperId ? rawPaperId : createId('paper');
+  const rawUpdatedAt = strOr(obj.updatedAt, '', 64);
+  const updatedAt =
+    preserveIds && rawUpdatedAt && !Number.isNaN(Date.parse(rawUpdatedAt))
+      ? rawUpdatedAt
+      : new Date().toISOString();
+
+  const headerAligns = sanitizeHeaderAligns(obj.headerAligns);
+  const blueprint = sanitizeBlueprint(obj.blueprint);
+  const layout = sanitizePaperLayout(obj.layout, questionIdMap, seenQIds, preserveIds);
+  const rawSize = String(rawSettings.size);
+  const normalizedSize = rawSize === 'Letter' ? 'A4' : rawSize;
+
   return {
-    id: createId('paper'),
+    id: paperId,
     title: strOr(obj.title, 'Imported Question Paper', 200),
     schoolName: strOr(obj.schoolName, '', 240),
     schoolNameAlt: strOr(obj.schoolNameAlt, '', 240),
@@ -596,10 +883,20 @@ export function parsePaperJson(raw: string): QuestionPaper {
     fullMarks: numOr(obj.fullMarks, 0, 0, 1000),
     dateText: strOr(obj.dateText, '', 80),
     instructions: strOr(obj.instructions, '', 2000),
-    patternId: typeof obj.patternId === 'string' ? strOr(obj.patternId, '', 80) : undefined,
-    updatedAt: new Date().toISOString(),
+    ...(typeof obj.patternId === 'string' ? { patternId: strOr(obj.patternId, '', 80) } : {}),
+    ...(typeof obj.schemaVersion === 'number' && Number.isFinite(obj.schemaVersion)
+      ? { schemaVersion: Math.floor(numOr(obj.schemaVersion, 1, 1, 100)) }
+      : {}),
+    ...(typeof obj.revisionId === 'number' && Number.isFinite(obj.revisionId)
+      ? { revisionId: Math.floor(numOr(obj.revisionId, 1, 0, 1_000_000)) }
+      : {}),
+    ...(blueprint ? { blueprint } : {}),
+    ...(headerAligns ? { headerAligns } : {}),
+    ...(layout ? { layout } : {}),
+    ...(typeof obj.aiGenerated === 'boolean' ? { aiGenerated: obj.aiGenerated } : {}),
+    updatedAt,
     settings: {
-      size: (VALID_SIZES.has(String(rawSettings.size)) ? rawSettings.size : 'A4') as QuestionPaper['settings']['size'],
+      size: (VALID_SIZES.has(rawSize) ? normalizedSize : 'A4') as QuestionPaper['settings']['size'],
       orientation: rawSettings.orientation === 'landscape' ? 'landscape' : 'portrait',
       marginMm: numOr(rawSettings.marginMm, 12, 4, 35),
       fontSizePt: numOr(rawSettings.fontSizePt, 10.5, 7, 18),
@@ -615,6 +912,13 @@ export function parsePaperJson(raw: string): QuestionPaper {
       columns: rawSettings.columns === 2 ? 2 : 1,
       columnScope: rawSettings.columnScope === 'page' ? 'page' : 'questions',
       columnRule: rawSettings.columnRule !== false,
+      ...(typeof rawSettings.restartNumbering === 'boolean'
+        ? { restartNumbering: rawSettings.restartNumbering }
+        : {}),
+      ...(isMcqCols(rawSettings.mcqColsDefault) ? { mcqColsDefault: rawSettings.mcqColsDefault } : {}),
+      ...(typeof rawSettings.examStyle === 'string' && VALID_EXAM_STYLES.has(rawSettings.examStyle as ExamStyle)
+        ? { examStyle: rawSettings.examStyle as ExamStyle }
+        : {}),
       twoUpLandscape: Boolean(rawSettings.twoUpLandscape),
       showStudentBox: Boolean(rawSettings.showStudentBox),
       showMarksBox: Boolean(rawSettings.showMarksBox),

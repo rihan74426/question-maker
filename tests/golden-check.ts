@@ -1286,4 +1286,389 @@ Here is the paper:
   assert.equal(txAlt[2], 'openrouter/free');
 }
 
+// 17. P0 Product Spec Foundations: lossless JSON round-trip, storage recovery, canonical numbering & student answer omission
+{
+  const { createEnvelope, unwrapEnvelope, pickNewestDataset } = await import('../src/utils/idb.ts');
+  const { buildNormalizedPaperDocument } = await import('../src/domain/documentModel.ts');
+  const { renderUnifiedDocumentHtml } = await import('../src/export/unifiedExport.ts');
+
+  const base = createSamplePaper();
+  const richPaper = {
+    ...base,
+    id: 'paper_restore_exact_01',
+    schemaVersion: 2,
+    revisionId: 14,
+    aiGenerated: true,
+    updatedAt: '2026-12-30T10:15:00.000Z',
+    headerAligns: { schoolName: 'center' as const, duration: 'start' as const, fullMarks: 'end' as const },
+    blueprint: {
+      className: 'Class 8',
+      subject: 'Science',
+      examStyle: 'nctb-board' as const,
+      paperLang: 'en' as const,
+      paperPurpose: 'question-paper' as const,
+      chapters: ['Cells', 'Optics'],
+      fullMarks: 50,
+      duration: '2 hours',
+      targetCounts: { mcq: 10, short: 5, fill: 0, cq: 2 },
+      marksPerType: { mcq: 1, short: 2, fill: 1, cq: 10 },
+      difficultySplit: { easy: 30, standard: 50, challenging: 20 },
+      sectionRules: [{ id: 'rule_1', title: 'Section A', requiredCount: 5, compulsoryCount: 1, targetMarks: 10 }],
+    },
+    settings: {
+      ...base.settings,
+      size: 'B5' as const,
+      paperLang: 'en' as const,
+      numberingStyle: 'en-alpha' as const,
+      restartNumbering: true,
+      examStyle: 'nctb-board' as const,
+      mcqColsDefault: 2 as const,
+      lineSpacing: 1.9,
+      questionGapPx: 22,
+    },
+    questions: [
+      {
+        id: 'sec_a',
+        kind: 'section' as const,
+        text: 'Section A',
+        marks: 0,
+        requiredCount: 1,
+        compulsoryCount: 1,
+        align: 'center' as const,
+      },
+      {
+        id: 'q_mcq_1',
+        kind: 'mcq' as const,
+        text: 'What is H2O?',
+        marks: 1,
+        options: ['Water', 'Oxygen', 'Hydrogen', 'Helium'],
+        answerIndex: 0,
+        answerText: 'H2O is water.',
+        breakBefore: 'column' as const,
+        align: 'start' as const,
+        lineAligns: { prompt: 'justify' as const },
+        topic: 'Chemistry',
+        difficulty: 'easy' as const,
+        source: 'ai' as const,
+        wordBank: ['water', 'molecule'],
+      },
+      {
+        id: 'sec_b',
+        kind: 'section' as const,
+        text: 'Section B',
+        marks: 0,
+        subStyle: 'roman' as const,
+      },
+      {
+        id: 'q_cq_1',
+        kind: 'cq' as const,
+        text: 'Explain refraction.',
+        marks: 10,
+        parts: [{ id: 'part_exact_1', label: 'a', text: 'Define refraction.', marks: 2 }],
+        subItems: [{ id: 'sub_exact_1', text: 'State Snell law', marks: 2 }],
+        drawings: [{ id: 'dr_exact_1', shape: 'triangle' as const, caption: 'Prism' }],
+      },
+    ],
+  };
+
+  const serialized = JSON.stringify(richPaper);
+
+  // 17a. Restore mode preserves IDs, updatedAt, B5 size, and all newer metadata
+  const restored = parsePaperJson(serialized, { mode: 'restore' });
+  assert.equal(restored.id, 'paper_restore_exact_01');
+  assert.equal(restored.updatedAt, '2026-12-30T10:15:00.000Z');
+  assert.equal(restored.schemaVersion, 2);
+  assert.equal(restored.revisionId, 14);
+  assert.equal(restored.aiGenerated, true);
+  assert.deepEqual(restored.headerAligns, richPaper.headerAligns);
+  assert.deepEqual(restored.blueprint, richPaper.blueprint);
+  assert.equal(restored.settings.size, 'B5');
+  assert.equal(restored.settings.restartNumbering, true);
+  assert.equal(restored.settings.examStyle, 'nctb-board');
+  assert.equal(restored.settings.mcqColsDefault, 2);
+  assert.equal(restored.settings.lineSpacing, 1.9);
+  assert.equal(restored.settings.questionGapPx, 22);
+  assert.equal(restored.questions[0].requiredCount, 1);
+  assert.equal(restored.questions[0].compulsoryCount, 1);
+  assert.equal(restored.questions[0].align, 'center');
+  assert.equal(restored.questions[1].id, 'q_mcq_1');
+  assert.equal(restored.questions[1].breakBefore, 'column');
+  assert.deepEqual(restored.questions[1].lineAligns, { prompt: 'justify' });
+  assert.equal(restored.questions[1].topic, 'Chemistry');
+  assert.equal(restored.questions[1].difficulty, 'easy');
+  assert.equal(restored.questions[1].source, 'ai');
+  assert.deepEqual(restored.questions[1].wordBank, ['water', 'molecule']);
+  assert.equal(restored.questions[2].subStyle, 'roman');
+  assert.equal(restored.questions[3].parts?.[0].id, 'part_exact_1');
+  assert.equal(restored.questions[3].subItems?.[0].id, 'sub_exact_1');
+  assert.equal(restored.questions[3].drawings?.[0].id, 'dr_exact_1');
+
+  // 17b. Default copy mode assigns fresh IDs while still keeping all metadata
+  const copied = parsePaperJson(serialized);
+  assert.notEqual(copied.id, 'paper_restore_exact_01');
+  assert.notEqual(copied.questions[1].id, 'q_mcq_1');
+  assert.notEqual(copied.questions[3].parts?.[0].id, 'part_exact_1');
+  assert.equal(copied.settings.size, 'B5');
+  assert.equal(copied.settings.restartNumbering, true);
+  assert.equal(copied.questions[1].breakBefore, 'column');
+  assert.deepEqual(copied.blueprint, richPaper.blueprint);
+
+  // 17c. Versioned storage envelope & newest-generation recovery
+  const rawLegacy = unwrapEnvelope<string[]>(['legacy-paper']);
+  assert.ok(rawLegacy);
+  assert.equal(rawLegacy.generation, 0);
+  assert.deepEqual(rawLegacy.data, ['legacy-paper']);
+
+  const staleIdb = unwrapEnvelope<string[]>(createEnvelope(['old'], 2, '2026-12-30T10:00:00.000Z'));
+  const newerFallback = unwrapEnvelope<string[]>(createEnvelope(['new'], 3, '2026-12-30T10:01:00.000Z'));
+  const pickedNewer = pickNewestDataset(staleIdb, newerFallback);
+  assert.equal(pickedNewer.source, 'localStorage');
+  assert.deepEqual(pickedNewer.dataset?.data, ['new']);
+
+  const newerIdb = unwrapEnvelope<string[]>(createEnvelope(['idb-latest'], 5, '2026-12-30T10:05:00.000Z'));
+  const pickedIdb = pickNewestDataset(newerIdb, newerFallback);
+  assert.equal(pickedIdb.source, 'indexeddb');
+  assert.deepEqual(pickedIdb.dataset?.data, ['idb-latest']);
+
+  // 17d. Canonical document model honors restartNumbering, numberingStyle & strips answers in student mode
+  const studentDoc = buildNormalizedPaperDocument(restored, 'student');
+  const answerKeyDoc = buildNormalizedPaperDocument(restored, 'answer-key');
+  assert.equal(studentDoc.sections[0].questions[0].index, 1);
+  assert.equal(studentDoc.sections[0].questions[0].displayNumber, '(a)');
+  assert.equal(
+    studentDoc.sections[1].questions[0].index,
+    1,
+    'restartNumbering must reset question index at each section'
+  );
+  assert.equal(studentDoc.sections[1].questions[0].displayNumber, '(a)');
+  const studentMcq = studentDoc.sections[0].questions[0];
+  assert.equal(Object.prototype.hasOwnProperty.call(studentMcq, 'correctIndex'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(studentMcq, 'correctLabel'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(studentMcq, 'answerText'), false);
+  const keyMcq = answerKeyDoc.sections[0].questions[0];
+  assert.equal(keyMcq.correctIndex, 0);
+  assert.equal(keyMcq.answerText, 'H2O is water.');
+
+  // 17e. Unified HTML export does not double punctuation after formatted displayNumber
+  const htmlOut = renderUnifiedDocumentHtml(studentDoc);
+  assert.equal(htmlOut.includes('(a).</span>'), false, 'displayNumber must not get an extra trailing period');
+  assert.equal(htmlOut.includes('(a)</span>'), true);
+}
+
+// 18. Full Roadmap Verification: Migration, Independent Column Engine, Geometry, Pagination, AI Context, Defaults & Commands
+{
+  const { migratePaper, createLegacyLayout, remapPaperLayoutIds } = await import('../src/domain/paperMigration.ts');
+  const {
+    executePaperCommand,
+    resolvePaperLayout,
+    validatePaperLayout,
+    flattenLayoutOrder,
+  } = await import('../src/domain/paperLayout.ts');
+  const { insertQuestionAt, deleteQuestionById } = await import('../src/domain/paperEngine.ts');
+  const { getSheetGeometryMm, computeColumnWidthsMm, mmToPx, pxToTwips } = await import('../src/utils/layoutGeometry.ts');
+  const { paginateIndependentLayout } = await import('../src/utils/paginatePaper.ts');
+  const { buildAIContext, classifyAIError } = await import('../src/ai/context.ts');
+  const {
+    createEmptyUserDefaults,
+    recordContextDefaults,
+    resolveDefaultsForContext,
+  } = await import('../src/domain/defaults.ts');
+  const { buildEditorCommands, filterCommands } = await import('../src/commands/registry.ts');
+
+  // 18a. Migration & future-version read-only guard
+  const sample = {
+    ...createSamplePaper(),
+    schemaVersion: 1,
+    settings: { ...createSamplePaper().settings, columns: 2 as const, columnScope: 'questions' as const },
+    questions: [
+      { id: 'q1', kind: 'short' as const, text: 'Q1', marks: 2 },
+      { id: 'q2', kind: 'short' as const, text: 'Q2', marks: 2 },
+      { id: 'q3', kind: 'short' as const, text: 'Q3', marks: 2 },
+      { id: 'q4', kind: 'short' as const, text: 'Q4', marks: 2 },
+    ],
+  };
+  const mig = migratePaper(sample);
+  assert.equal(mig.ok, true);
+  if (mig.ok) {
+    assert.equal(mig.toVersion, 2);
+    const migAgain = migratePaper(mig.paper);
+    assert.equal(migAgain.ok, true);
+    if (migAgain.ok) assert.equal(migAgain.migrated, false, 'migratePaper must be idempotent');
+  }
+  const futureRes = migratePaper({ ...sample, schemaVersion: 99 });
+  assert.equal(futureRes.ok, false);
+  if (!futureRes.ok) assert.equal(futureRes.code, 'future_version');
+
+  // 18b. Pure column layout engine & invariants
+  const legacyLayout = createLegacyLayout(sample);
+  const regId = legacyLayout.regions[0].id;
+  const indepRes = executePaperCommand(sample, {
+    type: 'layout.changeMode',
+    regionId: regId,
+    mode: 'independent',
+  });
+  assert.equal(indepRes.ok, true);
+  if (!indepRes.ok) throw new Error(indepRes.message);
+  let work = indepRes.paper;
+  assert.equal(validatePaperLayout(work, work.layout!).ok, true);
+  assert.deepEqual(work.layout!.regions[0].columns[0].questionIds, ['q1', 'q2']);
+  assert.deepEqual(work.layout!.regions[0].columns[1].questionIds, ['q3', 'q4']);
+
+  // No-op leaves revision unchanged
+  const revBefore = work.revisionId;
+  const noop = executePaperCommand(work, {
+    type: 'layout.changeMode',
+    regionId: regId,
+    mode: 'independent',
+  });
+  assert.equal(noop.ok, true);
+  if (noop.ok) {
+    assert.equal(noop.changed, false);
+    assert.equal(noop.paper.revisionId, revBefore);
+  }
+
+  // Revision guard rejects stale command
+  const stale = executePaperCommand(work, { type: 'layout.toggleRule', regionId: regId, rule: false }, 999);
+  assert.equal(stale.ok, false);
+  if (!stale.ok) assert.equal(stale.code, 'revision_mismatch');
+
+  // Resize columns & gap
+  const resized = executePaperCommand(work, {
+    type: 'column.resize',
+    regionId: regId,
+    weights: [1.2, 0.8],
+    gapMm: 10,
+  });
+  assert.equal(resized.ok, true);
+  if (resized.ok) {
+    work = resized.paper;
+    assert.equal(work.layout!.regions[0].gapMm, 10);
+  }
+
+  // Move q1 into Column 2 and verify canonical flat order updates atomically
+  const col2Id = work.layout!.regions[0].columns[1].id;
+  const moved = executePaperCommand(work, {
+    type: 'question.move',
+    questionIds: ['q1'],
+    regionId: regId,
+    columnId: col2Id,
+    beforeId: 'q3',
+  });
+  assert.equal(moved.ok, true);
+  if (moved.ok) {
+    work = moved.paper;
+    assert.deepEqual(
+      work.questions.map((q) => q.id),
+      flattenLayoutOrder(work.layout!),
+      'Canonical paper.questions order must equal flattened layout order'
+    );
+    assert.deepEqual(work.layout!.regions[0].columns[0].questionIds, ['q2']);
+    assert.deepEqual(work.layout!.regions[0].columns[1].questionIds, ['q1', 'q3', 'q4']);
+  }
+
+  // Swap columns
+  const firstColId = work.layout!.regions[0].columns[0].id;
+  const swapped = executePaperCommand(work, {
+    type: 'column.move',
+    regionId: regId,
+    columnId: firstColId,
+    destinationRegionId: regId,
+  });
+  assert.equal(swapped.ok, true);
+  if (swapped.ok) {
+    work = swapped.paper;
+    assert.deepEqual(work.layout!.regions[0].columns[0].questionIds, ['q1', 'q3', 'q4']);
+    assert.deepEqual(work.layout!.regions[0].columns[1].questionIds, ['q2']);
+  }
+
+  // paperEngine insert/delete keep layout invariants intact
+  work = insertQuestionAt(work, { id: 'q5', kind: 'short', text: 'Q5', marks: 2 });
+  assert.equal(validatePaperLayout(work, work.layout!).ok, true);
+  work = deleteQuestionById(work, 'q3');
+  assert.equal(validatePaperLayout(work, work.layout!).ok, true);
+
+  // parsePaperJson preserves layout on restore & remaps layout IDs on copy
+  const serializedWithLayout = JSON.stringify(work);
+  const restoredLayoutPaper = parsePaperJson(serializedWithLayout, { mode: 'restore' });
+  assert.deepEqual(restoredLayoutPaper.layout, work.layout);
+  const copiedLayoutPaper = parsePaperJson(serializedWithLayout);
+  assert.ok(copiedLayoutPaper.layout);
+  assert.equal(validatePaperLayout(copiedLayoutPaper, copiedLayoutPaper.layout!).ok, true);
+  assert.notEqual(
+    copiedLayoutPaper.layout!.regions[0].id,
+    work.layout!.regions[0].id,
+    'Copy mode must assign fresh layout region IDs'
+  );
+  assert.equal(remapPaperLayoutIds(work.layout!, new Map([['q1', 'q1_copy']])).regions[0].columns[0].questionIds[0], 'q1_copy');
+
+  // 18c. Geometry & independent lane pagination (overflow in Col 1 stays in Col 1 on Page 2)
+  const geom = getSheetGeometryMm('A4', 'portrait', 12);
+  assert.equal(geom.usableWidthMm, 186);
+  const colWidths = computeColumnWidthsMm(geom.usableWidthMm, resolvePaperLayout(work).regions[0].columns, 10);
+  assert.equal(colWidths.length, 2);
+  assert.ok(Math.abs(colWidths[0] + colWidths[1] + 10 - 186) < 0.1);
+  assert.ok(mmToPx(10) > 37 && pxToTwips(96) > 1400);
+
+  const indepPag = paginateIndependentLayout({
+    lanes: [
+      {
+        columnId: 'c1',
+        items: [
+          { id: 'a1', isSection: false, heightPx: 140 },
+          { id: 'a2', isSection: false, heightPx: 140 },
+          { id: 'a3', isSection: false, heightPx: 140 },
+        ],
+      },
+      {
+        columnId: 'c2',
+        items: [{ id: 'b1', isSection: false, heightPx: 120 }],
+      },
+    ],
+    headerHeightPx: 40,
+    pageContentHeightPx: 320,
+    columnScope: 'questions',
+    tolerancePx: 0,
+  });
+  assert.equal(indepPag.pages.length, 2, 'Overflowing Col 1 must advance within Col 1 without spilling into Col 2');
+  assert.deepEqual(indepPag.pages[0].cols[0], ['a1', 'a2']);
+  assert.deepEqual(indepPag.pages[0].cols[1], ['b1']);
+  assert.deepEqual(indepPag.pages[1].cols[0], ['a3']);
+  assert.deepEqual(indepPag.pages[1].cols[1], []);
+
+  const oversizePag = paginateIndependentLayout({
+    lanes: [{ columnId: 'c1', items: [{ id: 'huge', isSection: false, heightPx: 900 }] }],
+    headerHeightPx: 0,
+    pageContentHeightPx: 200,
+    columnScope: 'questions',
+  });
+  assert.equal(oversizePag.diagnostics.length, 1);
+  assert.equal(oversizePag.diagnostics[0].code, 'oversize');
+
+  // 18d. Contextual AI context & error classification
+  const aiCtx = buildAIContext(work, { scope: 'question', targetIds: ['q1'], prompt: 'Make simpler' });
+  assert.equal(aiCtx.baseRevision, work.revisionId);
+  assert.equal(aiCtx.selectedQuestions.length, 1);
+  assert.equal(classifyAIError(new Error('429 rate limit exceeded')).code, 'rate_limited');
+  assert.equal(classifyAIError(new Error('Request timed out')).code, 'timeout');
+
+  // 18e. Opt-in UserDefaults precedence & command filtering
+  let defaults = createEmptyUserDefaults();
+  assert.deepEqual(resolveDefaultsForContext(defaults, 'Class 8', 'Science'), {});
+  defaults = { ...defaults, remember: true };
+  defaults = recordContextDefaults(defaults, '', '', { ...sample.settings, fontSizePt: 10 });
+  defaults = recordContextDefaults(defaults, 'Class 8', '', { ...sample.settings, fontSizePt: 11, columns: 2 });
+  defaults = recordContextDefaults(defaults, 'Class 8', 'Science', { ...sample.settings, fontSizePt: 12, columns: 1 });
+  assert.equal(resolveDefaultsForContext(defaults, 'Class 8', 'Science').fontSizePt, 12);
+  assert.equal(resolveDefaultsForContext(defaults, 'Class 8', 'Math').fontSizePt, 11);
+  assert.equal(resolveDefaultsForContext(defaults, 'Class 5', 'English').fontSizePt, 10);
+
+  const cmds = buildEditorCommands({
+    addQuestion: () => {},
+    setColumns: () => {},
+    setSpacing: () => {},
+  });
+  assert.ok(filterCommands(cmds, 'কলাম', 'bn').length >= 2);
+  assert.ok(filterCommands(cmds, 'roomy', 'en').length === 1);
+}
+
 console.log('ALL_GOLDEN_CHECKS_PASSED');

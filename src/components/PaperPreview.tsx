@@ -42,7 +42,13 @@ import {
   toLocalDigits,
 } from '../utils/numbering';
 import { calculatePaperTotalMarks, calculateQuestionMarks } from '../utils/storage';
-import { PaginatedPlacement, PaginatedSheet, paginatePaperItems } from '../utils/paginatePaper';
+import { getColumnFractions } from '../domain/paperLayout';
+import {
+  PaginatedPlacement,
+  PaginatedSheet,
+  paginateIndependentLayout,
+  paginatePaperItems,
+} from '../utils/paginatePaper';
 import DrawingShape from './DrawingShape';
 import MathText from './MathText';
 
@@ -1998,18 +2004,27 @@ export default function PaperPreview({
 
   // Real physical page dimensions in px for deterministic pagination
   const twoUp = Boolean(settings.twoUpLandscape);
+  const activeRegion = paper.layout?.regions?.[0];
+  const isIndependent2Col =
+    activeRegion?.mode === 'independent' && activeRegion.columns.length === 2;
+  const activeGapMm = activeRegion ? activeRegion.gapMm : COL_GAP_MM;
+  const colFractions =
+    activeRegion?.columns.length === 2 ? getColumnFractions(activeRegion.columns) : [0.5, 0.5];
+  const col0WeightPct = `${(colFractions[0] * 100).toFixed(2)}%`;
   const innerWidthMm = Math.max(80, sizeMeta.width - settings.marginMm * 2);
   const innerHeightMm = Math.max(100, sizeMeta.height - settings.marginMm * 2);
   const innerWidthPx = innerWidthMm * MM_TO_PX;
-  const colGapPx = COL_GAP_MM * MM_TO_PX;
+  const colGapPx = activeGapMm * MM_TO_PX;
   const footerReservePx = 38;
   const pageContentHeightPx = Math.max(120, innerHeightMm * MM_TO_PX - footerReservePx);
   const measureHeaderWidthPx =
     settings.columns === 2 && settings.columnScope === 'page'
-      ? (innerWidthPx - colGapPx) / 2
+      ? Math.max(80, (innerWidthPx - colGapPx) * colFractions[0])
       : innerWidthPx;
   const measureColWidthPx =
-    settings.columns === 2 ? (innerWidthPx - colGapPx) / 2 : innerWidthPx;
+    settings.columns === 2
+      ? Math.max(80, (innerWidthPx - colGapPx) * Math.min(colFractions[0], colFractions[1]))
+      : innerWidthPx;
 
   const shouldPaginate = !twoUp && !compactScale && paper.questions.length > 0;
 
@@ -2044,14 +2059,32 @@ export default function PaperPreview({
         subItemHeightsPx,
       };
     });
-    const nextPages = paginatePaperItems({
-      items,
-      columns: settings.columns,
-      columnScope: settings.columnScope,
-      headerHeightPx: headerH,
-      pageContentHeightPx,
-      tolerancePx: 0,
-    });
+    let nextPages: PaginatedSheet[];
+    if (isIndependent2Col && activeRegion) {
+      const itemMap = new Map(items.map((it) => [it.id, it]));
+      const lanes = activeRegion.columns.map((col) => ({
+        columnId: col.id,
+        items: col.questionIds
+          .map((id) => itemMap.get(id))
+          .filter((it): it is (typeof items)[number] => Boolean(it)),
+      }));
+      nextPages = paginateIndependentLayout({
+        lanes,
+        headerHeightPx: headerH,
+        pageContentHeightPx,
+        columnScope: settings.columnScope,
+        tolerancePx: 0,
+      }).pages;
+    } else {
+      nextPages = paginatePaperItems({
+        items,
+        columns: settings.columns,
+        columnScope: settings.columnScope,
+        headerHeightPx: headerH,
+        pageContentHeightPx,
+        tolerancePx: 0,
+      });
+    }
     lastStablePagesRef.current = nextPages;
     setMeasuredPages((prev) => {
       if (
@@ -2085,6 +2118,8 @@ export default function PaperPreview({
     shouldPaginate,
     editingTarget,
     paper.questions,
+    isIndependent2Col,
+    activeRegion,
     settings.columns,
     settings.columnScope,
     pageContentHeightPx,
@@ -2104,6 +2139,8 @@ export default function PaperPreview({
     settings.columns,
     settings.columnScope,
     settings.headerTemplate,
+    activeGapMm,
+    col0WeightPct,
     schoolProfile.logoDataUrl,
     showInlineAnswers,
   ]);
@@ -2498,13 +2535,17 @@ export default function PaperPreview({
                   <>
                     {sheet.hasHeader && headerNode}
                     <div
-                      className="relative grid min-h-0 flex-1 grid-cols-2"
-                      style={{ columnGap: `${COL_GAP_MM}mm` }}
+                      className="relative grid min-h-0 flex-1"
+                      style={{
+                        gridTemplateColumns: `${colFractions[0]}fr ${colFractions[1]}fr`,
+                        columnGap: `${activeGapMm}mm`,
+                      }}
                     >
                       {showColDivider && (
                         <div
                           aria-hidden="true"
-                          className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l border-[#CBD5E1]"
+                          className="pointer-events-none absolute inset-y-0 border-l border-[#CBD5E1]"
+                          style={{ left: col0WeightPct }}
                         />
                       )}
                       <div
@@ -2543,13 +2584,17 @@ export default function PaperPreview({
                   </>
                 ) : settings.columns === 2 && settings.columnScope === 'page' ? (
                   <div
-                    className="relative grid min-h-0 flex-1 grid-cols-2"
-                    style={{ columnGap: `${COL_GAP_MM}mm` }}
+                    className="relative grid min-h-0 flex-1"
+                    style={{
+                      gridTemplateColumns: `${colFractions[0]}fr ${colFractions[1]}fr`,
+                      columnGap: `${activeGapMm}mm`,
+                    }}
                   >
                     {showColDivider && (
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l border-[#CBD5E1]"
+                        className="pointer-events-none absolute inset-y-0 border-l border-[#CBD5E1]"
+                        style={{ left: col0WeightPct }}
                       />
                     )}
                     <div

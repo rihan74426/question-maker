@@ -1,6 +1,7 @@
 import type { PaperQuestion, QuestionPaper } from '../types';
 import { createId } from '../utils/numbering';
 import { ensureQuestionInvariants } from './questions';
+import { syncLayoutWithQuestions } from './paperLayout';
 
 export const PAPER_SCHEMA_VERSION = 2;
 
@@ -74,7 +75,12 @@ export function insertQuestionAt(
   } else {
     next.push(normalized);
   }
-  return bumpPaperRevision({ ...paper, questions: next });
+  const insertedAfterId =
+    typeof insertIndex === 'number' && insertIndex > 0 && insertIndex <= paper.questions.length
+      ? paper.questions[insertIndex - 1]?.id
+      : paper.questions[paper.questions.length - 1]?.id;
+  const layout = syncLayoutWithQuestions(paper, next, { insertedAfterId });
+  return bumpPaperRevision({ ...paper, questions: next, ...(layout ? { layout } : {}) });
 }
 
 export function updateQuestionById(
@@ -96,7 +102,8 @@ export function updateQuestionById(
 export function deleteQuestionById(paper: QuestionPaper, id: string): QuestionPaper {
   const next = paper.questions.filter((item) => item.id !== id);
   if (next.length === paper.questions.length) return paper;
-  return bumpPaperRevision({ ...paper, questions: next });
+  const layout = syncLayoutWithQuestions(paper, next);
+  return bumpPaperRevision({ ...paper, questions: next, ...(layout ? { layout } : {}) });
 }
 
 export function duplicateQuestionById(
@@ -108,7 +115,8 @@ export function duplicateQuestionById(
   const copy = cloneQuestionDeep(paper.questions[idx]);
   const next = [...paper.questions];
   next.splice(idx + 1, 0, copy);
-  return { paper: bumpPaperRevision({ ...paper, questions: next }), copy };
+  const layout = syncLayoutWithQuestions(paper, next, { insertedAfterId: id });
+  return { paper: bumpPaperRevision({ ...paper, questions: next, ...(layout ? { layout } : {}) }), copy };
 }
 
 export function moveQuestionIndex(
@@ -128,7 +136,13 @@ export function moveQuestionIndex(
   const next = [...paper.questions];
   const [moved] = next.splice(fromIdx, 1);
   next.splice(toIdx, 0, moved);
-  return bumpPaperRevision({ ...paper, questions: next });
+  const layout =
+    paper.layout &&
+    paper.layout.regions.length === 1 &&
+    paper.layout.regions[0].mode === 'continuous'
+      ? syncLayoutWithQuestions(paper, next)
+      : paper.layout;
+  return bumpPaperRevision({ ...paper, questions: next, ...(layout ? { layout } : {}) });
 }
 
 export function moveQuestionById(
@@ -156,7 +170,13 @@ export function reorderQuestionTo(
   const adjustedTo = fromIdx < toIdx ? toIdx - 1 : toIdx;
   const insertIdx = position === 'after' ? adjustedTo + 1 : adjustedTo;
   next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, moved);
-  return bumpPaperRevision({ ...paper, questions: next });
+  const layout =
+    paper.layout &&
+    paper.layout.regions.length === 1 &&
+    paper.layout.regions[0].mode === 'continuous'
+      ? syncLayoutWithQuestions(paper, next)
+      : paper.layout;
+  return bumpPaperRevision({ ...paper, questions: next, ...(layout ? { layout } : {}) });
 }
 
 export function setSectionRequiredCount(
@@ -256,6 +276,10 @@ export function applyAITransaction(
     ? normalizedIncoming
     : [...latestPaper.questions, ...normalizedIncoming];
 
+  const nextLayout = options.replace
+    ? paperLayoutResetOnReplace(latestPaper)
+    : syncLayoutWithQuestions(latestPaper, nextQuestions);
+
   return {
     applied: true,
     conflict: false,
@@ -263,8 +287,13 @@ export function applyAITransaction(
       ...latestPaper,
       aiGenerated: true,
       questions: nextQuestions,
+      ...(nextLayout !== undefined ? { layout: nextLayout } : {}),
     }),
   };
+}
+
+function paperLayoutResetOnReplace(paper: QuestionPaper): QuestionPaper['layout'] {
+  return paper.layout ? undefined : undefined;
 }
 
 /**

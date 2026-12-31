@@ -2,6 +2,7 @@ import { ReactNode, TouchEvent, useCallback, useEffect, useLayoutEffect, useMemo
 import { AlignJustify, ArrowDown, ArrowUp, Eye, EyeOff, Maximize2, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
 import { PAPER_SIZES_MM, PaperSettings, QuestionPaper, UILang } from '../types';
 import { toLocalDigits } from '../utils/numbering';
+import ColumnControls from './ColumnControls';
 
 const MM_TO_PX = 96 / 25.4;
 const MIN_ZOOM = 0.25;
@@ -53,6 +54,9 @@ interface ZoomablePaperFrameProps {
   onRedo?: () => void;
   /** Optional settings updater for quick line/question spacing controls on the sticky bar */
   onUpdateSettings?: (patch: Partial<PaperSettings>) => void;
+  /** Optional atomic paper updater for column layout controls (with Undo support) */
+  onApplyPaper?: (next: QuestionPaper) => void;
+  onNotify?: (msg: string) => void;
 }
 
 export default function ZoomablePaperFrame({
@@ -67,6 +71,8 @@ export default function ZoomablePaperFrame({
   canRedo = false,
   onRedo,
   onUpdateSettings,
+  onApplyPaper,
+  onNotify,
 }: ZoomablePaperFrameProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -301,6 +307,14 @@ export default function ZoomablePaperFrame({
             >
               <Redo2 className="h-3 w-3" />
             </button>
+          )}
+          {onApplyPaper && (
+            <ColumnControls
+              paper={paper}
+              uiLang={uiLang}
+              onApplyPaper={onApplyPaper}
+              onNotify={onNotify}
+            />
           )}
           {onUpdateSettings && (
             <div className="relative">

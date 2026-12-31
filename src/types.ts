@@ -180,6 +180,43 @@ export interface WordFontSettings {
   enFont: string;
 }
 
+export type ColumnId = string;
+export type RegionId = string;
+export type QuestionId = string;
+
+export interface ColumnSpec {
+  id: ColumnId;
+  /** Positive relative width weight normalized across usable width (default 1 per column). */
+  widthWeight: number;
+  /** Independent mode only: unique ordered ownership of question IDs in this column. */
+  questionIds: QuestionId[];
+}
+
+export interface LayoutRegion {
+  id: RegionId;
+  mode: 'continuous' | 'independent';
+  scope: ColumnScope;
+  gapMm: number;
+  rule: boolean;
+  /** Logical reading order columns (v1 supports 1–2 columns per region). */
+  columns: ColumnSpec[];
+  /** Continuous mode only: ordered question IDs flowing naturally across columns. */
+  continuousQuestionIds?: QuestionId[];
+  breakBefore?: 'auto' | 'page';
+}
+
+export interface PaperLayout {
+  version: 1;
+  regions: LayoutRegion[];
+}
+
+export interface LayoutDiagnostic {
+  code: 'oversize' | 'orphan' | 'invalid-width' | 'missing-font' | 'invalid-owner';
+  questionId?: QuestionId;
+  regionId?: RegionId;
+  message?: string;
+}
+
 export interface QuestionPaper {
   id: string;
   title: string;
@@ -199,6 +236,7 @@ export interface QuestionPaper {
   revisionId?: number;
   blueprint?: ExamBlueprint;
   headerAligns?: Partial<Record<PreviewHeaderField, TextAlignOption>>;
+  layout?: PaperLayout;
   aiGenerated?: boolean;
   updatedAt: string;
   settings: PaperSettings;

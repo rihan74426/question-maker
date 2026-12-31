@@ -103,6 +103,12 @@ interface ReportTicket {
   };
   hasPaperSnapshot: boolean;
   hasScreenshot: boolean;
+  /** Monotonic incoming event sequence (defaults to 1 for legacy tickets). */
+  incomingSeq?: number;
+  /** Read receipt watermark for admin notifications (0 = unread). */
+  readThroughSeq?: number;
+  /** Optimistic concurrency version bumped on each admin mutation. */
+  version?: number;
 }
 
 interface AdminStoreData {
@@ -2194,6 +2200,48 @@ app.put('/api/admin/config', requireAdmin, (req, res) => {
   res.json({ ok: true, textModels, visionModels });
 });
 
+function getTicketIncomingSeq(t: ReportTicket): number {
+  return typeof t.incomingSeq === 'number' && Number.isFinite(t.incomingSeq) && t.incomingSeq > 0
+    ? Math.floor(t.incomingSeq)
+    : 1;
+}
+
+function getTicketReadSeq(t: ReportTicket): number {
+  if (typeof t.readThroughSeq === 'number' && Number.isFinite(t.readThroughSeq) && t.readThroughSeq >= 0) {
+    return Math.floor(t.readThroughSeq);
+  }
+  return t.status === 'solved' ? getTicketIncomingSeq(t) : 0;
+}
+
+function isTicketUnread(t: ReportTicket): boolean {
+  return getTicketReadSeq(t) < getTicketIncomingSeq(t);
+}
+
+app.get('/api/admin/tickets/summary', requireAdmin, (_req, res) => {
+  const store = readAdminStore();
+  let open = 0;
+  let inProgress = 0;
+  let solved = 0;
+  let unread = 0;
+  for (const t of store.tickets) {
+    if (t.status === 'open') open += 1;
+    else if (t.status === 'in_progress') inProgress += 1;
+    else if (t.status === 'solved') solved += 1;
+    if (isTicketUnread(t)) unread += 1;
+  }
+  res.json({
+    ok: true,
+    summary: {
+      unread,
+      unresolved: open + inProgress,
+      open,
+      inProgress,
+      solved,
+      asOf: new Date().toISOString(),
+    },
+  });
+});
+
 app.get('/api/admin/tickets', requireAdmin, (req, res) => {
   const store = readAdminStore();
   const statusFilter = typeof req.query.status === 'string' ? req.query.status : 'all';
@@ -2202,22 +2250,63 @@ app.get('/api/admin/tickets', requireAdmin, (req, res) => {
     open: 0,
     in_progress: 0,
     solved: 0,
+    unread: 0,
   };
   for (const t of store.tickets) {
     if (t.status === 'open') counts.open += 1;
     else if (t.status === 'in_progress') counts.in_progress += 1;
     else if (t.status === 'solved') counts.solved += 1;
+    if (isTicketUnread(t)) counts.unread += 1;
   }
 
-  const filtered =
+  const baseList =
     statusFilter === 'open' || statusFilter === 'in_progress' || statusFilter === 'solved'
       ? store.tickets.filter((t) => t.status === statusFilter)
+      : statusFilter === 'unread'
+      ? store.tickets.filter((t) => isTicketUnread(t))
       : store.tickets;
+
+  const enriched = baseList.map((t) => ({
+    ...t,
+    incomingSeq: getTicketIncomingSeq(t),
+    readThroughSeq: getTicketReadSeq(t),
+    version: typeof t.version === 'number' && Number.isFinite(t.version) ? t.version : 1,
+    unread: isTicketUnread(t),
+  }));
 
   res.json({
     ok: true,
-    tickets: filtered,
+    tickets: enriched,
     counts,
+  });
+});
+
+app.post('/api/admin/tickets/:id/read', requireAdmin, (req, res) => {
+  const id = String(req.params.id || '');
+  const store = readAdminStore();
+  const ticket = store.tickets.find((t) => t.id === id);
+  if (!ticket) {
+    res.status(404).json({ ok: false, error: 'Ticket not found.' });
+    return;
+  }
+  const incomingSeq = getTicketIncomingSeq(ticket);
+  const currentRead = getTicketReadSeq(ticket);
+  const rawObserved = req.body?.observedSeq;
+  const observedSeq =
+    typeof rawObserved === 'number' && Number.isFinite(rawObserved)
+      ? Math.max(0, Math.min(incomingSeq, Math.floor(rawObserved)))
+      : incomingSeq;
+  // Atomic monotonic watermark: never roll back or mark unseen future events read
+  ticket.incomingSeq = incomingSeq;
+  ticket.readThroughSeq = Math.max(currentRead, observedSeq);
+  writeAdminStore(store);
+
+  res.json({
+    ok: true,
+    id: ticket.id,
+    incomingSeq: ticket.incomingSeq,
+    readThroughSeq: ticket.readThroughSeq,
+    unread: isTicketUnread(ticket),
   });
 });
 
@@ -2228,6 +2317,19 @@ app.patch('/api/admin/tickets/:id', requireAdmin, (req, res) => {
   if (!ticket) {
     res.status(404).json({ ok: false, error: 'Ticket not found.' });
     return;
+  }
+
+  const currentVersion =
+    typeof ticket.version === 'number' && Number.isFinite(ticket.version) ? ticket.version : 1;
+  if (req.body?.version !== undefined) {
+    if (typeof req.body.version !== 'number' || Math.floor(req.body.version) !== currentVersion) {
+      res.status(409).json({
+        ok: false,
+        error: 'Ticket was updated by another session. Refresh and try again.',
+        currentVersion,
+      });
+      return;
+    }
   }
 
   const nextStatus = req.body?.status;
@@ -2248,10 +2350,19 @@ app.patch('/api/admin/tickets/:id', requireAdmin, (req, res) => {
     ticket.adminNote = req.body.adminNote.trim().slice(0, 2000);
   }
 
+  ticket.version = currentVersion + 1;
   ticket.updatedAt = new Date().toISOString();
   writeAdminStore(store);
 
-  res.json({ ok: true, ticket });
+  res.json({
+    ok: true,
+    ticket: {
+      ...ticket,
+      incomingSeq: getTicketIncomingSeq(ticket),
+      readThroughSeq: getTicketReadSeq(ticket),
+      unread: isTicketUnread(ticket),
+    },
+  });
 });
 
 app.delete('/api/admin/tickets/:id', requireAdmin, (req, res) => {

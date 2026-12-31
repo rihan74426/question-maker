@@ -1,6 +1,6 @@
 import type { PaperLang, PaperQuestion, QuestionPaper } from '../types';
 import { calculatePaperMarksBreakdown, calculateQuestionMarks } from '../utils/storage';
-import { toLocalDigits, formatOptionLabel } from '../utils/numbering';
+import { formatQuestionNumber, formatOptionLabel } from '../utils/numbering';
 import { getEffectiveBlueprint, ExamBlueprint } from './examBlueprint';
 
 export type ExportDocumentMode = 'student' | 'answer-key' | 'blueprint';
@@ -71,7 +71,7 @@ export function buildNormalizedPaperDocument(
   mode: ExportDocumentMode = 'student'
 ): NormalizedPaperDocument {
   const lang = paper.settings.paperLang;
-  const useLocal = paper.settings.useLocalDigits;
+  const useLocal = paper.settings.useLocalDigits ?? lang !== 'ar';
   const marksSummary = calculatePaperMarksBreakdown(paper);
   const blueprint = getEffectiveBlueprint(paper);
 
@@ -125,6 +125,9 @@ export function buildNormalizedPaperDocument(
       };
       currentRequiredCount = q.requiredCount;
       currentQuestionMarks = [];
+      if (paper.settings.restartNumbering) {
+        runningNum = 0;
+      }
       continue;
     }
 
@@ -134,34 +137,44 @@ export function buildNormalizedPaperDocument(
       currentQuestionMarks.push(qMarks);
     }
 
+    const includeAnswers = mode !== 'student';
     const entry: DocumentQuestionEntry = {
       index: runningNum,
       displayNumber:
         q.kind === 'passage'
           ? ''
-          : toLocalDigits(runningNum, lang, useLocal),
+          : formatQuestionNumber(runningNum - 1, paper.settings.numberingStyle, useLocal),
       id: q.id,
       kind: q.kind,
       text: q.text,
       marks: qMarks,
-      options: q.options ? [...q.options] : undefined,
-      correctIndex: typeof q.answerIndex === 'number' ? q.answerIndex : undefined,
-      correctLabel:
-        typeof q.answerIndex === 'number'
-          ? formatOptionLabel(q.answerIndex, lang)
-          : undefined,
-      answerText: q.answerText,
-      parts: q.parts?.map((p) => ({
-        label: p.label,
-        text: p.text,
-        marks: p.marks,
-      })),
-      subItems: q.subItems?.map((si) => ({ text: si.text, marks: si.marks })),
-      passageTitle: q.passageTitle,
-      passageBody: q.passageBody,
-      wordList: q.wordList,
-      tableHeaders: q.tableHeaders,
-      tableRows: q.tableRows,
+      ...(q.options ? { options: [...q.options] } : {}),
+      ...(includeAnswers && typeof q.answerIndex === 'number'
+        ? {
+            correctIndex: q.answerIndex,
+            correctLabel: formatOptionLabel(q.answerIndex, lang),
+          }
+        : {}),
+      ...(includeAnswers && q.answerText !== undefined ? { answerText: q.answerText } : {}),
+      ...(q.parts
+        ? {
+            parts: q.parts.map((p) => ({
+              label: p.label,
+              text: p.text,
+              marks: p.marks,
+            })),
+          }
+        : {}),
+      ...(q.subItems
+        ? {
+            subItems: q.subItems.map((si) => ({ text: si.text, marks: si.marks })),
+          }
+        : {}),
+      ...(q.passageTitle !== undefined ? { passageTitle: q.passageTitle } : {}),
+      ...(q.passageBody !== undefined ? { passageBody: q.passageBody } : {}),
+      ...(q.wordList !== undefined ? { wordList: q.wordList } : {}),
+      ...(q.tableHeaders !== undefined ? { tableHeaders: q.tableHeaders } : {}),
+      ...(q.tableRows !== undefined ? { tableRows: q.tableRows } : {}),
     };
     current.questions.push(entry);
   }
