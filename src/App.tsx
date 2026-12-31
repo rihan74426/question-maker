@@ -1091,7 +1091,16 @@ export default function App() {
         open={bankOpen}
         uiLang={uiLang}
         items={bank}
+        activePaper={activePaper}
         onClose={() => setBankOpen(false)}
+        onInsertQuestions={(questions) => {
+          if (!activePaper || questions.length === 0) return;
+          let working = activePaper;
+          for (const q of questions) {
+            working = insertQuestionAt(working, q);
+          }
+          handleUpdatePaper(working);
+        }}
         onInsertQuestion={(q, itemId) => {
           if (!activePaper) return;
           handleUpdatePaper(insertQuestionAt(activePaper, cloneQuestionDeep(q)));

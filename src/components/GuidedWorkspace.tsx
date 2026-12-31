@@ -90,6 +90,8 @@ import { exportPaperToHtml, exportPaperToJson, parsePaperJson } from '../export/
 import { exportPaperByMode } from '../export/unifiedExport';
 import PaperPreview from './PaperPreview';
 import ZoomablePaperFrame from './ZoomablePaperFrame';
+import QuickCommandMenu from './QuickCommandMenu';
+import { buildEditorCommands } from '../commands/registry';
 import SaveStatusBadge from './SaveStatusBadge';
 import { SaveStatus } from '../utils/idb';
 import ExamBlueprintCard from './ExamBlueprintCard';
@@ -544,6 +546,18 @@ export default function GuidedWorkspace({
   const [openBlock, setOpenBlock] = useState<BlockId>('basics');
   const [showGuideTip, setShowGuideTip] = useState<boolean>(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [commandMenuOpen, setCommandMenuOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandMenuOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Block 2: AI Builder state
   const [topic, setTopic] = useState('');
@@ -3404,6 +3418,7 @@ export default function GuidedWorkspace({
             onUpdateSettings={updateSettings}
             onApplyPaper={(next) => onUpdatePaper(next, true)}
             onNotify={flash}
+            onOpenCommands={() => setCommandMenuOpen(true)}
           >
             <PaperPreview
               paper={activePaper}
@@ -3426,6 +3441,22 @@ export default function GuidedWorkspace({
           </ZoomablePaperFrame>
         </div>
       </div>
+
+      <QuickCommandMenu
+        open={commandMenuOpen}
+        onClose={() => setCommandMenuOpen(false)}
+        uiLang={uiLang}
+        commands={buildEditorCommands({
+          addQuestion: (kind) => addSingleQuestion(kind),
+          setColumns: (cols) => updateSettings({ columns: cols }),
+          setSpacing: (lineSpacing, questionGapPx) =>
+            updateSettings({ lineSpacing, questionGapPx }),
+          onUndo: canUndo ? onUndo : undefined,
+          onRedo: canRedo ? onRedo : undefined,
+          onPrint: () => window.print(),
+          onExportJson: () => exportPaperToJson(activePaper),
+        })}
+      />
     </div>
   );
 }

@@ -326,6 +326,18 @@ export interface AISettings {
   customBaseUrl: string;
 }
 
+export interface ReusableBlock {
+  id: string;
+  title: string;
+  description?: string;
+  language: PaperLang;
+  subject?: string;
+  className?: string;
+  questions: PaperQuestion[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export const PAPER_SIZES_MM: Record<PaperSize, { width: number; height: number; label: string }> = {
   A4: { width: 210, height: 297, label: 'A4 (210 × 297 mm)' },
   A5: { width: 148, height: 210, label: 'A5 (148 × 210 mm)' },
