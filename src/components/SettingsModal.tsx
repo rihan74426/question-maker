@@ -47,7 +47,7 @@ interface SettingsModalProps {
 
 export default function SettingsModal({
   open,
-  initialTab = 'ai',
+  initialTab = 'school',
   uiLang,
   theme,
   aiSettings,
@@ -159,10 +159,10 @@ export default function SettingsModal({
         <div className="flex flex-wrap items-center gap-1 border-b border-[#EEF1F5] bg-[#F8FAFC] px-3 py-2 sm:px-4">
           {(
             [
-              { id: 'ai', label: uiLang === 'bn' ? 'AI প্রোভাইডার' : uiLang === 'ar' ? 'مزود الذكاء' : 'AI Providers' },
               { id: 'school', label: s.schoolProfile },
+              { id: 'lang', label: uiLang === 'bn' ? 'ভাষা ও ডিফল্ট' : uiLang === 'ar' ? 'اللغة والافتراضيات' : 'Language & Defaults' },
               { id: 'fonts', label: uiLang === 'bn' ? 'Word ফন্ট' : uiLang === 'ar' ? 'خطوط Word' : 'Word Fonts' },
-              { id: 'lang', label: uiLang === 'bn' ? 'ভাষা ও থিম' : uiLang === 'ar' ? 'اللغة والمظهر' : 'Language & Theme' },
+              { id: 'ai', label: uiLang === 'bn' ? 'AI প্রোভাইডার' : uiLang === 'ar' ? 'مزود الذكاء' : 'AI Providers' },
               { id: 'admin', label: uiLang === 'bn' ? 'অ্যাডমিন' : uiLang === 'ar' ? 'المشرف' : 'Admin' },
             ] as const
           ).map((item) => (

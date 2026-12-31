@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquare, Moon, Settings, Sun } from 'lucide-react';
+import { AlertTriangle, Download, MessageSquare, Moon, Settings, Sun } from 'lucide-react';
 import {
   AISettings,
   ActiveRoute,
@@ -61,6 +61,7 @@ import {
   saveUserDefaults,
 } from './domain/defaults';
 import { BuiltInAIStatus, fetchBuiltInAIStatus } from './ai/client';
+import { migratePaper } from './domain/paperMigration';
 import { createBlueprintFromPaper } from './domain/examBlueprint';
 import {
   AITransaction,
@@ -136,7 +137,7 @@ export default function App() {
   papersRef.current = papers;
   const [aiWarnings, setAIWarnings] = useState<string[]>([]);
   const [aiConflict, setAIConflict] = useState<AITransactionConflict | null>(null);
-  const [settingsTab, setSettingsTab] = useState<'ai' | 'school' | 'fonts' | 'lang' | 'admin'>('ai');
+  const [settingsTab, setSettingsTab] = useState<'ai' | 'school' | 'fonts' | 'lang' | 'admin'>('school');
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => loadWorkspaceMode());
   const [builtInAi, setBuiltInAi] = useState<BuiltInAIStatus>({
     builtInAiConfigured: false,
@@ -367,12 +368,24 @@ export default function App() {
     setRoute('app');
   };
 
-  const openSettingsWithTab = (tab: 'ai' | 'school' | 'fonts' | 'lang' | 'admin' = 'ai') => {
+  const activeMigration = useMemo(
+    () => (activePaper ? migratePaper(activePaper) : null),
+    [activePaper]
+  );
+  const isFutureVersionPaper =
+    activeMigration !== null &&
+    !activeMigration.ok &&
+    activeMigration.code === 'future_version';
+
+  const openSettingsWithTab = (tab: 'ai' | 'school' | 'fonts' | 'lang' | 'admin' = 'school') => {
     setSettingsTab(tab);
     setSettingsOpen(true);
   };
 
   const handleUpdatePaper = (next: QuestionPaper, pushUndo = true) => {
+    if (isFutureVersionPaper && next.id === activePaper?.id) {
+      return;
+    }
     const versioned = bumpPaperRevision(next);
     if (pushUndo && activePaper) {
       const now = Date.now();
@@ -903,6 +916,34 @@ export default function App() {
             onOpenLegal={(page) => setRoute(page)}
             onOpenFeedback={() => setFeedbackOpen(true)}
           />
+        )}
+
+        {route === 'app' && activePaper && isFutureVersionPaper && (
+          <div
+            role="alert"
+            className="no-print mx-auto mt-3 flex max-w-6xl flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+              <span>
+                {uiLang === 'bn'
+                  ? 'এই প্রশ্নপত্রটি নতুন সংস্করণে তৈরি। ডেটা সুরক্ষার জন্য এটি শুধু পড়ার মোডে খোলা হয়েছে।'
+                  : uiLang === 'ar'
+                  ? 'هذه الورقة تستخدم إصداراً أحدث. فُتحت في وضع القراءة فقط لحماية بياناتك.'
+                  : activeMigration && !activeMigration.ok
+                  ? activeMigration.message
+                  : 'This paper uses a newer schema version and is opened read-only to avoid data loss.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportFullBackup}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-2.5 py-1 font-medium text-amber-900 hover:bg-amber-100"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {uiLang === 'bn' ? 'ব্যাকআপ ডাউনলোড' : uiLang === 'ar' ? 'تصدير نسخة' : 'Export backup'}
+            </button>
+          </div>
         )}
 
         {route === 'app' && activePaper && workspaceMode === 'guided' && (
