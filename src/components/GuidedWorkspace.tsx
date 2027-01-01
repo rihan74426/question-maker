@@ -11,6 +11,7 @@ import {
   ChevronsUpDown,
   Copy,
   Download,
+  Eye,
   FileCode2,
   FileJson,
   FileText,
@@ -20,6 +21,7 @@ import {
   Loader2,
   Mic,
   MicOff,
+  Plus,
   Printer,
   Redo2,
   RefreshCw,
@@ -32,6 +34,7 @@ import {
   Undo2,
   Upload,
   Wand2,
+  WifiOff,
 } from 'lucide-react';
 import {
   AISettings,
@@ -65,7 +68,14 @@ import {
   generateQuestionsJSON,
 } from '../ai/client';
 import { classifyAIError } from '../ai/context';
-import { EXAM_FORMAT_PRESETS, ExamPresetId, getExamPresetById } from '../ai/examPresets';
+import {
+  EXAM_FORMAT_PRESETS,
+  ExamPresetId,
+  getExamPresetById,
+  loadLastTeacherPrefs,
+  saveLastTeacherPrefs,
+} from '../ai/examPresets';
+import { useOnlineStatus } from '../utils/useOnlineStatus';
 import AIProgressBanner, { AIProgressState } from './AIProgressBanner';
 import {
   buildSlotPlanFromRequest,
@@ -612,9 +622,21 @@ export default function GuidedWorkspace({
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<{ code: string; message: string; retryable: boolean } | null>(null);
 
+  const isOnline = useOnlineStatus();
   // Photo OCR sub-section inside Block 2
   const [photoSectionOpen, setPhotoSectionOpen] = useState(false);
-  const [selectedPresetId, setSelectedPresetId] = useState<ExamPresetId | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState<ExamPresetId | string | null>(
+    () => loadLastTeacherPrefs().presetId ?? null
+  );
+  useEffect(() => {
+    if (activePaper.className || activePaper.subject || selectedPresetId) {
+      saveLastTeacherPrefs({
+        className: activePaper.className || undefined,
+        subject: activePaper.subject || undefined,
+        presetId: selectedPresetId || undefined,
+      });
+    }
+  }, [activePaper.className, activePaper.subject, selectedPresetId]);
   const [photoDataUrl, setPhotoDataUrl] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
   const [extractedText, setExtractedText] = useState('');
@@ -1476,7 +1498,7 @@ export default function GuidedWorkspace({
   };
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-[#F4F5F7]">
+    <div className="min-h-[calc(100vh-4rem)] overflow-x-hidden bg-[#F4F5F7] pb-20 lg:pb-0">
       {/* Calm Workspace Sub-bar (sticky on mobile so Build/Preview stays one tap away) */}
       <div className="no-print sticky top-16 z-20 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-sm lg:static lg:bg-white">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-6 sm:py-2.5 lg:px-8">
@@ -1632,6 +1654,21 @@ export default function GuidedWorkspace({
           </div>
         </div>
       </div>
+
+      {!isOnline && (
+        <div className="no-print mx-auto max-w-[1440px] px-4 pt-3 sm:px-6 lg:px-8">
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
+            <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              {uiLang === 'bn'
+                ? 'ইন্টারনেট সংযোগ নেই। হাতে প্রশ্ন তৈরি ও এডিট চালু আছে; সংযোগ ফিরলে AI ও ছবি বিশ্লেষণ চালু হবে।'
+                : uiLang === 'ar'
+                ? 'لا يوجد اتصال بالإنترنت. التحرير اليدوي متاح؛ سيعود الذكاء الاصطناعي عند عودة الاتصال.'
+                : 'You are offline. Manual editing still works; AI & photo features pause until internet returns.'}
+            </span>
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div className="no-print mx-auto max-w-[1440px] px-4 pt-3 sm:px-6 lg:px-8">
@@ -3521,6 +3558,86 @@ export default function GuidedWorkspace({
           onExportJson: () => exportPaperToJson(activePaper),
         })}
       />
+      {/* Phone-first sticky bottom action bar (360px thumb reach) */}
+      <nav
+        aria-label={uiLang === 'bn' ? 'মোবাইল দ্রুত অ্যাকশন' : 'Mobile quick actions'}
+        className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-[var(--rd-border)] bg-[var(--rd-surface)] shadow-[0_-2px_10px_rgba(15,23,42,0.06)] lg:hidden"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      >
+        <div className="grid grid-cols-4 gap-0.5 px-1.5 py-1">
+          <button
+            type="button"
+            onClick={() => {
+              setMobilePane('build');
+              setOpenBlock('review');
+              leftColumnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors ${
+              mobilePane === 'build' && openBlock === 'review'
+                ? 'bg-[var(--rd-accent-soft)] text-[var(--rd-accent)]'
+                : 'text-[var(--rd-text-soft)]'
+            }`}
+          >
+            <Plus className="h-4 w-4" />
+            <span>{uiLang === 'bn' ? 'প্রশ্ন' : uiLang === 'ar' ? 'إضافة' : 'Add'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenAI) {
+                onOpenAI('photo');
+              } else {
+                setMobilePane('build');
+                setOpenBlock('ai');
+              }
+            }}
+            className="flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium text-[var(--rd-text-soft)] transition-colors hover:bg-[var(--rd-surface-hover)]"
+          >
+            <Camera className="h-4 w-4 text-[var(--rd-accent)]" />
+            <span>{uiLang === 'bn' ? 'AI / ছবি' : uiLang === 'ar' ? 'صور / AI' : 'AI / Photo'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobilePane(mobilePane === 'preview' ? 'build' : 'preview')}
+            className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors ${
+              mobilePane === 'preview'
+                ? 'bg-[var(--rd-accent-soft)] text-[var(--rd-accent)]'
+                : 'text-[var(--rd-text-soft)]'
+            }`}
+          >
+            <Eye className="h-4 w-4" />
+            <span>
+              {mobilePane === 'preview'
+                ? uiLang === 'bn'
+                  ? 'লিখুন'
+                  : uiLang === 'ar'
+                  ? 'تحرير'
+                  : 'Edit'
+                : uiLang === 'bn'
+                ? 'প্রিভিউ'
+                : uiLang === 'ar'
+                ? 'معاينة'
+                : 'Preview'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobilePane('build');
+              setOpenBlock('export');
+              leftColumnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors ${
+              mobilePane === 'build' && openBlock === 'export'
+                ? 'bg-[var(--rd-accent-soft)] text-[var(--rd-accent)]'
+                : 'text-[var(--rd-text-soft)]'
+            }`}
+          >
+            <Printer className="h-4 w-4" />
+            <span>{uiLang === 'bn' ? 'প্রিন্ট' : uiLang === 'ar' ? 'طباعة' : 'Export'}</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }

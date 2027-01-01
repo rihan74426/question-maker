@@ -1,5 +1,13 @@
 import type { PaperLang, PaperSettings, UILang } from '../types';
 
+export type ExamPresetCategory =
+  | 'primary'
+  | 'secondary'
+  | 'madrasa'
+  | 'english'
+  | 'math'
+  | 'custom';
+
 export type ExamPresetId =
   | 'play_primary_2up'
   | 'nctb_dense_2col'
@@ -8,7 +16,13 @@ export type ExamPresetId =
   | 'primary_math';
 
 export interface ExamFormatPreset {
-  id: ExamPresetId;
+  id: ExamPresetId | string;
+  category?: ExamPresetCategory;
+  classRange?: string;
+  questionTypes?: string[];
+  marksRules?: string;
+  requiredStructures?: string[];
+  isCustom?: boolean;
   title: Record<UILang, string>;
   subtitle: Record<UILang, string>;
   defaultLang: PaperLang;
@@ -20,6 +34,11 @@ export interface ExamFormatPreset {
 export const EXAM_FORMAT_PRESETS: ExamFormatPreset[] = [
   {
     id: 'play_primary_2up',
+    category: 'primary',
+    classRange: 'Play – Class 5',
+    questionTypes: ['short', 'fill', 'group', 'grid'],
+    marksRules: '50–100 marks (e.g. 10×1, 5×2, oral)',
+    requiredStructures: ['2-up half-sheet', 'numbered choice notes'],
     title: {
       bn: 'প্লে–৫ম (হাফ-শিট ২-আপ)',
       en: 'Play–Class 5 (2-up)',
@@ -55,6 +74,11 @@ export const EXAM_FORMAT_PRESETS: ExamFormatPreset[] = [
   },
   {
     id: 'nctb_dense_2col',
+    category: 'secondary',
+    classRange: 'Class 6 – Class 8',
+    questionTypes: ['mcq', 'cq'],
+    marksRules: 'MCQ 30×1, CQ 7×10 (1+2+3+4)',
+    requiredStructures: ['multi-statement i/ii/iii', 'uddipok CQ'],
     title: {
       bn: '৬ষ্ঠ–৮ম NCTB (২ কলাম ঘন)',
       en: 'Class 6–8 NCTB (2-col)',
@@ -91,6 +115,11 @@ export const EXAM_FORMAT_PRESETS: ExamFormatPreset[] = [
   },
   {
     id: 'madrasa_mixed',
+    category: 'madrasa',
+    classRange: 'Class 1 – Alim',
+    questionTypes: ['short', 'group', 'cq', 'fill'],
+    marksRules: 'Section-wise Arabic/Bangla/Fiqh marks',
+    requiredStructures: ['Arabic harakat', 'translation sections'],
     title: {
       bn: 'মাদ্রাসা মিশ্র (বাংলা + আরবি + ইংরেজি)',
       en: 'Madrasa Mixed (BN/AR/EN)',
@@ -127,6 +156,11 @@ export const EXAM_FORMAT_PRESETS: ExamFormatPreset[] = [
   },
   {
     id: 'english_passage_suite',
+    category: 'english',
+    classRange: 'Class 5 – Class 8',
+    questionTypes: ['passage', 'mcq', 'table', 'fill', 'group', 'short'],
+    marksRules: '100 marks (Seen/Unseen + Grammar + Writing)',
+    requiredStructures: ['bordered wordBank', 'True/False (C/A)', 'matching table'],
     title: {
       bn: 'ইংরেজি প্যাসেজ ও ওয়ার্ড বক্স',
       en: 'English Passage + Word Box',
@@ -164,6 +198,11 @@ export const EXAM_FORMAT_PRESETS: ExamFormatPreset[] = [
   },
   {
     id: 'primary_math',
+    category: 'math',
+    classRange: 'Class 1 – Class 8',
+    questionTypes: ['short', 'grid', 'table', 'cq'],
+    marksRules: 'Math CQ 2+4+4 = 10, short 1–2 marks',
+    requiredStructures: ['$LaTeX$ fractions', 'geometry/stats table'],
     title: {
       bn: 'প্রাথমিক ও জুনিয়র গণিত',
       en: 'Primary & Junior Math',
@@ -201,7 +240,83 @@ export const EXAM_FORMAT_PRESETS: ExamFormatPreset[] = [
   },
 ];
 
+const CUSTOM_PRESETS_KEY = 'qpm_custom_exam_presets_v1';
+const LAST_TEACHER_PREFS_KEY = 'qpm_last_teacher_prefs_v1';
+
+export interface LastTeacherPrefs {
+  className?: string;
+  subject?: string;
+  presetId?: string;
+}
+
+export function loadCustomExamPresets(): ExamFormatPreset[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (p): p is ExamFormatPreset =>
+        Boolean(p && typeof p.id === 'string' && typeof p.aiDirective === 'string' && p.title)
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomExamPreset(preset: ExamFormatPreset): ExamFormatPreset[] {
+  const existing = loadCustomExamPresets().filter((p) => p.id !== preset.id);
+  const next = [{ ...preset, isCustom: true, category: 'custom' as const }, ...existing].slice(0, 20);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return next;
+}
+
+export function deleteCustomExamPreset(id: string): ExamFormatPreset[] {
+  const next = loadCustomExamPresets().filter((p) => p.id !== id);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return next;
+}
+
+export function getAllExamPresets(): ExamFormatPreset[] {
+  return [...loadCustomExamPresets(), ...EXAM_FORMAT_PRESETS];
+}
+
 export function getExamPresetById(id: string | null | undefined): ExamFormatPreset | undefined {
   if (!id) return undefined;
-  return EXAM_FORMAT_PRESETS.find((p) => p.id === id);
+  return getAllExamPresets().find((p) => p.id === id);
+}
+
+export function loadLastTeacherPrefs(): LastTeacherPrefs {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(LAST_TEACHER_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as LastTeacherPrefs) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLastTeacherPrefs(patch: LastTeacherPrefs): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const prev = loadLastTeacherPrefs();
+    window.localStorage.setItem(LAST_TEACHER_PREFS_KEY, JSON.stringify({ ...prev, ...patch }));
+  } catch {
+    // ignore storage errors
+  }
 }

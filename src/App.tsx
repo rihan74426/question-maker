@@ -773,7 +773,7 @@ export default function App() {
   };
 
   return (
-    <div dir={uiLang === 'ar' ? 'rtl' : 'ltr'} className="min-h-screen bg-[#F4F5F7] text-[#17202A]">
+    <div dir={uiLang === 'ar' ? 'rtl' : 'ltr'} className="print-shell min-h-screen bg-[#F4F5F7] text-[#17202A]">
       {/* Strict 3-Zone Living Top Bar */}
       <header className={`no-print qpm-navbar ${navScrolled ? 'is-scrolled' : ''}`}>
         <div className="qpm-navbar-sweep" aria-hidden="true" />

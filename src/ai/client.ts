@@ -590,7 +590,7 @@ export async function extractTextViaVision(
 
 export interface MultiPhotoGenerateOptions {
   language: PaperLang;
-  mode: 'generate' | 'recreate';
+  mode: 'generate' | 'recreate' | 'adapt';
   questionCount: number;
   className?: string;
   subject?: string;
@@ -660,6 +660,104 @@ export async function testAIConnection(settings: AISettings): Promise<string> {
 export interface GeneratedCheckResult {
   questions: PaperQuestion[];
   warnings: string[];
+}
+
+export interface AIReviewIssue {
+  id: string;
+  severity: 'warn' | 'info';
+  message: string;
+}
+
+export function buildAIReviewIssues(
+  questions: PaperQuestion[],
+  existingWarnings: string[],
+  targetMarks?: number
+): AIReviewIssue[] {
+  const issues: AIReviewIssue[] = [];
+  const seenStems = new Map<string, number>();
+
+  existingWarnings.forEach((w, idx) => {
+    issues.push({ id: `w-${idx}`, severity: 'warn', message: w });
+  });
+
+  let totalMarks = 0;
+  let itemNum = 0;
+  for (const q of questions) {
+    if (q.kind === 'section' || q.kind === 'passage') continue;
+    itemNum += 1;
+    totalMarks += Number(q.marks) || 0;
+
+    const normStem = (q.text || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    if (normStem.length >= 12) {
+      const prev = seenStems.get(normStem);
+      if (prev !== undefined) {
+        issues.push({
+          id: `dup-${itemNum}`,
+          severity: 'warn',
+          message: `Question #${itemNum} looks like a duplicate of #${prev}.`,
+        });
+      } else {
+        seenStems.set(normStem, itemNum);
+      }
+    }
+
+    if (q.kind === 'mcq') {
+      const filledOpts = (q.options ?? []).filter((o) => String(o ?? '').trim().length > 0);
+      if (filledOpts.length < 4) {
+        issues.push({
+          id: `opt-${itemNum}`,
+          severity: 'warn',
+          message: `MCQ #${itemNum} has only ${filledOpts.length}/4 filled options.`,
+        });
+      }
+    }
+
+    if (
+      (q.kind === 'fill' || q.kind === 'group') &&
+      mentionsWordBox(q.text || '') &&
+      (!q.wordBank || q.wordBank.length === 0) &&
+      !q.wordList?.trim()
+    ) {
+      const alreadyFlagged = existingWarnings.some((w) => w.includes(`#${itemNum}`));
+      if (!alreadyFlagged) {
+        issues.push({
+          id: `wb-${itemNum}`,
+          severity: 'warn',
+          message: `Question #${itemNum} mentions a word box without words — add box items before printing.`,
+        });
+      }
+    }
+
+    // Detect unbalanced $ math delimiters
+    const textForMath = [q.text ?? '', ...(q.options ?? []), ...(q.parts?.map((p) => p.text) ?? [])].join(' ');
+    const dollarCount = (textForMath.match(/(?<!\\)\$/g) ?? []).length;
+    if (dollarCount % 2 !== 0) {
+      issues.push({
+        id: `math-${itemNum}`,
+        severity: 'warn',
+        message: `Question #${itemNum} has an unbalanced "$" math formula delimiter.`,
+      });
+    }
+
+    // Detect uncertain OCR placeholders
+    if (/\[\?{2,}\]|\(unclear\)|\(illegible\)|\?\?\?/i.test(textForMath)) {
+      issues.push({
+        id: `unclear-${itemNum}`,
+        severity: 'info',
+        message: `Question #${itemNum} may contain uncertain text from a photo — please double-check.`,
+      });
+    }
+  }
+
+  if (typeof targetMarks === 'number' && targetMarks > 0 && Math.abs(totalMarks - targetMarks) > 0) {
+    issues.push({
+      id: 'marks-total',
+      severity: 'info',
+      message: `Generated marks total ${totalMarks}, while paper Full Marks is ${targetMarks}.`,
+    });
+  }
+
+  return issues;
 }
 
 const VALID_KINDS = new Set<QuestionKind>([

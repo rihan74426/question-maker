@@ -1,4 +1,5 @@
-import { Check, X } from 'lucide-react';
+import { AlertTriangle, Check, Trash2, X } from 'lucide-react';
+import { buildAIReviewIssues } from '../ai/client';
 import { PaperLang, PaperQuestion, UILang } from '../types';
 import { calculateQuestionMarks } from '../utils/storage';
 import { getKindLabel, toLocalDigits } from '../utils/numbering';
@@ -8,27 +9,34 @@ interface AIReviewCardProps {
   paperLang: PaperLang;
   questions: PaperQuestion[];
   warnings: string[];
+  targetMarks?: number;
   onInsert: () => void;
   onDiscard: () => void;
+  onRemoveQuestion?: (id: string) => void;
 }
 
 /**
  * Calm teacher-facing review gate between AI generation and paper insertion.
- * Keeps existing paper content untouched until the teacher confirms.
+ * Runs the same exception checks as AIPanel (duplicates, missing MCQ options,
+ * missing wordBank, unbalanced $LaTeX$, uncertain [??] OCR, marks mismatch) and
+ * lets teachers remove any individual item before inserting.
  */
 export default function AIReviewCard({
   uiLang,
   paperLang,
   questions,
   warnings,
+  targetMarks,
   onInsert,
   onDiscard,
+  onRemoveQuestion,
 }: AIReviewCardProps) {
   if (questions.length === 0) return null;
 
   const isBn = uiLang === 'bn';
   const isAr = uiLang === 'ar';
   const totalMarks = questions.reduce((sum, q) => sum + calculateQuestionMarks(q), 0);
+  const issues = buildAIReviewIssues(questions, warnings, targetMarks);
 
   return (
     <div className="no-print rounded-xl border border-[#0F5E4D]/35 bg-[#F4FBF8] p-3.5 text-xs">
@@ -69,6 +77,26 @@ export default function AIReviewCard({
         </div>
       </div>
 
+      {issues.length > 0 && (
+        <div className="mt-2.5 rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#92400E]">
+          <div className="flex items-center gap-1.5 font-semibold">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {isBn
+                ? `যোগ করার আগে ${toLocalDigits(issues.length, 'bn', true)}টি বিষয় দেখে নিন`
+                : isAr
+                ? `راجع ${issues.length} ملاحظة قبل الإدراج`
+                : `${issues.length} check${issues.length === 1 ? '' : 's'} to review before inserting`}
+            </span>
+          </div>
+          <ul className="mt-1 space-y-0.5">
+            {issues.map((issue) => (
+              <li key={issue.id}>· {issue.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <ol className="mt-2.5 max-h-56 space-y-1.5 overflow-y-auto border-t border-[#0F5E4D]/15 pt-2.5">
         {questions.map((q, idx) => (
           <li
@@ -89,20 +117,25 @@ export default function AIReviewCard({
                 </div>
               )}
             </div>
-            <span className="shrink-0 font-mono text-[11px] text-[#64748B] tabular-nums">
-              {getKindLabel(q.kind, uiLang)} · {toLocalDigits(calculateQuestionMarks(q), paperLang)}
-            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
+                {getKindLabel(q.kind, uiLang)} · {toLocalDigits(calculateQuestionMarks(q), paperLang)}
+              </span>
+              {onRemoveQuestion && (
+                <button
+                  type="button"
+                  onClick={() => onRemoveQuestion(q.id)}
+                  title={isBn ? 'এই প্রশ্ন বাদ দিন' : isAr ? 'إزالة هذا السؤال' : 'Remove this question'}
+                  aria-label={isBn ? 'এই প্রশ্ন বাদ দিন' : isAr ? 'إزالة هذا السؤال' : 'Remove this question'}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </li>
         ))}
       </ol>
-
-      {warnings.length > 0 && (
-        <ul className="mt-2 space-y-0.5 text-[11px] text-[#92400E]">
-          {warnings.map((w, i) => (
-            <li key={i}>· {w}</li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

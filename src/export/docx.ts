@@ -3,6 +3,7 @@ import {
   BorderStyle,
   Column,
   Document,
+  Footer,
   ImageRun,
   Math as DocxMath,
   MathComponent,
@@ -289,9 +290,36 @@ function borderThin(color = '334155') {
   return { style: BorderStyle.SINGLE, size: 6, color };
 }
 
+function borderDashed(color = '64748B') {
+  return { style: BorderStyle.DASHED, size: 6, color };
+}
+
 function allBorders(color = '334155') {
   const b = borderThin(color);
   return { top: b, bottom: b, left: b, right: b };
+}
+
+export function computeDocxPageSetup(paper: QuestionPaper) {
+  const twoUp = Boolean(paper.settings.twoUpLandscape);
+  const rawSize = twoUp ? PAPER_SIZES_MM.A4 : PAPER_SIZES_MM[paper.settings.size];
+  const isLandscape = twoUp ? true : paper.settings.orientation === 'landscape';
+  const widthMm = isLandscape ? rawSize.height : rawSize.width;
+  const heightMm = isLandscape ? rawSize.width : rawSize.height;
+  const marginMm = twoUp ? 6 : paper.settings.marginMm;
+  const usableWidthMm = widthMm - 2 * marginMm;
+  const halfSheetGapMm = 8;
+  const halfSheetWidthMm = twoUp ? (usableWidthMm - halfSheetGapMm) / 2 : usableWidthMm;
+  return {
+    twoUp,
+    rawSize,
+    isLandscape,
+    widthMm,
+    heightMm,
+    marginMm,
+    usableWidthMm,
+    halfSheetGapMm,
+    halfSheetWidthMm,
+  };
 }
 
 async function dataUrlToPngBytes(dataUrl: string): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
@@ -333,11 +361,9 @@ export async function exportPaperToDocx(
   wordFonts: WordFontSettings,
   logoDataUrl?: string
 ): Promise<void> {
-  const rawSize = PAPER_SIZES_MM[paper.settings.size];
-  const isLandscape = paper.settings.orientation === 'landscape';
-  const sizeMeta = isLandscape
-    ? { ...rawSize, width: rawSize.height, height: rawSize.width }
-    : rawSize;
+  const setup = computeDocxPageSetup(paper);
+  const { twoUp, rawSize, isLandscape } = setup;
+  const sizeMeta = { ...rawSize, width: setup.widthMm, height: setup.heightMm };
   const fontSpec = buildFontSpec(paper, wordFonts);
   const arFontSpec = {
     ascii: wordFonts.enFont,
@@ -348,36 +374,41 @@ export async function exportPaperToDocx(
   const isRtl = paper.settings.paperLang === 'ar';
   const useBrackets = Boolean(paper.settings.marksBrackets);
   const useLocal = paper.settings.useLocalDigits !== false;
-  const basePt = paper.settings.fontSizePt || 11;
+  const rawBasePt = paper.settings.fontSizePt || 11;
+  const basePt = twoUp ? Math.max(8.5, rawBasePt - 1) : rawBasePt;
   const halfPt = Math.round(basePt * 2);
   const totalMarks = calculatePaperTotalMarks(paper);
   const lang = paper.settings.paperLang;
   const layout = resolvePaperLayout(paper);
   const activeRegion = layout.regions[0];
-  const isTwoCol = paper.settings.columns === 2 && activeRegion.columns.length === 2;
+  const isTwoCol = !twoUp && paper.settings.columns === 2 && activeRegion.columns.length === 2;
   const isIndependent2Col = isTwoCol && activeRegion.mode === 'independent';
   const geom = getSheetGeometryMm(
-    paper.settings.size,
-    paper.settings.orientation,
-    paper.settings.marginMm
+    twoUp ? 'A4' : paper.settings.size,
+    twoUp ? 'landscape' : paper.settings.orientation,
+    setup.marginMm
   );
   const colGapMm = isTwoCol ? activeRegion.gapMm : 7;
   const colGapTwip = mmToTwips(colGapMm);
   const colWidthsMm = isTwoCol
     ? computeColumnWidthsMm(geom.usableWidthMm, activeRegion.columns, colGapMm)
     : [geom.usableWidthMm];
-  const marginTwip = mmToTwip(paper.settings.marginMm);
+  const marginTwip = mmToTwip(setup.marginMm);
   const contentWidthTwip = mmToTwip(sizeMeta.width) - 2 * marginTwip;
+  const twoUpHalfInnerTwip = mmToTwip(setup.halfSheetWidthMm);
+  const twoUpGapHalfTwip = mmToTwip(setup.halfSheetGapMm / 2);
   const col0WidthTwip = mmToTwips(colWidthsMm[0] ?? geom.usableWidthMm);
   const col1WidthTwip = mmToTwips(colWidthsMm[1] ?? geom.usableWidthMm);
   const hasCustomWeights =
     isTwoCol && Math.abs(col0WidthTwip - col1WidthTwip) > Math.max(40, contentWidthTwip * 0.02);
-  let activeTabPos = isTwoCol ? col0WidthTwip : contentWidthTwip;
+  let activeTabPos = twoUp ? twoUpHalfInnerTwip : isTwoCol ? col0WidthTwip : contentWidthTwip;
 
-  const headerChildren: (Paragraph | Table)[] = [];
+  const logoInfo =
+    paper.settings.showLogo && logoDataUrl ? await dataUrlToPngBytes(logoDataUrl) : null;
 
-  if (paper.settings.showLogo && logoDataUrl) {
-    const logoInfo = await dataUrlToPngBytes(logoDataUrl);
+  const buildHeaderChildren = (): (Paragraph | Table)[] => {
+    const headerChildren: (Paragraph | Table)[] = [];
+
     if (logoInfo) {
       headerChildren.push(
         new Paragraph({
@@ -393,7 +424,6 @@ export async function exportPaperToDocx(
         })
       );
     }
-  }
 
   if (paper.schoolName.trim()) {
     headerChildren.push(
@@ -600,6 +630,10 @@ export async function exportPaperToDocx(
       })
     );
   }
+  return headerChildren;
+  };
+
+  const headerChildren = twoUp ? [] : buildHeaderChildren();
 
   let questionChildren: (Paragraph | Table)[] = [];
   let qCounter = 0;
@@ -1299,7 +1333,58 @@ export async function exportPaperToDocx(
 
   const separateRule = isTwoCol ? activeRegion.rule : paper.settings.columnRule !== false;
   let bodyChildren: (Paragraph | Table)[] = [];
-  if (isIndependent2Col) {
+  if (twoUp) {
+    const buildCopy = (): (Paragraph | Table)[] => {
+      const copyHeader = buildHeaderChildren();
+      const copyQs: (Paragraph | Table)[] = [];
+      questionChildren = copyQs;
+      qCounter = 0;
+      activeTabPos = twoUpHalfInnerTwip;
+      paper.questions.forEach(addQuestionToDoc);
+      const combined = [...copyHeader, ...copyQs];
+      return combined.length > 0 ? combined : [new Paragraph({ children: [] })];
+    };
+    const leftCellTwip = Math.round(contentWidthTwip / 2);
+    const rightCellTwip = Math.max(200, contentWidthTwip - leftCellTwip);
+    const noBorders = {
+      top: borderNone(),
+      bottom: borderNone(),
+      left: borderNone(),
+      right: borderNone(),
+    };
+    bodyChildren = [
+      new Table({
+        width: { size: contentWidthTwip, type: WidthType.DXA },
+        columnWidths: [leftCellTwip, rightCellTwip],
+        borders: {
+          top: borderNone(),
+          bottom: borderNone(),
+          left: borderNone(),
+          right: borderNone(),
+          insideHorizontal: borderNone(),
+          insideVertical: borderNone(),
+        },
+        rows: [
+          new TableRow({
+            children: [
+              new TableCell({
+                width: { size: leftCellTwip, type: WidthType.DXA },
+                borders: { ...noBorders, right: borderDashed('64748B') },
+                margins: { top: 0, bottom: 0, left: 0, right: twoUpGapHalfTwip },
+                children: buildCopy(),
+              }),
+              new TableCell({
+                width: { size: rightCellTwip, type: WidthType.DXA },
+                borders: noBorders,
+                margins: { top: 0, bottom: 0, left: twoUpGapHalfTwip, right: 0 },
+                children: buildCopy(),
+              }),
+            ],
+          }),
+        ],
+      }),
+    ];
+  } else if (isIndependent2Col) {
     const qMap = new Map(paper.questions.map((q) => [q.id, q]));
     const col0Items: (Paragraph | Table)[] = [];
     const col1Items: (Paragraph | Table)[] = [];
@@ -1456,11 +1541,41 @@ export async function exportPaperToDocx(
       : { count: 2, space: colGapTwip, separate: separateRule }
     : undefined;
 
+  const docFooter = new Footer({
+    children: [
+      new Paragraph({
+        alignment: AlignmentType.RIGHT,
+        children: [
+          new TextRun({
+            text: 'Prepared by thy teacher',
+            italics: true,
+            size: 16,
+            color: '64748B',
+            font: wordFonts.enFont,
+          }),
+        ],
+      }),
+    ],
+  });
+
   const doc = new Document({
-    sections: isIndependent2Col
+    sections: twoUp
       ? [
           {
-            properties: { page: { size: pageSize, margin: margins } },
+            properties: {
+              page: { size: pageSize, margin: { ...margins, footer: mmToTwip(3) } },
+            },
+            footers: { default: docFooter },
+            children: [...bodyChildren, ...answerKeyChildren],
+          },
+        ]
+      : isIndependent2Col
+      ? [
+          {
+            properties: {
+              page: { size: pageSize, margin: { ...margins, footer: mmToTwip(4) } },
+            },
+            footers: { default: docFooter },
             children:
               paper.settings.columnScope === 'questions'
                 ? [...headerChildren, ...bodyChildren, ...answerKeyChildren]
@@ -1470,13 +1585,16 @@ export async function exportPaperToDocx(
       : isTwoCol && paper.settings.columnScope === 'questions'
       ? [
           {
-            properties: { page: { size: pageSize, margin: margins } },
+            properties: {
+              page: { size: pageSize, margin: { ...margins, footer: mmToTwip(4) } },
+            },
+            footers: { default: docFooter },
             children: headerChildren,
           },
           {
             properties: {
               type: SectionType.CONTINUOUS,
-              page: { size: pageSize, margin: margins },
+              page: { size: pageSize, margin: { ...margins, footer: mmToTwip(4) } },
               column: colSpec,
             },
             children: bodyChildren,
@@ -1484,7 +1602,10 @@ export async function exportPaperToDocx(
           ...(answerKeyChildren.length > 0
             ? [
                 {
-                  properties: { page: { size: pageSize, margin: margins } },
+                  properties: {
+                    page: { size: pageSize, margin: { ...margins, footer: mmToTwip(4) } },
+                  },
+                  footers: { default: docFooter },
                   children: answerKeyChildren,
                 },
               ]
@@ -1493,9 +1614,10 @@ export async function exportPaperToDocx(
       : [
           {
             properties: {
-              page: { size: pageSize, margin: margins },
+              page: { size: pageSize, margin: { ...margins, footer: mmToTwip(4) } },
               ...(colSpec ? { column: colSpec } : {}),
             },
+            footers: { default: docFooter },
             children: [...headerChildren, ...bodyChildren, ...answerKeyChildren],
           },
         ],

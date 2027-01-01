@@ -403,7 +403,7 @@ function sanitizeOcrOutput(raw: string): string {
   return stripped;
 }
 
-const GEMINI_MODEL = 'gemini-helium';
+const GEMINI_MODEL = (process.env.GEMINI_MODEL || '').trim() || 'gemini-helium';
 let cachedGeminiClient: GoogleGenAI | null = null;
 let cachedGeminiKey = '';
 
@@ -494,36 +494,51 @@ async function callGeminiMultiVision(
   if (!ai) {
     throw new Error('gemini_not_configured');
   }
-  const interaction = await ai.interactions.create({
-    model: GEMINI_MODEL,
-    system_instruction: systemInstruction,
-    input: [
-      ...images.map((img) => ({
-        type: 'image' as const,
-        mime_type: img.mimeType,
-        data: img.data,
-      })),
-      {
-        type: 'text' as const,
-        text: userPrompt,
-      },
-    ],
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-    },
-    generation_config: {
-      thinking_level: 'low',
-    },
-    store: false,
-  });
-  const text = (interaction.output_text ?? '').trim();
-  if (!text) {
-    const err = new Error('gemini_empty_response') as Error & { status?: number };
-    err.status = 502;
-    throw err;
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: GEMINI_MODEL,
+        system_instruction: systemInstruction,
+        input: [
+          ...images.map((img) => ({
+            type: 'image' as const,
+            mime_type: img.mimeType,
+            data: img.data,
+          })),
+          {
+            type: 'text' as const,
+            text: userPrompt,
+          },
+        ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+        },
+        generation_config: {
+          thinking_level: 'low',
+        },
+        store: false,
+      });
+      const text = (interaction.output_text ?? '').trim();
+      if (!text) {
+        const err = new Error('gemini_empty_response') as Error & { status?: number };
+        err.status = 502;
+        throw err;
+      }
+      return { content: text, modelUsed: GEMINI_MODEL };
+    } catch (err) {
+      lastErr = err;
+      const status = (err as { status?: number } | null)?.status;
+      const transient = status === 429 || status === 503 || status === 504 || status === 502;
+      if (attempt === 0 && transient) {
+        await new Promise((r) => setTimeout(r, 900 + Math.floor(Math.random() * 400)));
+        continue;
+      }
+      throw err;
+    }
   }
-  return { content: text, modelUsed: GEMINI_MODEL };
+  throw lastErr instanceof Error ? lastErr : new Error('gemini_multi_failed');
 }
 
 function getOpenRouterApiKey(): string {
@@ -1878,6 +1893,8 @@ app.post('/api/ai/vision-multi', express.json({ limit: '25mb' }), async (req, re
     return;
   }
 
+  const MAX_TOTAL_MULTI_BYTES = 16 * 1024 * 1024;
+  let totalDecodedBytes = 0;
   const parsedImages: Array<{ mimeType: string; data: string; dataUrl: string }> = [];
   for (let i = 0; i < rawImages.length; i++) {
     const raw = typeof rawImages[i] === 'string' ? rawImages[i] : '';
@@ -1901,6 +1918,15 @@ app.post('/api/ai/vision-multi', express.json({ limit: '25mb' }), async (req, re
       });
       return;
     }
+    totalDecodedBytes += decodedBytes;
+    if (totalDecodedBytes > MAX_TOTAL_MULTI_BYTES) {
+      res.status(413).json({
+        error: 'invalid_request',
+        message: 'Total photo size exceeds 16 MB. Remove a photo or upload smaller images.',
+        retryable: false,
+      });
+      return;
+    }
     parsedImages.push({
       mimeType,
       data: cleanBase64,
@@ -1909,7 +1935,7 @@ app.post('/api/ai/vision-multi', express.json({ limit: '25mb' }), async (req, re
   }
 
   const lang = body.language === 'bn' || body.language === 'ar' || body.language === 'en' ? body.language : 'en';
-  const mode = body.mode === 'recreate' ? 'recreate' : 'generate';
+  const mode = body.mode === 'recreate' ? 'recreate' : body.mode === 'adapt' ? 'adapt' : 'generate';
   const paperPurpose = body.paperPurpose === 'write-on-sheet' ? 'write-on-sheet' : 'question-paper';
   const rawCount = Number(body.questionCount);
   const questionCount = Number.isFinite(rawCount) ? Math.max(1, Math.min(40, Math.round(rawCount))) : 10;
@@ -1939,7 +1965,9 @@ app.post('/api/ai/vision-multi', express.json({ limit: '25mb' }), async (req, re
 
   const taskLine =
     mode === 'recreate'
-      ? `Carefully read ALL ${parsedImages.length} photo(s) in order and RECREATE every visible section, passage, question, sub-part, option, matching table, word box ("wordBank"), and mark faithfully as structured editable JSON. Preserve Arabic harakat and math equations ($LaTeX$). Do NOT invent extra questions that are not shown.`
+      ? `Carefully read ALL ${parsedImages.length} photo(s) in order and RECREATE every visible section, passage, question, sub-part, option, matching table, word box ("wordBank"), and mark faithfully as structured editable JSON. Preserve Arabic harakat and math equations ($LaTeX$). If a word is unclear, write "[??]" instead of guessing silently. Do NOT invent extra questions that are not shown.`
+      : mode === 'adapt'
+      ? `Carefully read ALL ${parsedImages.length} photo(s) to preserve the EXACT structure, difficulty, syllabus topics, and marks distribution, BUT ADAPT the questions with fresh wording, varied examples, and changed numerical values so teachers get a parallel/alternate exam version.`
       : `Carefully read ALL ${parsedImages.length} textbook/chapter photo(s) together as one unified source and generate approximately ${questionCount} high-quality, accurate exam questions grounded ONLY in the content shown across these photos. Mix appropriate question types (MCQ with 4 options, fill-in-blanks with "wordBank" when a word box helps, short questions, CQ with sub-parts, or matching tables) suited for ${className || 'the shown class'} ${subject || ''}.`;
 
   const userPrompt = `${taskLine}

@@ -877,7 +877,7 @@ export default function PaperEditorWorkspace({
     activePaper.questions.length > 0 && collapsedIds.size === activePaper.questions.length;
 
   return (
-    <div className="mx-auto max-w-[1440px] px-3 pb-24 pt-4 sm:px-5 lg:px-6 lg:pb-6">
+    <div className="print-shell mx-auto max-w-[1440px] px-3 pb-24 pt-4 sm:px-5 lg:px-6 lg:pb-6">
       {/* Calm Single-Row Paper-First Toolbar */}
       <div className="no-print mb-3 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE1E8] bg-white px-2.5 py-2 sm:px-3">
@@ -1043,7 +1043,7 @@ export default function PaperEditorWorkspace({
                     });
                   }
                 }}
-                className="w-12 rounded border border-[#DCE1E8] bg-white px-1 py-0.5 text-center font-mono text-[11px] font-semibold text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
+                className="w-16 rounded border border-[#DCE1E8] bg-white px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
               />
             </label>
             <label
@@ -1072,7 +1072,7 @@ export default function PaperEditorWorkspace({
                     });
                   }
                 }}
-                className="w-11 rounded border border-[#DCE1E8] bg-white px-1 py-0.5 text-center font-mono text-[11px] font-semibold text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
+                className="w-14 rounded border border-[#DCE1E8] bg-white px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold text-[#17202A] tabular-nums focus:border-[#0F5E4D] focus:outline-none"
               />
             </label>
           </div>
@@ -1141,11 +1141,11 @@ export default function PaperEditorWorkspace({
                 open={exportMenuOpen}
                 anchorRef={exportBtnRef}
                 onClose={() => setExportMenuOpen(false)}
-                width={228}
+                widthPx={228}
                 align="end"
-                label="Export menu"
-                className="p-1.5 text-xs"
+                ariaLabel="Export menu"
               >
+                <div className="p-1.5 text-xs">
                     <button
                       type="button"
                       onClick={() => {
@@ -1237,6 +1237,7 @@ export default function PaperEditorWorkspace({
                       <HelpCircle className="h-3.5 w-3.5" />
                       iPhone PDF tip
                     </button>
+                </div>
               </AnchoredPopover>
             </div>
 
@@ -1260,11 +1261,11 @@ export default function PaperEditorWorkspace({
                 open={moreMenuOpen}
                 anchorRef={moreBtnRef}
                 onClose={() => setMoreMenuOpen(false)}
-                width={228}
+                widthPx={228}
                 align="end"
-                label="More actions"
-                className="p-1.5 text-xs"
+                ariaLabel="More actions"
               >
+                <div className="p-1.5 text-xs">
                     <button
                       type="button"
                       onClick={() => {
@@ -1378,6 +1379,7 @@ export default function PaperEditorWorkspace({
                       <RotateCcw className="h-3.5 w-3.5" />
                       {uiLang === 'bn' ? 'প্রশ্নপত্র পরিষ্কার করুন' : uiLang === 'ar' ? 'مسح الورقة' : 'Clear paper'}
                     </button>
+                </div>
               </AnchoredPopover>
             </div>
 
@@ -1941,7 +1943,9 @@ export default function PaperEditorWorkspace({
                       ? 'اطلب من المساعد — مثال: أضف ٥ أسئلة اختيار…'
                       : 'Ask AI to add questions…'
                   }
-                  className="min-w-0 flex-1 resize-none rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-1.5 text-xs focus:border-[#0F5E4D] focus:outline-none"
+                  className={`min-h-[38px] min-w-0 flex-1 resize-none rounded-lg border border-[#DCE1E8] bg-white px-2.5 py-2 text-xs leading-snug focus:border-[#0F5E4D] focus:outline-none ${
+                    showQuickAI || quickPrompt.length > 0 ? '' : 'overflow-hidden whitespace-nowrap'
+                  }`}
                 />
                 <div className="flex shrink-0 items-center gap-1.5">
                   {voiceSupported && (
@@ -2046,8 +2050,16 @@ export default function PaperEditorWorkspace({
                 paperLang={activePaper.settings.paperLang}
                 questions={pendingAIReview.questions}
                 warnings={pendingAIReview.warnings}
+                targetMarks={activePaper.fullMarks}
                 onInsert={handleConfirmPendingAI}
                 onDiscard={() => setPendingAIReview(null)}
+                onRemoveQuestion={(id) =>
+                  setPendingAIReview((prev) => {
+                    if (!prev) return null;
+                    const next = prev.questions.filter((q) => q.id !== id);
+                    return next.length === 0 ? null : { ...prev, questions: next };
+                  })
+                }
               />
             )}
 
@@ -2356,7 +2368,7 @@ export default function PaperEditorWorkspace({
                           ? `${issueCount} ملاحظات للمراجعة`
                           : `${issueCount} ${issueCount === 1 ? 'thing' : 'things'} to review`}
                       </span>
-                      <span className="font-mono text-[#475569]">
+                      <span className="font-mono font-semibold opacity-90">
                         {toLocalDigits(totalMarks, activePaper.settings.paperLang)} /{' '}
                         {toLocalDigits(activePaper.fullMarks, activePaper.settings.paperLang)}
                       </span>
@@ -3458,7 +3470,7 @@ export default function PaperEditorWorkspace({
               ? 'اضغط على أي سطر للانتقال إلى حقله · أو انقر مرتين للتعديل هنا'
               : 'Click any line to jump to its field · Double-click to edit right here'}
           </div>
-          <div className="lg:sticky lg:top-20">
+          <div className="print-sticky-wrap lg:sticky lg:top-20">
             <ZoomablePaperFrame
               paper={activePaper}
               uiLang={uiLang}
@@ -3533,7 +3545,7 @@ export default function PaperEditorWorkspace({
       {/* Mobile Slide-Up Drawers for Add / Paper / Export */}
       {mobileDrawer && (
         <div
-          className="no-print fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px] lg:hidden"
+          className="no-print fixed inset-0 z-50 flex items-end justify-center bg-black/55 lg:hidden"
           role="dialog"
           aria-modal="true"
         >
@@ -3765,7 +3777,7 @@ export default function PaperEditorWorkspace({
       {/* Calm 4-Action Mobile Bottom Bar (<= 15% sticky height, >= 44px touch targets) */}
       <nav
         aria-label="Mobile quick actions"
-        className="no-print fixed inset-x-0 bottom-0 z-40 grid h-[60px] grid-cols-4 items-center border-t border-[#DCE1E8] bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+        className="no-print fixed inset-x-0 bottom-0 z-40 grid h-[60px] grid-cols-4 items-center border-t border-[#DCE1E8] bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_10px_rgba(15,23,42,0.06)] lg:hidden"
       >
         <button
           type="button"
@@ -3809,7 +3821,7 @@ export default function PaperEditorWorkspace({
       {/* Compact floating Up / Down jump buttons to avoid endless scrolling */}
       <div
         aria-label={uiLang === 'bn' ? 'উপরে বা নিচে যান' : uiLang === 'ar' ? 'الانتقال للأعلى أو الأسفل' : 'Jump top or bottom'}
-        className="no-print fixed bottom-[72px] end-3 z-30 flex flex-col overflow-hidden rounded-full border border-[#DCE1E8] bg-white/95 shadow-md backdrop-blur-sm lg:bottom-6 lg:end-5"
+        className="no-print fixed bottom-[72px] end-3 z-30 flex flex-col overflow-hidden rounded-full border border-[#DCE1E8] bg-white shadow-md lg:bottom-6 lg:end-5"
       >
         <button
           type="button"

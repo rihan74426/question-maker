@@ -8,7 +8,7 @@ import {
   validateGeneratedPaper,
 } from '../src/ai/contract.ts';
 import { EXAM_FORMAT_PRESETS } from '../src/ai/examPresets.ts';
-import { contractQuestionToPaperQuestion, normalizeAIQuestions } from '../src/ai/client.ts';
+import { buildAIReviewIssues, contractQuestionToPaperQuestion, normalizeAIQuestions } from '../src/ai/client.ts';
 import { formatQuestionNumber, toLocalDigits } from '../src/utils/numbering.ts';
 import {
   PAPER_LANG_DEFAULTS,
@@ -1749,6 +1749,98 @@ Here is the paper:
     missingBoxWarn.warnings.some((w) => w.toLowerCase().includes('word box')),
     'Should warn when a fill question references a word box without providing wordBank'
   );
+}
+
+// 20. AI Review Layer & Structured Preset Metadata
+{
+  for (const preset of EXAM_FORMAT_PRESETS) {
+    assert.ok(preset.category, `Preset ${preset.id} must have a category`);
+    assert.ok(preset.classRange, `Preset ${preset.id} must have classRange`);
+    assert.ok(preset.marksRules, `Preset ${preset.id} must have marksRules`);
+  }
+
+  const reviewIssues = buildAIReviewIssues(
+    [
+      {
+        id: 'r1',
+        kind: 'mcq',
+        text: 'What is the capital city of Bangladesh?',
+        options: ['Dhaka', 'Chattogram', '', ''],
+        answerIndex: 0,
+        marks: 1,
+      },
+      {
+        id: 'r2',
+        kind: 'mcq',
+        text: 'What is the capital city of Bangladesh?',
+        options: ['Dhaka', 'Khulna', 'Sylhet', 'Rajshahi'],
+        answerIndex: 0,
+        marks: 1,
+      },
+      {
+        id: 'r3',
+        kind: 'short',
+        text: 'Solve $\\frac{3}{4} + 2 [??]',
+        marks: 2,
+      },
+    ],
+    [],
+    10
+  );
+  assert.ok(reviewIssues.some((i) => i.id.startsWith('opt-')), 'Should flag MCQ with fewer than 4 filled options');
+  assert.ok(reviewIssues.some((i) => i.id.startsWith('dup-')), 'Should flag duplicate question stem');
+  assert.ok(reviewIssues.some((i) => i.id.startsWith('math-')), 'Should flag unbalanced $ math delimiter');
+  assert.ok(reviewIssues.some((i) => i.id.startsWith('unclear-')), 'Should flag uncertain [??] text from photo');
+  assert.ok(reviewIssues.some((i) => i.id === 'marks-total'), 'Should flag total marks vs Full Marks mismatch');
+}
+
+// 21. Word (.docx) Export Page Setup & 2-up A4 Landscape Parity
+{
+  const { computeDocxPageSetup } = await import('../src/export/docx.ts');
+  const base = createSamplePaper();
+
+  const a4p = computeDocxPageSetup({
+    ...base,
+    settings: { ...base.settings, size: 'A4', orientation: 'portrait', twoUpLandscape: false, marginMm: 12 },
+  });
+  assert.equal(a4p.twoUp, false);
+  assert.equal(a4p.widthMm, 210);
+  assert.equal(a4p.heightMm, 297);
+  assert.equal(a4p.isLandscape, false);
+  assert.equal(a4p.marginMm, 12);
+
+  const a4l = computeDocxPageSetup({
+    ...base,
+    settings: { ...base.settings, size: 'A4', orientation: 'landscape', twoUpLandscape: false, marginMm: 10 },
+  });
+  assert.equal(a4l.widthMm, 297);
+  assert.equal(a4l.heightMm, 210);
+  assert.equal(a4l.isLandscape, true);
+
+  const a5p = computeDocxPageSetup({
+    ...base,
+    settings: { ...base.settings, size: 'A5', orientation: 'portrait', twoUpLandscape: false, marginMm: 8 },
+  });
+  assert.equal(a5p.widthMm, 148);
+  assert.equal(a5p.heightMm, 210);
+
+  const b5p = computeDocxPageSetup({
+    ...base,
+    settings: { ...base.settings, size: 'B5', orientation: 'portrait', twoUpLandscape: false, marginMm: 10 },
+  });
+  assert.equal(b5p.widthMm, 176);
+  assert.equal(b5p.heightMm, 250);
+
+  const twoUp = computeDocxPageSetup({
+    ...base,
+    settings: { ...base.settings, size: 'A5', orientation: 'portrait', twoUpLandscape: true, marginMm: 15 },
+  });
+  assert.equal(twoUp.twoUp, true, '2-up mode must be flagged');
+  assert.equal(twoUp.widthMm, 297, '2-up Word export must use A4 Landscape width');
+  assert.equal(twoUp.heightMm, 210, '2-up Word export must use A4 Landscape height');
+  assert.equal(twoUp.isLandscape, true, '2-up Word export must force landscape orientation');
+  assert.equal(twoUp.marginMm, 6, '2-up Word export must use 6mm print margins');
+  assert.equal(twoUp.halfSheetWidthMm, (297 - 12 - 8) / 2, 'Each half-sheet must be 138.5mm wide');
 }
 
 console.log('ALL_GOLDEN_CHECKS_PASSED');
