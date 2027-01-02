@@ -648,12 +648,12 @@ export default function AIPanel({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2.5 sm:p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={s.aiAssistant}
     >
-      <div className="flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--rd-border)] bg-[var(--rd-surface)] text-[var(--rd-text)] shadow-2xl">
+      <div className="flex max-h-[calc(100dvh-28px)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--rd-border)] bg-[var(--rd-surface)] text-[var(--rd-text)] shadow-2xl sm:max-h-[92dvh]">
         <div className="flex items-center justify-between border-b border-[var(--rd-border)] px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-[var(--rd-accent)]" />

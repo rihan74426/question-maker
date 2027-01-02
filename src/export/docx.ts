@@ -373,7 +373,10 @@ export async function exportPaperToDocx(
   };
   const isRtl = paper.settings.paperLang === 'ar';
   const useBrackets = Boolean(paper.settings.marksBrackets);
-  const useLocal = paper.settings.useLocalDigits !== false;
+  const useLocal =
+    paper.settings.useLocalDigits !== undefined
+      ? paper.settings.useLocalDigits
+      : paper.settings.paperLang !== 'ar';
   const rawBasePt = paper.settings.fontSizePt || 11;
   const basePt = twoUp ? Math.max(8.5, rawBasePt - 1) : rawBasePt;
   const halfPt = Math.round(basePt * 2);

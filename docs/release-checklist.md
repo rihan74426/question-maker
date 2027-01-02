@@ -45,11 +45,11 @@
   - Word `.docx` download succeeds directly from the phone Export menu.
   - Zero non-HMR `pageerror` exceptions.
 
-## Minor Non-Blocking Observations (Optional Follow-Up Polish)
-1. **Arabic default digits consistency**: `PaperPreview.tsx` intentionally defaults Arabic papers to Western digits unless `useLocalDigits` is explicitly enabled (`§4.4`), whereas `docx.ts` and `html.ts` currently default `useLocalDigits !== false` (`true`). Consider aligning all three in a future patch.
-2. **AI Review Card duplicate notice**: An item-level duplicate warning and a summary duplicate warning can both list the same duplicate question.
-3. **Minor React `key` warnings**: Console dev warnings reported in `PaperEditorWorkspace` / `PaperPreview` list renders (non-fatal, no visual break).
-4. **Mobile AI Assist modal bottom padding**: On `360×800`, the bottom edge of the underlying thumb bar peeks faintly beneath the modal border.
+## Polish Fixes Verified (2027-01-02)
+1. **Arabic default digits consistency**: `src/export/docx.ts` and `src/export/html.ts` now match `PaperPreview.tsx` (`useLocalDigits` defaults to Western digits for Arabic papers unless explicitly enabled). Confirmed in exported `R8-Polish-QA.docx` (`hasWestern50: true, hasIndic50: false`).
+2. **AI Review Card duplicate notice**: `buildAIReviewIssues()` now drops redundant upstream `"Duplicate question detected..."` notices when the clearer item-level duplicate warning is emitted. Covered by updated golden check Section 20.
+3. **React `key` prop warnings**: Added index fallback keys for CQ parts in `PaperEditorWorkspace.tsx` and `PaperPreview.tsx`. Confirmed `keyWarningsCount: 0` in live Chromium check with legacy id-less CQ parts.
+4. **Mobile AI Assist modal backdrop & clearance**: Raised modal backdrop to `z-[60] bg-black/75` with safe-area bottom padding and `calc(100dvh-28px)` max height on mobile. Visually verified on `360×800` (`.playwright-cli/r8-mobile-ai-modal-360.png`).
 
 ## Remaining Human-Only Gates (Cannot Be Automated Here)
 1. **Physical hardware printing**: Print A4/A5/B5 portrait, landscape, and 2-up A4 landscape samples at 100% scale on target school/madrasa printers and verify margins, Bengali conjuncts, Arabic harakat, and fold alignment.

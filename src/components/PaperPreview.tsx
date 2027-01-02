@@ -1818,7 +1818,7 @@ export default function PaperPreview({
               }}
               className="ps-5 text-[0.95em]"
             >
-              {q.parts.map((part) => {
+              {q.parts.map((part, pIdx) => {
                 const partTarget: PreviewTarget = {
                   kind: 'cqPart',
                   questionId: q.id,
@@ -1828,7 +1828,7 @@ export default function PaperPreview({
                 const isPartEditing = sameTarget(editingTarget, partTarget);
                 return (
                   <div
-                    key={part.id}
+                    key={part.id || `${q.id}-part-${pIdx}`}
                     onClick={
                       interactive
                         ? (e) => {

@@ -97,7 +97,10 @@ export function exportPaperToHtml(paper: QuestionPaper, logoDataUrl?: string): v
   const lang = paper.settings.paperLang;
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
   const useBrackets = Boolean(paper.settings.marksBrackets);
-  const useLocal = paper.settings.useLocalDigits !== false;
+  const useLocal =
+    paper.settings.useLocalDigits !== undefined
+      ? paper.settings.useLocalDigits
+      : lang !== 'ar';
   const twoUp = Boolean(paper.settings.twoUpLandscape);
   const isLandscape = paper.settings.orientation === 'landscape';
   const rawSize = PAPER_SIZES_MM[paper.settings.size];

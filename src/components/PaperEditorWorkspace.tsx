@@ -3282,7 +3282,7 @@ export default function PaperEditorWorkspace({
                                 ))}
                               </div>
                               {q.parts.map((part, pIdx) => (
-                                <div key={part.id} className="flex items-center gap-1.5">
+                                <div key={part.id || `${q.id}-part-${pIdx}`} className="flex items-center gap-1.5">
                                   <input
                                     type="text"
                                     value={part.label}

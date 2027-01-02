@@ -1790,11 +1790,15 @@ Here is the paper:
         marks: 2,
       },
     ],
-    [],
+    ['Duplicate question detected near item #2.'],
     10
   );
   assert.ok(reviewIssues.some((i) => i.id.startsWith('opt-')), 'Should flag MCQ with fewer than 4 filled options');
-  assert.ok(reviewIssues.some((i) => i.id.startsWith('dup-')), 'Should flag duplicate question stem');
+  assert.equal(
+    reviewIssues.filter((i) => /duplicate/i.test(i.message)).length,
+    1,
+    'Should emit exactly one duplicate warning when upstream parser also flagged duplicate'
+  );
   assert.ok(reviewIssues.some((i) => i.id.startsWith('math-')), 'Should flag unbalanced $ math delimiter');
   assert.ok(reviewIssues.some((i) => i.id.startsWith('unclear-')), 'Should flag uncertain [??] text from photo');
   assert.ok(reviewIssues.some((i) => i.id === 'marks-total'), 'Should flag total marks vs Full Marks mismatch');

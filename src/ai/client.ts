@@ -676,12 +676,10 @@ export function buildAIReviewIssues(
   const issues: AIReviewIssue[] = [];
   const seenStems = new Map<string, number>();
 
-  existingWarnings.forEach((w, idx) => {
-    issues.push({ id: `w-${idx}`, severity: 'warn', message: w });
-  });
-
   let totalMarks = 0;
   let itemNum = 0;
+  const itemIssues: AIReviewIssue[] = [];
+  let hasItemDup = false;
   for (const q of questions) {
     if (q.kind === 'section' || q.kind === 'passage') continue;
     itemNum += 1;
@@ -691,7 +689,8 @@ export function buildAIReviewIssues(
     if (normStem.length >= 12) {
       const prev = seenStems.get(normStem);
       if (prev !== undefined) {
-        issues.push({
+        hasItemDup = true;
+        itemIssues.push({
           id: `dup-${itemNum}`,
           severity: 'warn',
           message: `Question #${itemNum} looks like a duplicate of #${prev}.`,
@@ -757,7 +756,11 @@ export function buildAIReviewIssues(
     });
   }
 
-  return issues;
+  const filteredWarnings: AIReviewIssue[] = existingWarnings
+    .filter((w) => !(hasItemDup && /^Duplicate question detected\b/i.test(w.trim())))
+    .map((w, idx) => ({ id: `w-${idx}`, severity: 'warn', message: w }));
+
+  return [...filteredWarnings, ...itemIssues, ...issues];
 }
 
 const VALID_KINDS = new Set<QuestionKind>([
