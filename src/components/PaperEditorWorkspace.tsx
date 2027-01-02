@@ -2415,8 +2415,8 @@ export default function PaperEditorWorkspace({
                     }`}
                   >
                     {/* Card Header Bar */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-[#475569]">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 sm:flex-nowrap">
+                      <div className="flex min-w-[120px] flex-1 items-center gap-1.5 text-xs font-medium text-[#475569]">
                         <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-[#94A3B8]" />
                         <button
                           type="button"
@@ -2451,7 +2451,7 @@ export default function PaperEditorWorkspace({
                         )}
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-0.5">
+                      <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-0.5 sm:ms-0 sm:flex-nowrap">
                         {q.kind !== 'section' && (
                           <select
                             aria-label="Question language"
@@ -3108,59 +3108,62 @@ export default function PaperEditorWorkspace({
                               </label>
                             </div>
 
-                            {q.tableHeaders && q.tableHeaders.length > 0 && (
-                              <div className="flex items-center gap-1">
-                                {q.tableHeaders.map((h, hIdx) => (
-                                  <input
-                                    key={hIdx}
-                                    type="text"
-                                    value={h}
-                                    onChange={(e) => {
-                                      const next = [...(q.tableHeaders || [])];
-                                      next[hIdx] = e.target.value;
-                                      updateQuestion(q.id, { ...q, tableHeaders: next });
-                                    }}
-                                    placeholder={`Header ${hIdx + 1}`}
-                                    className="min-w-0 flex-1 rounded border border-[#CBD5E1] bg-white px-1.5 py-1 text-[11px] font-semibold"
-                                  />
-                                ))}
-                                <span className="w-5" />
-                              </div>
-                            )}
+                            <div className="overflow-x-auto pb-1">
+                              <div className="space-y-1">
+                                {q.tableHeaders && q.tableHeaders.length > 0 && (
+                                  <div className="flex items-center gap-1">
+                                    {q.tableHeaders.map((h, hIdx) => (
+                                      <input
+                                        key={hIdx}
+                                        type="text"
+                                        dir="auto"
+                                        value={h}
+                                        onChange={(e) => {
+                                          const next = [...(q.tableHeaders || [])];
+                                          next[hIdx] = e.target.value;
+                                          updateQuestion(q.id, { ...q, tableHeaders: next });
+                                        }}
+                                        placeholder={`Header ${hIdx + 1}`}
+                                        className="min-w-[84px] flex-1 rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] font-semibold sm:min-w-[60px]"
+                                      />
+                                    ))}
+                                    <span className="w-5 shrink-0" />
+                                  </div>
+                                )}
 
-                            <div className="space-y-1">
-                              {(q.tableRows || []).map((row, rIdx) => (
-                                <div key={rIdx} className="flex items-center gap-1">
-                                  {row.map((cell, cIdx) => (
-                                    <input
-                                      key={cIdx}
-                                      type="text"
-                                      dir="auto"
-                                      value={cell}
-                                      onChange={(e) => {
-                                        const nextRows = (q.tableRows || []).map((r) => [...r]);
-                                        nextRows[rIdx][cIdx] = e.target.value;
+                                {(q.tableRows || []).map((row, rIdx) => (
+                                  <div key={rIdx} className="flex items-center gap-1">
+                                    {row.map((cell, cIdx) => (
+                                      <input
+                                        key={cIdx}
+                                        type="text"
+                                        dir="auto"
+                                        value={cell}
+                                        onChange={(e) => {
+                                          const nextRows = (q.tableRows || []).map((r) => [...r]);
+                                          nextRows[rIdx][cIdx] = e.target.value;
+                                          updateQuestion(q.id, { ...q, tableRows: nextRows });
+                                        }}
+                                        placeholder={`R${rIdx + 1}C${cIdx + 1}`}
+                                        className="min-w-[84px] flex-1 rounded border border-[#DCE1E8] bg-white px-2 py-1 text-[11px] sm:min-w-[60px]"
+                                      />
+                                    ))}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextRows = (q.tableRows || []).filter(
+                                          (_, i) => i !== rIdx
+                                        );
                                         updateQuestion(q.id, { ...q, tableRows: nextRows });
                                       }}
-                                      placeholder={`R${rIdx + 1}C${cIdx + 1}`}
-                                      className="min-w-0 flex-1 rounded border border-[#DCE1E8] bg-white px-1.5 py-1 text-[11px]"
-                                    />
-                                  ))}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const nextRows = (q.tableRows || []).filter(
-                                        (_, i) => i !== rIdx
-                                      );
-                                      updateQuestion(q.id, { ...q, tableRows: nextRows });
-                                    }}
-                                    aria-label="Remove row"
-                                    className="w-5 text-[#94A3B8] hover:text-[#B91C1C]"
-                                  >
-                                    ×
-                                  </button>
-                                </div>
-                              ))}
+                                      aria-label="Remove row"
+                                      className="w-5 shrink-0 text-[#94A3B8] hover:text-[#B91C1C]"
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
                             </div>
                           </div>
                         )}
@@ -3821,7 +3824,7 @@ export default function PaperEditorWorkspace({
       {/* Compact floating Up / Down jump buttons to avoid endless scrolling */}
       <div
         aria-label={uiLang === 'bn' ? 'উপরে বা নিচে যান' : uiLang === 'ar' ? 'الانتقال للأعلى أو الأسفل' : 'Jump top or bottom'}
-        className="no-print fixed bottom-[72px] end-3 z-30 flex flex-col overflow-hidden rounded-full border border-[#DCE1E8] bg-white shadow-md lg:bottom-6 lg:end-5"
+        className="no-print fixed bottom-[72px] end-3 z-30 hidden flex-col overflow-hidden rounded-full border border-[#DCE1E8] bg-white shadow-md sm:flex lg:bottom-6 lg:end-5"
       >
         <button
           type="button"

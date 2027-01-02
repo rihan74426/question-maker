@@ -2,7 +2,6 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { GoogleGenAI } from '@google/genai';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
@@ -22,6 +21,11 @@ import {
   normalizeModelList,
   parseCsvModelList,
 } from './src/ai/models.ts';
+import {
+  createSupportStore,
+  type AdminConfigRecord,
+  type TicketStatus,
+} from './src/support/store.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -71,114 +75,12 @@ app.use((req, res, next) => {
   express.json({ limit: '2mb' })(req, res, next);
 });
 
-// Confined server-side JSON store (.data/admin-store.json locally, /tmp/qpm-data on Vercel's read-only filesystem)
 const IS_VERCEL = Boolean(
   process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
 );
-const DATA_DIR = IS_VERCEL
-  ? path.join(os.tmpdir(), 'qpm-data')
-  : path.resolve(__dirname, '.data');
-const STORE_PATH = path.resolve(DATA_DIR, 'admin-store.json');
-const MAX_TICKETS = 500;
+const supportStore = createSupportStore(__dirname);
 
-type TicketStatus = 'open' | 'in_progress' | 'solved';
-
-interface ReportTicket {
-  id: string;
-  ticketCode: string;
-  type: string;
-  message: string;
-  contact: string;
-  status: TicketStatus;
-  adminNote: string;
-  createdAt: string;
-  updatedAt: string;
-  solvedAt: string | null;
-  smtpSent: boolean;
-  diagnosticsSummary?: {
-    uiLang?: string;
-    screen?: string;
-    patternId?: string | null;
-    paperLang?: string;
-  };
-  hasPaperSnapshot: boolean;
-  hasScreenshot: boolean;
-  /** Monotonic incoming event sequence (defaults to 1 for legacy tickets). */
-  incomingSeq?: number;
-  /** Read receipt watermark for admin notifications (0 = unread). */
-  readThroughSeq?: number;
-  /** Optimistic concurrency version bumped on each admin mutation. */
-  version?: number;
-  /** Optional client submission idempotency key to prevent duplicate tickets on retry. */
-  idempotencyKey?: string;
-}
-
-interface AdminStoreData {
-  textModels?: string[];
-  visionModels?: string[];
-  adminPasswordHash?: string;
-  nextTicketSeq: number;
-  tickets: ReportTicket[];
-}
-
-function assertStorePathConfined() {
-  if (!STORE_PATH.startsWith(DATA_DIR + path.sep)) {
-    throw new Error('Store path escapes confined data directory');
-  }
-}
-
-function createEmptyStore(): AdminStoreData {
-  return {
-    nextTicketSeq: 1001,
-    tickets: [],
-  };
-}
-
-function readAdminStore(): AdminStoreData {
-  assertStorePathConfined();
-  try {
-    if (!fs.existsSync(STORE_PATH)) return createEmptyStore();
-    const raw = fs.readFileSync(STORE_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<AdminStoreData>;
-    return {
-      textModels: Array.isArray(parsed.textModels)
-        ? normalizeModelList(parsed.textModels, DEFAULT_TEXT_FALLBACK_MODELS)
-        : undefined,
-      visionModels: Array.isArray(parsed.visionModels)
-        ? normalizeModelList(parsed.visionModels, DEFAULT_VISION_FALLBACK_MODELS)
-        : undefined,
-      adminPasswordHash:
-        typeof parsed.adminPasswordHash === 'string' && parsed.adminPasswordHash.includes(':')
-          ? parsed.adminPasswordHash
-          : undefined,
-      nextTicketSeq:
-        typeof parsed.nextTicketSeq === 'number' && Number.isInteger(parsed.nextTicketSeq) && parsed.nextTicketSeq > 0
-          ? parsed.nextTicketSeq
-          : 1001,
-      tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
-    };
-  } catch {
-    return createEmptyStore();
-  }
-}
-
-function writeAdminStore(data: AdminStoreData): void {
-  assertStorePathConfined();
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmpPath = path.resolve(
-    DATA_DIR,
-    `.admin-store.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
-  );
-  if (!tmpPath.startsWith(DATA_DIR + path.sep)) {
-    throw new Error('Temp store path escapes confined data directory');
-  }
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmpPath, STORE_PATH);
-}
-
-// Password & Session Security
-const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const adminSessions = new Map<string, number>();
+// Password & Session Security (sessions are stored hashed in MongoDB when MONGODB_URI is set)
 
 const adminLoginRateMap = new Map<string, number[]>();
 const ADMIN_RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -229,28 +131,17 @@ function isProdMode(): boolean {
   return fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'));
 }
 
-function getAdminAuthMode(store: AdminStoreData): {
+function getAdminAuthMode(config: AdminConfigRecord): {
   envLocked: boolean;
   hasClaimedPassword: boolean;
   claimDisabled: boolean;
 } {
   const envPass = (process.env.ADMIN_PASSCODE || '').trim();
   const envLocked = envPass.length > 0;
-  const hasClaimedPassword = Boolean(store.adminPasswordHash);
+  const hasClaimedPassword = Boolean(config.adminPasswordHash);
   // In production, never let an anonymous visitor claim admin when ADMIN_PASSCODE is unset
   const claimDisabled = isProdMode() && !envLocked && !hasClaimedPassword;
   return { envLocked, hasClaimedPassword, claimDisabled };
-}
-
-function issueAdminSession(): { token: string; expiresAt: number } {
-  const now = Date.now();
-  for (const [tok, exp] of adminSessions.entries()) {
-    if (exp <= now) adminSessions.delete(tok);
-  }
-  const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = now + ADMIN_SESSION_TTL_MS;
-  adminSessions.set(token, expiresAt);
-  return { token, expiresAt };
 }
 
 function extractBearerToken(req: Request): string {
@@ -260,19 +151,23 @@ function extractBearerToken(req: Request): string {
   return match ? match[1] : '';
 }
 
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+async function requireAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
   const token = extractBearerToken(req);
   if (!token) {
     res.status(401).json({ ok: false, error: 'Admin sign-in required.' });
     return;
   }
-  const expiresAt = adminSessions.get(token);
-  if (!expiresAt || expiresAt <= Date.now()) {
-    adminSessions.delete(token);
-    res.status(401).json({ ok: false, error: 'Session expired. Please sign in again.' });
-    return;
+  try {
+    const valid = await supportStore.verifySession(token);
+    if (!valid) {
+      res.status(401).json({ ok: false, error: 'Session expired. Please sign in again.' });
+      return;
+    }
+    next();
+  } catch (err) {
+    console.warn('[admin/auth] session check failed:', err instanceof Error ? err.message : 'unknown');
+    res.status(503).json({ ok: false, error: 'Session verification temporarily unavailable.' });
   }
-  next();
 }
 
 // Simple in-memory IP rate limit for feedback (5 per 15 minutes)
@@ -329,13 +224,18 @@ function getEnvTextFallbackChain(): string[] {
   return normalizeModelList(combined, DEFAULT_TEXT_FALLBACK_MODELS);
 }
 
-function getActiveModelChains(): { textModels: string[]; visionModels: string[] } {
-  const store = readAdminStore();
-  const textModels = store.textModels
-    ? normalizeModelList(store.textModels, DEFAULT_TEXT_FALLBACK_MODELS)
+async function getActiveModelChains(): Promise<{ textModels: string[]; visionModels: string[] }> {
+  let config: AdminConfigRecord = {};
+  try {
+    config = await supportStore.getConfig();
+  } catch (err) {
+    console.warn('[models] could not load store config; using defaults:', err instanceof Error ? err.message : 'unknown');
+  }
+  const textModels = config.textModels
+    ? normalizeModelList(config.textModels, DEFAULT_TEXT_FALLBACK_MODELS)
     : getEnvTextFallbackChain();
-  const visionModels = store.visionModels
-    ? normalizeModelList(store.visionModels, DEFAULT_VISION_FALLBACK_MODELS)
+  const visionModels = config.visionModels
+    ? normalizeModelList(config.visionModels, DEFAULT_VISION_FALLBACK_MODELS)
     : [...DEFAULT_VISION_FALLBACK_MODELS];
   return { textModels, visionModels };
 }
@@ -1083,11 +983,14 @@ async function callOpenRouterSequential<T>(
   };
 }
 
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', async (_req, res) => {
   const geminiKey = getGeminiApiKey();
   const xaiKey = getXaiApiKey();
   const openRouterKey = getOpenRouterApiKey();
-  const { textModels, visionModels } = getActiveModelChains();
+  const [{ textModels, visionModels }, storePing] = await Promise.all([
+    getActiveModelChains(),
+    supportStore.ping(),
+  ]);
   const primaryText = geminiKey
     ? GEMINI_MODEL
     : xaiKey
@@ -1129,7 +1032,13 @@ app.get('/api/health', (_req, res) => {
     xaiConfigured: Boolean(xaiKey),
     openRouterConfigured: Boolean(openRouterKey),
     mongoConfigured: Boolean((process.env.MONGODB_URI || '').trim()),
-    adminStorageBackend: (process.env.MONGODB_URI || '').trim() ? 'mongodb-ready' : 'file',
+    adminStorageBackend:
+      storePing.backend === 'mongodb'
+        ? storePing.ok
+          ? 'mongodb'
+          : 'mongodb-error'
+        : 'file',
+    adminStorageOk: storePing.ok,
   });
 });
 
@@ -1303,7 +1212,7 @@ app.post('/api/ai/generate', async (req, res) => {
   let fallbackSummary = '';
   let fallbackMeta: Record<string, unknown> = {};
   if (apiKey) {
-    const { textModels } = getActiveModelChains();
+    const { textModels } = await getActiveModelChains();
     const seqResult = await callOpenRouterSequential(
       apiKey,
       textModels,
@@ -1427,7 +1336,7 @@ app.post('/api/ai/prompt', async (req, res) => {
     return;
   }
 
-  const { textModels } = getActiveModelChains();
+  const { textModels } = await getActiveModelChains();
   const langLabel =
     lang === 'bn'
       ? 'Bangla (বাংলা)'
@@ -1794,7 +1703,7 @@ app.post('/api/ai/vision', express.json({ limit: '10mb' }), async (req, res) => 
   }
 
   const responder = createAIResponder(req, res, startedAt);
-  const { visionModels } = getActiveModelChains();
+  const { visionModels } = await getActiveModelChains();
   const seqResult = await callOpenRouterSequential(
     apiKey,
     visionModels,
@@ -2130,7 +2039,7 @@ Rules:
   // Fallback: OpenRouter vision models
   if (apiKey) {
     const responder = createAIResponder(req, res, startedAt);
-    const { visionModels } = getActiveModelChains();
+    const { visionModels } = await getActiveModelChains();
     const seqResult = await callOpenRouterSequential(
       apiKey,
       visionModels,
@@ -2292,43 +2201,17 @@ app.post('/api/feedback', async (req, res) => {
         : null;
 
     try {
-      const store = readAdminStore();
       const rawIdem =
         typeof req.body?.idempotencyKey === 'string'
           ? req.body.idempotencyKey.trim().slice(0, 80)
           : '';
-      if (rawIdem) {
-        const existing = store.tickets.find((t) => t.idempotencyKey === rawIdem);
-        if (existing) {
-          res.status(200).json({
-            ok: true,
-            ticketId: existing.id,
-            ticketCode: existing.ticketCode,
-            saved: true,
-            duplicate: true,
-          });
-          return;
-        }
-      }
-      ticketCode = `TKT-${store.nextTicketSeq}`;
-      store.nextTicketSeq += 1;
-
-      const newTicket: ReportTicket = {
+      const created = await supportStore.createTicket({
         id: ticketId,
-        ticketCode,
         type,
         message,
         contact,
-        status: 'open',
-        adminNote: '',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        solvedAt: null,
-        smtpSent: false,
-        incomingSeq: 1,
-        readThroughSeq: 0,
-        version: 1,
-        ...(rawIdem ? { idempotencyKey: rawIdem } : {}),
+        idempotencyKey: rawIdem || undefined,
+        nowIso,
         diagnosticsSummary: diagnostics
           ? {
               uiLang: typeof diagnostics.uiLang === 'string' ? diagnostics.uiLang.slice(0, 12) : undefined,
@@ -2342,23 +2225,18 @@ app.post('/api/feedback', async (req, res) => {
           : undefined,
         hasPaperSnapshot: Boolean(paperSnapshot),
         hasScreenshot: Boolean(attachment),
-      };
-
-      store.tickets.unshift(newTicket);
-      if (store.tickets.length > MAX_TICKETS) {
-        const solvedIdx: number[] = [];
-        for (let i = store.tickets.length - 1; i >= 0 && store.tickets.length - solvedIdx.length > MAX_TICKETS; i--) {
-          if (store.tickets[i].status === 'solved') solvedIdx.push(i);
-        }
-        if (solvedIdx.length > 0) {
-          const dropSet = new Set(solvedIdx);
-          store.tickets = store.tickets.filter((_, idx) => !dropSet.has(idx));
-        }
-        if (store.tickets.length > MAX_TICKETS) {
-          store.tickets = store.tickets.slice(0, MAX_TICKETS);
-        }
+      });
+      if (created.duplicate) {
+        res.status(200).json({
+          ok: true,
+          ticketId: created.ticket.id,
+          ticketCode: created.ticket.ticketCode,
+          saved: true,
+          duplicate: true,
+        });
+        return;
       }
-      writeAdminStore(store);
+      ticketCode = created.ticket.ticketCode;
       ticketSaved = true;
     } catch (storeErr) {
       console.warn('[feedback] Could not write ticket store; continuing with SMTP email:', storeErr instanceof Error ? storeErr.message : 'unknown error');
@@ -2414,12 +2292,7 @@ app.post('/api/feedback', async (req, res) => {
 
         if (ticketSaved) {
           try {
-            const latestStore = readAdminStore();
-            const saved = latestStore.tickets.find((t) => t.id === ticketId);
-            if (saved) {
-              saved.smtpSent = true;
-              writeAdminStore(latestStore);
-            }
+            await supportStore.markTicketSmtpSent(ticketId);
           } catch {
             // Non-fatal
           }
@@ -2464,13 +2337,12 @@ app.use('/api/admin', (_req, res, next) => {
   next();
 });
 
-app.get('/api/admin/status', (req, res) => {
+app.get('/api/admin/status', async (req, res) => {
   try {
-    const store = readAdminStore();
-    const { envLocked, hasClaimedPassword, claimDisabled } = getAdminAuthMode(store);
+    const config = await supportStore.getConfig();
+    const { envLocked, hasClaimedPassword, claimDisabled } = getAdminAuthMode(config);
     const token = extractBearerToken(req);
-    const exp = token ? adminSessions.get(token) : undefined;
-    const authenticated = Boolean(exp && exp > Date.now());
+    const authenticated = token ? await supportStore.verifySession(token) : false;
     res.json({
       ok: true,
       envLocked,
@@ -2478,48 +2350,52 @@ app.get('/api/admin/status', (req, res) => {
       needsSetup: !envLocked && !hasClaimedPassword && !claimDisabled,
       claimDisabled,
       authenticated,
+      storageBackend: supportStore.getBackendKind(),
     });
   } catch (err) {
-    console.error('[admin/status] error:', err);
+    console.error('[admin/status] error:', err instanceof Error ? err.message : 'unknown');
     res.status(500).json({ ok: false, error: 'Admin status check failed on the server.' });
   }
 });
 
-app.post('/api/admin/claim', (req, res) => {
+app.post('/api/admin/claim', async (req, res) => {
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
   if (!checkAdminLoginRateLimit(ip)) {
     res.status(429).json({ ok: false, error: 'Too many attempts. Please wait a few minutes.' });
     return;
   }
 
-  const store = readAdminStore();
-  const { envLocked, hasClaimedPassword, claimDisabled } = getAdminAuthMode(store);
-  if (claimDisabled) {
-    res.status(403).json({
-      ok: false,
-      error: 'Set ADMIN_PASSCODE in the server environment before opening Admin Console in production.',
-    });
-    return;
-  }
-  if (envLocked || hasClaimedPassword) {
-    res.status(409).json({ ok: false, error: 'Admin password is already configured.' });
-    return;
-  }
+  try {
+    const config = await supportStore.getConfig();
+    const { envLocked, hasClaimedPassword, claimDisabled } = getAdminAuthMode(config);
+    if (claimDisabled) {
+      res.status(403).json({
+        ok: false,
+        error: 'Set ADMIN_PASSCODE in the server environment before opening Admin Console in production.',
+      });
+      return;
+    }
+    if (envLocked || hasClaimedPassword) {
+      res.status(409).json({ ok: false, error: 'Admin password is already configured.' });
+      return;
+    }
 
-  const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  if (password.length < 8 || password.length > 128) {
-    res.status(400).json({ ok: false, error: 'Choose a password between 8 and 128 characters.' });
-    return;
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (password.length < 8 || password.length > 128) {
+      res.status(400).json({ ok: false, error: 'Choose a password between 8 and 128 characters.' });
+      return;
+    }
+
+    await supportStore.setAdminPasswordHash(hashPassword(password));
+    const session = await supportStore.issueSession();
+    res.json({ ok: true, token: session.token, expiresAt: session.expiresAt });
+  } catch (err) {
+    console.error('[admin/claim] error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Could not save admin password right now.' });
   }
-
-  store.adminPasswordHash = hashPassword(password);
-  writeAdminStore(store);
-
-  const session = issueAdminSession();
-  res.json({ ok: true, token: session.token, expiresAt: session.expiresAt });
 });
 
-app.post('/api/admin/login', (req, res) => {
+app.post('/api/admin/login', async (req, res) => {
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
   if (!checkAdminLoginRateLimit(ip)) {
     res.status(429).json({ ok: false, error: 'Too many login attempts. Please wait 15 minutes.' });
@@ -2532,55 +2408,74 @@ app.post('/api/admin/login', (req, res) => {
     return;
   }
 
-  const store = readAdminStore();
-  const envPass = (process.env.ADMIN_PASSCODE || '').trim();
-  let valid = false;
+  try {
+    const config = await supportStore.getConfig();
+    const envPass = (process.env.ADMIN_PASSCODE || '').trim();
+    let valid = false;
 
-  if (envPass) {
-    valid = timingSafeEqualStr(password, envPass);
-  } else if (store.adminPasswordHash) {
-    valid = verifyPasswordHash(password, store.adminPasswordHash);
-  } else {
-    res.status(409).json({ ok: false, error: 'Set up an admin password first.' });
-    return;
+    if (envPass) {
+      valid = timingSafeEqualStr(password, envPass);
+    } else if (config.adminPasswordHash) {
+      valid = verifyPasswordHash(password, config.adminPasswordHash);
+    } else {
+      res.status(409).json({ ok: false, error: 'Set up an admin password first.' });
+      return;
+    }
+
+    if (!valid) {
+      res.status(401).json({ ok: false, error: 'Incorrect admin password.' });
+      return;
+    }
+
+    const session = await supportStore.issueSession();
+    res.json({ ok: true, token: session.token, expiresAt: session.expiresAt });
+  } catch (err) {
+    console.error('[admin/login] error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Sign-in service temporarily unavailable.' });
   }
-
-  if (!valid) {
-    res.status(401).json({ ok: false, error: 'Incorrect admin password.' });
-    return;
-  }
-
-  const session = issueAdminSession();
-  res.json({ ok: true, token: session.token, expiresAt: session.expiresAt });
 });
 
-app.post('/api/admin/logout', (req, res) => {
+app.post('/api/admin/logout', async (req, res) => {
   const token = extractBearerToken(req);
-  if (token) adminSessions.delete(token);
+  if (token) {
+    try {
+      await supportStore.revokeSession(token);
+    } catch {
+      // Non-fatal
+    }
+  }
   res.json({ ok: true });
 });
 
-app.get('/api/admin/config', requireAdmin, (_req, res) => {
-  const store = readAdminStore();
-  const { textModels, visionModels } = getActiveModelChains();
-  const { envLocked } = getAdminAuthMode(store);
-  res.json({
-    ok: true,
-    textModels,
-    visionModels,
-    defaultTextModels: DEFAULT_TEXT_FALLBACK_MODELS,
-    defaultVisionModels: DEFAULT_VISION_FALLBACK_MODELS,
-    usingCustomTextModels: Boolean(store.textModels),
-    usingCustomVisionModels: Boolean(store.visionModels),
-    openRouterConfigured: Boolean(getOpenRouterApiKey()),
-    geminiConfigured: Boolean(getGeminiApiKey()),
-    xaiConfigured: Boolean(getXaiApiKey()),
-    xaiModel: getXaiModel(),
-    envLocked,
-  });
+app.get('/api/admin/config', requireAdmin, async (_req, res) => {
+  try {
+    const [config, chains] = await Promise.all([
+      supportStore.getConfig(),
+      getActiveModelChains(),
+    ]);
+    const { envLocked } = getAdminAuthMode(config);
+    res.json({
+      ok: true,
+      textModels: chains.textModels,
+      visionModels: chains.visionModels,
+      defaultTextModels: DEFAULT_TEXT_FALLBACK_MODELS,
+      defaultVisionModels: DEFAULT_VISION_FALLBACK_MODELS,
+      usingCustomTextModels: Boolean(config.textModels),
+      usingCustomVisionModels: Boolean(config.visionModels),
+      openRouterConfigured: Boolean(getOpenRouterApiKey()),
+      geminiConfigured: Boolean(getGeminiApiKey()),
+      xaiConfigured: Boolean(getXaiApiKey()),
+      xaiModel: getXaiModel(),
+      envLocked,
+      storageBackend: supportStore.getBackendKind(),
+    });
+  } catch (err) {
+    console.error('[admin/config] get error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Failed to load admin configuration.' });
+  }
 });
 
-app.put('/api/admin/config', requireAdmin, (req, res) => {
+app.put('/api/admin/config', requireAdmin, async (req, res) => {
   const rawText = req.body?.textModels;
   const rawVision = req.body?.visionModels;
 
@@ -2626,144 +2521,70 @@ app.put('/api/admin/config', requireAdmin, (req, res) => {
   const visionModels = cleanList(rawVision, 'vision models');
   if (!visionModels) return;
 
-  const store = readAdminStore();
-  store.textModels = textModels;
-  store.visionModels = visionModels;
-  writeAdminStore(store);
-
-  res.json({ ok: true, textModels, visionModels });
+  try {
+    await supportStore.setModels(textModels, visionModels);
+    res.json({ ok: true, textModels, visionModels });
+  } catch (err) {
+    console.error('[admin/config] put error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Failed to save admin configuration.' });
+  }
 });
 
-function getTicketIncomingSeq(t: ReportTicket): number {
-  return typeof t.incomingSeq === 'number' && Number.isFinite(t.incomingSeq) && t.incomingSeq > 0
-    ? Math.floor(t.incomingSeq)
-    : 1;
-}
-
-function getTicketReadSeq(t: ReportTicket): number {
-  if (typeof t.readThroughSeq === 'number' && Number.isFinite(t.readThroughSeq) && t.readThroughSeq >= 0) {
-    return Math.floor(t.readThroughSeq);
+app.get('/api/admin/backup', requireAdmin, async (_req, res) => {
+  try {
+    const backup = await supportStore.exportBackup();
+    res.setHeader('Content-Disposition', `attachment; filename="qpm-support-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+    res.json({ ok: true, exportedAt: new Date().toISOString(), storageBackend: supportStore.getBackendKind(), data: backup });
+  } catch (err) {
+    console.error('[admin/backup] error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Failed to export support backup.' });
   }
-  return t.status === 'solved' ? getTicketIncomingSeq(t) : 0;
-}
-
-function isTicketUnread(t: ReportTicket): boolean {
-  return getTicketReadSeq(t) < getTicketIncomingSeq(t);
-}
-
-app.get('/api/admin/tickets/summary', requireAdmin, (_req, res) => {
-  const store = readAdminStore();
-  let open = 0;
-  let inProgress = 0;
-  let solved = 0;
-  let unread = 0;
-  for (const t of store.tickets) {
-    if (t.status === 'open') open += 1;
-    else if (t.status === 'in_progress') inProgress += 1;
-    else if (t.status === 'solved') solved += 1;
-    if (isTicketUnread(t)) unread += 1;
-  }
-  res.json({
-    ok: true,
-    summary: {
-      unread,
-      unresolved: open + inProgress,
-      open,
-      inProgress,
-      solved,
-      asOf: new Date().toISOString(),
-    },
-  });
 });
 
-app.get('/api/admin/tickets', requireAdmin, (req, res) => {
-  const store = readAdminStore();
-  const statusFilter = typeof req.query.status === 'string' ? req.query.status : 'all';
-  const counts = {
-    all: store.tickets.length,
-    open: 0,
-    in_progress: 0,
-    solved: 0,
-    unread: 0,
-  };
-  for (const t of store.tickets) {
-    if (t.status === 'open') counts.open += 1;
-    else if (t.status === 'in_progress') counts.in_progress += 1;
-    else if (t.status === 'solved') counts.solved += 1;
-    if (isTicketUnread(t)) counts.unread += 1;
+app.get('/api/admin/tickets/summary', requireAdmin, async (_req, res) => {
+  try {
+    const summary = await supportStore.getSummary();
+    res.json({ ok: true, summary });
+  } catch (err) {
+    console.error('[admin/tickets/summary] error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Failed to load ticket summary.' });
   }
-
-  const baseList =
-    statusFilter === 'open' || statusFilter === 'in_progress' || statusFilter === 'solved'
-      ? store.tickets.filter((t) => t.status === statusFilter)
-      : statusFilter === 'unread'
-      ? store.tickets.filter((t) => isTicketUnread(t))
-      : store.tickets;
-
-  const enriched = baseList.map((t) => ({
-    ...t,
-    incomingSeq: getTicketIncomingSeq(t),
-    readThroughSeq: getTicketReadSeq(t),
-    version: typeof t.version === 'number' && Number.isFinite(t.version) ? t.version : 1,
-    unread: isTicketUnread(t),
-  }));
-
-  res.json({
-    ok: true,
-    tickets: enriched,
-    counts,
-  });
 });
 
-app.post('/api/admin/tickets/:id/read', requireAdmin, (req, res) => {
-  const id = String(req.params.id || '');
-  const store = readAdminStore();
-  const ticket = store.tickets.find((t) => t.id === id);
-  if (!ticket) {
-    res.status(404).json({ ok: false, error: 'Ticket not found.' });
-    return;
+app.get('/api/admin/tickets', requireAdmin, async (req, res) => {
+  try {
+    const statusFilter = typeof req.query.status === 'string' ? req.query.status : 'all';
+    const { tickets, counts } = await supportStore.listTickets(statusFilter);
+    res.json({ ok: true, tickets, counts });
+  } catch (err) {
+    console.error('[admin/tickets] error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Failed to load tickets.' });
   }
-  const incomingSeq = getTicketIncomingSeq(ticket);
-  const currentRead = getTicketReadSeq(ticket);
-  const rawObserved = req.body?.observedSeq;
-  const observedSeq =
-    typeof rawObserved === 'number' && Number.isFinite(rawObserved)
-      ? Math.max(0, Math.min(incomingSeq, Math.floor(rawObserved)))
-      : incomingSeq;
-  // Atomic monotonic watermark: never roll back or mark unseen future events read
-  ticket.incomingSeq = incomingSeq;
-  ticket.readThroughSeq = Math.max(currentRead, observedSeq);
-  writeAdminStore(store);
-
-  res.json({
-    ok: true,
-    id: ticket.id,
-    incomingSeq: ticket.incomingSeq,
-    readThroughSeq: ticket.readThroughSeq,
-    unread: isTicketUnread(ticket),
-  });
 });
 
-app.patch('/api/admin/tickets/:id', requireAdmin, (req, res) => {
-  const id = String(req.params.id || '');
-  const store = readAdminStore();
-  const ticket = store.tickets.find((t) => t.id === id);
-  if (!ticket) {
-    res.status(404).json({ ok: false, error: 'Ticket not found.' });
-    return;
-  }
-
-  const currentVersion =
-    typeof ticket.version === 'number' && Number.isFinite(ticket.version) ? ticket.version : 1;
-  if (req.body?.version !== undefined) {
-    if (typeof req.body.version !== 'number' || Math.floor(req.body.version) !== currentVersion) {
-      res.status(409).json({
-        ok: false,
-        error: 'Ticket was updated by another session. Refresh and try again.',
-        currentVersion,
-      });
+app.post('/api/admin/tickets/:id/read', requireAdmin, async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    const rawObserved = req.body?.observedSeq;
+    const observedSeq = typeof rawObserved === 'number' && Number.isFinite(rawObserved) ? rawObserved : undefined;
+    const result = await supportStore.markTicketRead(id, observedSeq);
+    if (!result) {
+      res.status(404).json({ ok: false, error: 'Ticket not found.' });
       return;
     }
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error('[admin/tickets/read] error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Failed to update read status.' });
+  }
+});
+
+app.patch('/api/admin/tickets/:id', requireAdmin, async (req, res) => {
+  const id = String(req.params.id || '');
+  const rawExpected = req.body?.version;
+  if (rawExpected !== undefined && (typeof rawExpected !== 'number' || !Number.isFinite(rawExpected))) {
+    res.status(400).json({ ok: false, error: 'Invalid version number.' });
+    return;
   }
 
   const nextStatus = req.body?.status;
@@ -2772,44 +2593,57 @@ app.patch('/api/admin/tickets/:id', requireAdmin, (req, res) => {
       res.status(400).json({ ok: false, error: 'Invalid ticket status.' });
       return;
     }
-    ticket.status = nextStatus as TicketStatus;
-    ticket.solvedAt = nextStatus === 'solved' ? new Date().toISOString() : null;
   }
 
+  let adminNote: string | undefined;
   if (req.body?.adminNote !== undefined) {
     if (typeof req.body.adminNote !== 'string') {
       res.status(400).json({ ok: false, error: 'Invalid note format.' });
       return;
     }
-    ticket.adminNote = req.body.adminNote.trim().slice(0, 2000);
+    adminNote = req.body.adminNote.trim().slice(0, 2000);
   }
 
-  ticket.version = currentVersion + 1;
-  ticket.updatedAt = new Date().toISOString();
-  writeAdminStore(store);
-
-  res.json({
-    ok: true,
-    ticket: {
-      ...ticket,
-      incomingSeq: getTicketIncomingSeq(ticket),
-      readThroughSeq: getTicketReadSeq(ticket),
-      unread: isTicketUnread(ticket),
-    },
-  });
+  try {
+    const result = await supportStore.updateTicket({
+      id,
+      expectedVersion: rawExpected,
+      status: nextStatus as TicketStatus | undefined,
+      adminNote,
+      nowIso: new Date().toISOString(),
+    });
+    if (result.kind === 'not_found') {
+      res.status(404).json({ ok: false, error: 'Ticket not found.' });
+      return;
+    }
+    if (result.kind === 'conflict') {
+      res.status(409).json({
+        ok: false,
+        error: 'Ticket was updated by another session. Refresh and try again.',
+        currentVersion: result.currentVersion,
+      });
+      return;
+    }
+    res.json({ ok: true, ticket: result.ticket });
+  } catch (err) {
+    console.error('[admin/tickets/patch] error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Failed to update ticket.' });
+  }
 });
 
-app.delete('/api/admin/tickets/:id', requireAdmin, (req, res) => {
-  const id = String(req.params.id || '');
-  const store = readAdminStore();
-  const before = store.tickets.length;
-  store.tickets = store.tickets.filter((t) => t.id !== id);
-  if (store.tickets.length === before) {
-    res.status(404).json({ ok: false, error: 'Ticket not found.' });
-    return;
+app.delete('/api/admin/tickets/:id', requireAdmin, async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    const deleted = await supportStore.deleteTicket(id);
+    if (!deleted) {
+      res.status(404).json({ ok: false, error: 'Ticket not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[admin/tickets/delete] error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Failed to delete ticket.' });
   }
-  writeAdminStore(store);
-  res.json({ ok: true });
 });
 
 async function start() {

@@ -14,7 +14,9 @@ export type QualityCheckId =
   | 'incompleteParts'
   | 'missingBlanks'
   | 'malformedTables'
-  | 'optionalRules';
+  | 'optionalRules'
+  | 'uncertainOcr'
+  | 'unbalancedMath';
 
 export interface QualityCheckItem {
   id: QualityCheckId;
@@ -44,6 +46,8 @@ export interface PaperQualityReport {
   missingBlankCount: number;
   malformedTableCount: number;
   invalidOptionalRuleCount: number;
+  uncertainOcrCount: number;
+  unbalancedMathCount: number;
 }
 
 function normalizeTextForDupCheck(text: string): string {
@@ -51,6 +55,35 @@ function normalizeTextForDupCheck(text: string): string {
     .toLowerCase()
     .replace(/[\s\p{P}\p{S}]+/gu, ' ')
     .trim();
+}
+
+function collectQuestionStrings(q: QuestionPaper['questions'][number]): string[] {
+  const out: string[] = [];
+  if (q.text) out.push(q.text);
+  if (q.stem) out.push(q.stem);
+  if (Array.isArray(q.options)) {
+    for (const o of q.options) if (o) out.push(o);
+  }
+  if (Array.isArray(q.parts)) {
+    for (const p of q.parts) if (p?.text) out.push(p.text);
+  }
+  if (Array.isArray(q.subItems)) {
+    for (const s of q.subItems) if (s?.text) out.push(s.text);
+  }
+  if (Array.isArray(q.tableRows)) {
+    for (const row of q.tableRows) {
+      if (Array.isArray(row)) {
+        for (const cell of row) if (cell) out.push(cell);
+      }
+    }
+  }
+  return out;
+}
+
+function hasUnbalancedDollarMath(text: string): boolean {
+  const stripped = text.replace(/\\\$/g, '');
+  const dollars = (stripped.match(/\$/g) || []).length;
+  return dollars % 2 === 1;
 }
 
 /**
@@ -193,6 +226,29 @@ export function evaluatePaperQuality(paper: QuestionPaper): PaperQualityReport {
     }
   }
 
+  // Uncertain OCR marker ([??]) and unbalanced $LaTeX$ checks
+  let uncertainOcrCount = 0;
+  let unbalancedMathCount = 0;
+  for (const q of realQuestions) {
+    const texts = collectQuestionStrings(q);
+    if (texts.some((t) => t.includes('[??]'))) {
+      uncertainOcrCount += 1;
+      issues.push({
+        questionId: q.id,
+        checkId: 'uncertainOcr',
+        message: `Contains [??] uncertain text from a scanned photo — please verify.`,
+      });
+    }
+    if (texts.some((t) => hasUnbalancedDollarMath(t))) {
+      unbalancedMathCount += 1;
+      issues.push({
+        questionId: q.id,
+        checkId: 'unbalancedMath',
+        message: `Contains an unbalanced $ math formula delimiter.`,
+      });
+    }
+  }
+
   // Blank wording check
   const emptyCount = realQuestions.filter((q) => {
     if (q.kind === 'grid' || q.kind === 'table' || q.kind === 'drawing' || q.kind === 'writing') {
@@ -272,6 +328,20 @@ export function evaluatePaperQuality(paper: QuestionPaper): PaperQualityReport {
       detail: `${invalidOptionalRuleCount}`,
     });
   }
+  if (uncertainOcrCount > 0) {
+    items.push({
+      id: 'uncertainOcr',
+      status: 'warn',
+      detail: `${uncertainOcrCount}`,
+    });
+  }
+  if (unbalancedMathCount > 0) {
+    items.push({
+      id: 'unbalancedMath',
+      status: 'warn',
+      detail: `${unbalancedMathCount}`,
+    });
+  }
 
   const allPassed =
     realQuestions.length > 0 && items.every((item) => item.status === 'pass');
@@ -292,5 +362,7 @@ export function evaluatePaperQuality(paper: QuestionPaper): PaperQualityReport {
     missingBlankCount,
     malformedTableCount,
     invalidOptionalRuleCount,
+    uncertainOcrCount,
+    unbalancedMathCount,
   };
 }

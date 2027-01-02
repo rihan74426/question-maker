@@ -22,6 +22,12 @@ import { evaluatePaperQuality } from '../src/utils/quality.ts';
 import { calculatePaperMarksBreakdown } from '../src/utils/storage.ts';
 import { parsePaperJson } from '../src/export/html.ts';
 import {
+  computeTicketSummary,
+  hashSessionToken,
+  normalizeLegacyTicket,
+  planSupportMigration,
+} from '../src/support/store.ts';
+import {
   DEFAULT_TEXT_FALLBACK_MODELS,
   DEFAULT_VISION_FALLBACK_MODELS,
   isValidModelSlug,
@@ -1841,6 +1847,87 @@ Here is the paper:
   assert.equal(twoUp.isLandscape, true, '2-up Word export must force landscape orientation');
   assert.equal(twoUp.marginMm, 6, '2-up Word export must use 6mm print margins');
   assert.equal(twoUp.halfSheetWidthMm, (297 - 12 - 8) / 2, 'Each half-sheet must be 138.5mm wide');
+}
+
+// 22. Live Paper Quality Checks for [??] OCR Markers & Unbalanced $LaTeX$
+{
+  const base = createSamplePaper();
+  const dirtyPaper = {
+    ...base,
+    fullMarks: 4,
+    questions: [
+      {
+        id: 'q_ocr',
+        kind: 'short' as const,
+        text: 'Read the word [??] and define it.',
+        marks: 2,
+      },
+      {
+        id: 'q_math',
+        kind: 'mcq' as const,
+        text: 'Evaluate $\\frac{3}{4} + \\frac{1}{2}',
+        options: ['5/4', '1', '3/2', '2'],
+        answerIndex: 0,
+        marks: 2,
+      },
+    ],
+  };
+  const dirtyReport = evaluatePaperQuality(dirtyPaper);
+  assert.equal(dirtyReport.allPassed, false, 'Dirty paper must not report allPassed');
+  assert.equal(dirtyReport.uncertainOcrCount, 1, 'Should flag [??] uncertain OCR marker');
+  assert.equal(dirtyReport.unbalancedMathCount, 1, 'Should flag unbalanced $ math delimiter');
+
+  const cleanPaper = {
+    ...dirtyPaper,
+    questions: [
+      { ...dirtyPaper.questions[0], text: 'Read the word photosynthesis and define it.' },
+      { ...dirtyPaper.questions[1], text: 'Evaluate $\\frac{3}{4} + \\frac{1}{2}$' },
+    ],
+  };
+  const cleanReport = evaluatePaperQuality(cleanPaper);
+  assert.equal(cleanReport.uncertainOcrCount, 0);
+  assert.equal(cleanReport.unbalancedMathCount, 0);
+  assert.equal(cleanReport.allPassed, true, 'Fixed paper should pass all checks');
+}
+
+// ---------------------------------------------------------------------------
+// 23. Durable support store helpers & idempotent migration planning
+// ---------------------------------------------------------------------------
+{
+  const h1 = hashSessionToken('a'.repeat(64));
+  const h2 = hashSessionToken('b'.repeat(64));
+  assert.equal(h1.length, 64, 'SHA-256 hex digest must be 64 chars');
+  assert.notEqual(h1, h2);
+  assert.equal(h1, hashSessionToken('a'.repeat(64)), 'Hash must be deterministic');
+
+  const solvedLegacy = normalizeLegacyTicket({ id: 't_1', ticketCode: 'TKT-1001', status: 'solved', message: 'Done' });
+  assert.equal(solvedLegacy.incomingSeq, 1);
+  assert.equal(solvedLegacy.readThroughSeq, 1, 'Solved legacy ticket defaults to read');
+  assert.equal(solvedLegacy.version, 1);
+
+  const openLegacy = normalizeLegacyTicket({ id: 't_2', ticketCode: 'TKT-1002', status: 'open', message: 'Help' });
+  assert.equal(openLegacy.readThroughSeq, 0, 'Open legacy ticket defaults to unread');
+
+  const plan = planSupportMigration({
+    nextTicketSeq: 1002,
+    tickets: [
+      { id: 't_1', ticketCode: 'TKT-1001', status: 'solved', message: 'First', contact: '', type: 'bug', adminNote: '', createdAt: '', updatedAt: '', solvedAt: null, smtpSent: false, hasPaperSnapshot: false, hasScreenshot: false, idempotencyKey: 'idem-1' },
+      { id: 't_1', ticketCode: 'TKT-1001', status: 'solved', message: 'Dup ID', contact: '', type: 'bug', adminNote: '', createdAt: '', updatedAt: '', solvedAt: null, smtpSent: false, hasPaperSnapshot: false, hasScreenshot: false },
+      { id: 't_3', ticketCode: 'TKT-1009', status: 'open', message: 'Dup idem', contact: '', type: 'bug', adminNote: '', createdAt: '', updatedAt: '', solvedAt: null, smtpSent: false, hasPaperSnapshot: false, hasScreenshot: false, idempotencyKey: 'idem-1' },
+      { id: 't_4', ticketCode: 'TKT-1015', status: 'in_progress', message: 'Active', contact: '', type: 'other', adminNote: '', createdAt: '', updatedAt: '', solvedAt: null, smtpSent: false, hasPaperSnapshot: false, hasScreenshot: false },
+    ],
+  });
+  assert.equal(plan.totalSource, 4);
+  assert.equal(plan.totalNormalized, 2, 'Should deduplicate duplicate id and idempotencyKey');
+  assert.equal(plan.dedupedCount, 2);
+  assert.equal(plan.nextTicketSeq, 1016, 'nextTicketSeq must advance past highest TKT number');
+  assert.deepEqual(plan.byStatus, { open: 0, in_progress: 1, solved: 1 });
+
+  const summary = computeTicketSummary(plan.tickets);
+  assert.equal(summary.unread, 1);
+  assert.equal(summary.unresolved, 1);
+  assert.equal(summary.inProgress, 1);
+  assert.equal(summary.solved, 1);
 }
 
 console.log('ALL_GOLDEN_CHECKS_PASSED');

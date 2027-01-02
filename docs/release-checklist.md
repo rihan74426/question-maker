@@ -1,28 +1,58 @@
 # Question Maker — Release Candidate Checklist
 
-## Automated Checks Verified
-- `npm test` (`tsx tests/golden-check.ts`): Sections 1–18 passing, including:
-  - Lossless JSON `restore` vs fresh-ID `copy` (including `B5`, `layout`, `blueprint`, `headerAligns`, `lineAligns`, `breakBefore`, spacing, and question metadata)
-  - Versioned storage envelopes (`generation`, `committedAt`) & stale-IndexedDB vs newer-`localStorage` recovery
-  - Canonical document numbering (`restartNumbering`, `numberingStyle`) & physical omission of answer fields in `'student'` mode
-  - Pure paper migrations (`migratePaper`, idempotency, future-version read-only guard)
-  - Pure column layout engine (`continuous` ↔ `independent`, resize/gap, swap, cross-column question moves, invariant validation, revision guard)
-  - Weighted layout geometry & independent lane pagination (overflow stays in owning lane, oversize diagnostic emitted, termination guaranteed)
-  - Contextual AI payload builder & sanitized error classifier
-  - Opt-in `UserDefaults` context precedence & localized `QuickCommandMenu` filtering
-- `npm run lint` (`tsc --noEmit`): 0 errors
-- `npm run build` (`vite build`): green
+## Automated & Live Checks Verified (2027-01-01)
 
-## Implemented Modules
-- **PR-01A / 01B**: `src/export/html.ts` (`parsePaperJson`), `src/utils/idb.ts`, `src/domain/documentModel.ts`, `src/export/unifiedExport.ts`, `src/domain/paperMigration.ts`
-- **PR-02**: `src/ai/context.ts` (keeps existing OpenRouter/Gemma fallback intact)
-- **PR-03A / 03B**: `src/domain/paperLayout.ts`, `src/domain/paperEngine.ts`, `src/utils/layoutGeometry.ts`, `src/utils/paginatePaper.ts` (`paginateIndependentLayout`), `src/components/PaperPreview.tsx`
-- **PR-04**: `src/components/ColumnControls.tsx`, `src/components/MoveQuestionSheet.tsx`, wired into `src/components/ZoomablePaperFrame.tsx` & `src/components/PaperEditorWorkspace.tsx`
-- **PR-05**: `server.ts` (`/api/admin/tickets/summary`, `POST /api/admin/tickets/:id/read`, optimistic `version` 409 conflict), `src/support/client.ts`, `docs/support-migration.md`
-- **PR-06**: `src/domain/defaults.ts`, `src/commands/registry.ts`, `src/components/QuickCommandMenu.tsx` (`Ctrl/Cmd+K` in editor)
+### Core Logic, Types & Build
+- `npm test` (`tsx tests/golden-check.ts`): All checks passing (Sections 1–23, including lossless JSON restore/copy, versioned storage envelopes, canonical numbering & student-mode omission, pure migrations, column layout engine, weighted independent-lane pagination, AI context & error classification, defaults/commands, and Mongo/migration support store helpers).
+- `npm run lint` (`tsc --noEmit`): 0 errors.
+- `npm run build` (`vite build && build:api`): Green.
+- Dependency audit (`bun audit`): **0 vulnerabilities in `mongodb`** and runtime dependencies. 5 build-time transitive notices (4 moderate, 1 low) exist inside `vite-plugin-pwa > workbox-build > glob/minimatch` (not executed in production requests).
 
-## Remaining Manual / Approval Gates (Not Executed Automatically)
-1. **Production support database**: Select and approve MongoDB, Postgres/Cloud SQL, or Firestore before multi-instance serverless deployment (`docs/support-migration.md`).
-2. **Live staging AI smoke test**: Run an approved live provider check on the hosting target to confirm quotas and latency.
-3. **Physical print QA**: Verify A4/A5/B5 portrait and landscape outputs at 100% scale with Bengali, Arabic, and mixed-language papers.
-4. **Deployment**: Release candidate requires explicit go/no-go approval before production deploy.
+### P0 — Durable Support Database (MongoDB Atlas)
+- `src/support/store.ts` implements `MongoSupportStore` with cached singleton client pooling, unique indexes (`tickets.id`, `tickets.ticketCode`, sparse `tickets.idempotencyKey`, `admin_sessions.tokenHash`), TTL session expiry (`admin_sessions.expiresAt`), atomic `nextTicketSeq` counter, optimistic concurrency (`version` guard returning `409`), monotonic read watermark (`$max`), hashed session tokens (SHA-256), literal NoSQL-safe filters, and `exportBackup()` (excluding password hash).
+- Live verified against running Atlas cluster after server restart:
+  - `GET /api/health` → `mongoConfigured: true`, `adminStorageBackend: "mongodb"`, `adminStorageOk: true`.
+  - `GET /api/admin/status` → `storageBackend: "mongodb"`, `envLocked: true`.
+  - `GET /api/admin/tickets` and `GET /api/admin/backup` return `401` when unauthenticated.
+
+### P0 — Multi-Photo AI & AI Review Card
+- `POST /api/ai/vision-multi` validation verified: rejects empty arrays (`400`), non-image/SVG MIME (`400`), and >6 photos (`400`).
+- Live multi-photo generation tested with 3 textbook photos (2 Bengali + 1 Arabic with harakat): **HTTP 200 in 11.3s**, returning structured Bengali MCQs (including correct math fractions) and Arabic short questions with harakat preserved (note: one minor Bengali spelling typo from the free model reinforces keeping teacher review active before printing).
+- UI verified with all 6 photos attached (`6/6 · 0.1 MB / 14 MB`), thumbnails, reorder controls, and removal (`6 → 5`).
+- AI Review Card live-triggered via intercepted imperfect response: all 6 amber warnings surfaced before insertion (duplicate, 1-option MCQ, uncertain OCR, unbalanced math, marks mismatch), per-question delete works, Insert (`7 → 10`), Undo (`10 → 7`), and Discard verified.
+
+### P0 — Chromium Print PDF & Word (`.docx`) Inspection
+- Real Chromium `page.pdf({ preferCSSPageSize: true })` tested across **8 layouts** with Bengali, Arabic (RTL + harakat), and mixed-language papers — **0 blank trailing pages across every case**:
+  - A4 Portrait (Bengali + math): 2 pages (`209.9×297.0mm`)
+  - A4 Landscape 2-column (Bengali + math): 2 pages (`297.0×209.9mm`)
+  - A4 Portrait + Teacher Answer Key (Bengali): 3 pages (`209.9×297.0mm`, P3 = answer key + marks summary table)
+  - A5 Portrait (Arabic RTL + harakat): 2 pages (`148.2×209.9mm`)
+  - A5 Landscape (Arabic RTL + harakat): 3 pages (`209.9×148.2mm`)
+  - B5 Portrait (Mixed BN/EN/AR/Math): 1 page (`176.0×250.1mm`)
+  - B5 Landscape 2-column (Mixed): 1 page (`250.1×176.0mm`)
+  - 2-up A4 Landscape (Mixed): 1 page (`297.0×209.9mm`, dashed center fold line)
+- Exported Word (`.docx`) XML verified:
+  - `QA-A5-P-AR-RTL.docx`: `148×210mm` portrait (`w:w="8391" w:h="11906"`), 49 `<w:bidi>` tags, harakat preserved, `footer1.xml` intact (`"Prepared by thy teacher"`).
+  - `QA-2-Up-A4-L.docx`: A4 landscape (`w:w="16838" w:h="11906"`), 52 `<w:bidi>` tags, 8 native `<m:oMath>` equations, harakat preserved, `footer1.xml` intact.
+
+### P1 — Phone-First (`360×800`) End-to-End QA
+- Verified in neutral charcoal dark mode with white isolated paper preview:
+  - Home & Editor `scrollWidth === 360` (no horizontal overflow).
+  - Bottom thumb bar (`Add`, `AI`, `Paper`, `Export`) accessible and unclipped.
+  - Full-screen `MobileQuestionSheet` opens/closes cleanly on pencil tap.
+  - Multi-photo AI drawer attaches/reorders/removes photos cleanly.
+  - `Paper` preview tab renders crisp white A4 sheet with Bengali table, fractions, and CQ stem.
+  - Word `.docx` download succeeds directly from the phone Export menu.
+  - Zero non-HMR `pageerror` exceptions.
+
+## Minor Non-Blocking Observations (Optional Follow-Up Polish)
+1. **Arabic default digits consistency**: `PaperPreview.tsx` intentionally defaults Arabic papers to Western digits unless `useLocalDigits` is explicitly enabled (`§4.4`), whereas `docx.ts` and `html.ts` currently default `useLocalDigits !== false` (`true`). Consider aligning all three in a future patch.
+2. **AI Review Card duplicate notice**: An item-level duplicate warning and a summary duplicate warning can both list the same duplicate question.
+3. **Minor React `key` warnings**: Console dev warnings reported in `PaperEditorWorkspace` / `PaperPreview` list renders (non-fatal, no visual break).
+4. **Mobile AI Assist modal bottom padding**: On `360×800`, the bottom edge of the underlying thumb bar peeks faintly beneath the modal border.
+
+## Remaining Human-Only Gates (Cannot Be Automated Here)
+1. **Physical hardware printing**: Print A4/A5/B5 portrait, landscape, and 2-up A4 landscape samples at 100% scale on target school/madrasa printers and verify margins, Bengali conjuncts, Arabic harakat, and fold alignment.
+2. **Desktop Microsoft Word visual check**: Open exported `.docx` files (especially Arabic RTL and 2-up A4 landscape with equations) in desktop Microsoft Word / LibreOffice Writer to verify pagination, fonts, and editable math rendering.
+3. **Authenticated admin backup/restore rehearsal**: Sign in using `ADMIN_PASSCODE`, create a test ticket, export via `GET /api/admin/backup`, and verify restore/dedup behavior before live traffic.
+4. **Production deploy & CI sign-off**: Run hosting-target CI checks and give explicit go/no-go approval for production deployment.
